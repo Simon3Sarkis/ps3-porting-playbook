@@ -1,0 +1,15 @@
+[
+    ('sound_device', "bool ours; { Guard g; ours = wanted == \"auto\" || stand_in; }", "bool ours = true;", 'soundout'),
+    ('sound_device', "ours = wanted == \"auto\" || stand_in;", "ours = wanted == \"auto\";", 'soundout'),
+    ('sound_device', "ours = n == wanted || n == playing;", "ours = n == playing;", 'soundout'),
+    ('sound_device', "failed = false; } log(", "} log(", 'soundout'),
+    ('sound_device', "failed = try_now = true;", "failed = true;", 'soundout'),
+    ('sound_device', "(char)towlower(*w)", "(char)*w", 'soundout'),
+    ('sound_device', "SetEvent(news()); }\nvoid sound_device_failed", "}\nvoid sound_device_failed", 'soundout'),
+    ('sound_device', "sound_device_changes++; ", "", 'soundout'),
+    ('audio', "night.process(first, frames, n, night_on);", "", 'soundout'),
+    ('audio', "~Tell() { if (!ok) sound_device_failed(); }", "", 'soundout'),
+    ('audio', "if (play(all, changed)) Sleep(10); else if", "play(all, changed); if", 'soundout'),
+    ('audio', "HANDLE events[2] = { changed, wake.h };", "HANDLE events[2] = { CreateEventW(nullptr, FALSE, FALSE, nullptr), wake.h };", 'soundout'),
+    ('settings', "if (s.kind == 6) return !v.empty() && v.size() < 200;", "", 'soundout'),
+]

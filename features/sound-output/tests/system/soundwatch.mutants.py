@@ -1,0 +1,15 @@
+[
+    ('sound_watch', 'recent >= 6', 'recent >= 1', 'soundbrake'),
+    ('sound_watch', 'std::max(30., from / 2)', '30.', 'soundbrake'),
+    ('sound_watch', 'std::max(30., from / 2)', 'from / 2', 'soundbrake'),
+    ('sound_watch', '&& shown > 31)', ')', 'soundbrake'),
+    ('sound_watch', '* .85); calm = 0;', '); calm = 0;', 'soundbrake'),
+    ('sound_watch', 'now = now * 1.04 + 1;', '', 'soundbrake'),
+    ('sound_watch', 'if (now >= from * 1.1) now = 0;', '', 'soundbrake'),
+    ('sound_watch', '100. * missing / blocks', '100. * holes / blocks', 'soundline'),
+    ('sound_watch', 'longest * 16 / 3.', 'longest * 1.', 'soundline'),
+    ('sound_watch', 'least = std::min(least, s.pictures);', 'least = s.pictures;', 'soundline'),
+    ('sound_watch', 'most = std::max(most, s.busy);', 'most = s.busy;', 'soundline'),
+    ('sound_watch', 'if (braked) s +=', 's +=', 'soundline'),
+    ('sound_watch', 'braked += s.braked;', 'braked++;', 'soundline'),
+]

@@ -1,0 +1,10 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "passes.glsl"
+// Program 17, first step: light * amount and amount, summed over the 2x2 pixels of 1280x704 that one pixel of the 640x352 picture covers (at any size the same piece of the picture, weighted by area)
+layout(binding = 0) uniform sampler2D light; layout(binding = 1) uniform sampler2D moves; layout(binding = 8) uniform writeonly image2D o;
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy); vec2 a = vec2(p) * 2.0 * S, b = a + 2.0 * S; vec4 s = vec4(0);
+    for (int y = int(a.y + 0.01); y < b.y - 0.01; y++) for (int x = int(a.x + 0.01); x < b.x - 0.01; x++) { ivec2 q = min(ivec2(x, y), ivec2(W, H) - 1); float w = (min(x + 1.0, b.x) - max(float(x), a.x)) * (min(y + 1.0, b.y) - max(float(y), a.y)) * texelFetch(moves, q, 0).w; s += vec4(texelFetch(light, q, 0).rgb, 1) * w; }
+    imageStore(o, p, s / (S * S));
+}

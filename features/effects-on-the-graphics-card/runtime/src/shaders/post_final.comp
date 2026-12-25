@@ -1,0 +1,19 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "passes.glsl"
+// 34: glow added, film curve, saturation, tint, darker corners, the display's curve (4096 bytes). The corners are measured from a console pixel's upper left, not from its middle. Written: the bytes that go to the screen, alpha 0 as the game leaves it.
+// options_b[0].y: values between the curve's entries and a little noise instead of bands (not the console's look)
+layout(set = 0, binding = 0) uniform sampler2D light; layout(set = 0, binding = 1) uniform sampler2D glow;
+layout(set = 0, binding = 8, rgba8) uniform writeonly image2D to;
+vec3 film_curve(vec3 c) { return (c * (film.x * c + film.z * film.y) + film.w * film2.x) / (c * (film.x * c + film.y) + film.w * film2.y) - film2.x / film2.y; }
+float entry(int i) { i = min(i, 4095); return float(floatBitsToUint(curve[i >> 4][i >> 2 & 3]) >> 8 * (i & 3) & 255u); }
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy); if (p.x >= W || p.y >= H) return; vec2 at = (vec2(p) + 0.5 - 0.5 * S) * pixel.xy, g_ = glow_at(vec2(p) + 0.5); vec3 g;
+    if (S <= 1) g = textureLod(glow, g_, 0).rgb;                                                                                         // 9 3 3 1 / 16 at scale 1
+    else { vec2 o = 0.5 * glow_size.zw; g = (textureLod(glow, g_ + vec2(-o.x, -o.y), 0).rgb + textureLod(glow, g_ + vec2(o.x, -o.y), 0).rgb + textureLod(glow, g_ + vec2(-o.x, o.y), 0).rgb + textureLod(glow, g_ + o, 0).rgb) / 4; }   // larger pictures would show the grid of the small one in strong lights
+    vec3 c = film_curve((texelFetch(light, p, 0).rgb + g * film2.w * push0.x) / 16) / film_curve(vec3(film2.z)); float grey = dot(c, GREY); c = (grey + (c - grey) * tint.w) * tint.rgb;
+    vec2 e = (2 * at - 1) * push0.zw; c = clamp(c + (corner.rgb - c) * min(dot(e, e), 1), 0, 1) * 4096; vec3 o;
+    if (options_b[0].y == 0) o = vec3(entry(int(c.r)), entry(int(c.g)), entry(int(c.b)));
+    else { ivec3 i = ivec3(c); vec3 f = c - vec3(i); float n = fract(52.9829189 * fract(dot(vec2(p), vec2(0.06711056, 0.00583715)))); o = floor(mix(vec3(entry(i.r), entry(i.g), entry(i.b)), vec3(entry(i.r + 1), entry(i.g + 1), entry(i.b + 1)), f) + n); }
+    imageStore(to, p, vec4(o / 255, 0));
+}

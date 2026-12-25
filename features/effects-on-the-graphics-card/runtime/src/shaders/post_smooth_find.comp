@@ -1,0 +1,17 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "passes.glsl"
+// Our own smoothing of edges (an option), step 1: bit 0 an edge to the right, bit 1 an edge below. An edge is a step in one of the colours that the eye sees at this brightness and that is not hidden
+// beside a much stronger one: otherwise soft shading beside an outline would count too
+layout(binding = 0) uniform sampler2D i; layout(binding = 8, r32ui) uniform writeonly uimage2D o;
+vec3 at(ivec2 p) { return texelFetch(i, clamp(p, ivec2(0), ivec2(W, H) - 1), 0).rgb; }
+float differ(vec3 a, vec3 b) { vec3 d = abs(a - b); return max(d.r, max(d.g, d.b)); }
+float top(vec3 c) { return max(c.r, max(c.g, c.b)); }
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy); if (p.x >= W || p.y >= H) return; uint m = 0u; vec3 c = at(p);
+    for (int k = 0; k < 2; k++) {
+        ivec2 d = k == 0 ? ivec2(1, 0) : ivec2(0, 1), s = d.yx; vec3 n = at(p + d); float e = differ(c, n); if (e < max(0.035, 0.12 * min(top(c), top(n)))) continue;
+        float strong = max(max(differ(at(p - d), c), differ(n, at(p + 2 * d))), max(max(differ(c, at(p + s)), differ(c, at(p - s))), max(differ(n, at(p + d + s)), differ(n, at(p + d - s))))); if (e * 2.2 >= strong) m |= 1u << k;
+    }
+    imageStore(o, p, uvec4(m));
+}

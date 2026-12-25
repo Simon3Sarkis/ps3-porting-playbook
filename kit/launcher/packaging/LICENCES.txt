@@ -1,0 +1,37 @@
+A PC port of a game: what is in it, and under which licence
+===========================================================
+
+This port contains nothing of the game: no program code, no pictures, no sounds,
+no shaders. All of that is made on your PC from your own copy. "PlayStation" is a
+trademark of Sony Interactive Entertainment. This port has nothing to do with Sony and is not
+approved by it.
+
+The port's own code, art and icon ........ GPL-3.0
+
+The setup window, the pause menu, the mouse pointer and the performance overlay come
+from our other PC ports (rexglue SDK) and were changed for these ports:
+  rexglue SDK ............................ BSD 3-Clause, Copyright (c) 2026, Tom Clay   rexglue-sdk.txt
+                                           Portions of it are derived from the Xenia project, BSD 3-Clause,
+                                           Copyright (c) 2022, Ben Vanik and Xenia project contributors.
+                                           Two of the files taken over are Xenia's, adapted by the SDK:
+                                           rex/ui/virtual_key.h (2021) and rex/ui/immediate_drawer.h (2022)
+
+Inside the programs:
+  Dear ImGui 1.92.5 ...................... MIT, Copyright (c) 2014-2025 Omar Cornut     imgui.txt
+  SDL 3.5.0 (controllers) ................ zlib, Copyright (c) 1997-2026 Sam Lantinga   SDL3.txt
+  Anton (font of the titles) ............. SIL Open Font License 1.1                    Anton-font-OFL-1.1.txt
+  Inter (font of the texts) .............. SIL Open Font License 1.1, Copyright (c) 2016
+                                           The Inter Project Authors                    (same licence text)
+
+Next to them:
+  gamecontrollerdb.txt (names and buttons of controllers)  zlib, the community's SDL_GameControllerDB
+                                                                                         gamecontrollerdb.txt
+  libshaderc_shared.dll (shader compiler)  Apache 2.0; it contains glslang and SPIRV-Tools
+                                           shaderc.txt, glslang.txt, spirv-tools.txt, spirv-headers.txt
+                                           built by MSYS2 with GCC, whose own library parts are free
+                                           to pass on with it (GCC Runtime Library Exception)
+  tools\llvm (compiler: Clang and LLD 20)  Apache 2.0 with LLVM exceptions              LLVM.txt
+  tools\python (Python 3.12) ............. Python Software Foundation License           Python.txt
+
+Not included, but used if you choose it in the setup: your own RPCS3 (GPL 2.0), which decrypts the
+program of your own copy. Nothing of RPCS3 is in this port.

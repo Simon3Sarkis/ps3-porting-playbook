@@ -1,0 +1,136 @@
+// cellAudio's ports and clock, the store between console and device, the AC-3 decoder and cellAdec, driven the way the game does. Nothing is heard:
+// TMX_SOUND=0, only "silence" opens the real device when TMX_TEST_DEVICE is set (alone), and plays zeros.
+#include "ac3.h"
+#include "sound.h"
+#include "test.h"
+#include <cmath>
+static const int quiet = (_putenv(GetEnvironmentVariableA("TMX_TEST_DEVICE", nullptr, 0) ? "TMX_SOUND=" : "TMX_SOUND=0"), 0);
+namespace tmx::rt { struct Ac3Probe { static void transform(Ac3& a, const float* x, bool two, float* out) { a.transform(0, x, two, out); } }; }
+
+// ---- ports
+static u32 open_port(Ppu& c, u32 channels, u32 blocks, u64 attributes = 0, f64 level = 1) { u32 p = mem(64); st64(g + p, channels); st64(g + p + 8, blocks); st64(g + p + 16, attributes); stf(g + p + 24, level); CHECK(!L(cellAudioPortOpen, p, p + 32)); return rd(p + 32); }
+struct Config { u32 index, state, size, at; u64 channels, blocks; }; static Config config(Ppu& c, u32 port) { u32 a = mem(32); CHECK(!L(cellAudioGetPortConfig, port, a)); return { rd(a), rd(a + 4), rd(a + 24), rd(a + 28), ld64(g + a + 8), ld64(g + a + 16) }; }
+static u32 make_queue(Ppu& c, u32 size, u64 key) { u32 q = mem(16), a = mem(64); st32(g + a, 1); st32(g + a + 4, 1); CHECK(!S(128, q, a, key, size)); return rd(q); }
+static bool receive(Ppu& c, u32 q, u64 timeout) { return S(130, q, 0, timeout) == OK; }
+static void ports(Ppu& c) {
+    const u64 E = 0xFFFFFFFF80310700ull; u32 p = mem(64); CHECK(L(cellAudioQuit) == E + 3); CHECK(L(cellAudioPortOpen, p, p + 32) == E + 3); CHECK(!L(cellAudioInit)); CHECK(L(cellAudioInit) == E + 1);
+    st64(g + p, 6); st64(g + p + 8, 8); CHECK(L(cellAudioPortOpen, p, p + 32) == E + 4); st64(g + p, 8); st64(g + p + 8, 9); CHECK(L(cellAudioPortOpen, p, p + 32) == E + 4); CHECK(L(cellAudioPortOpen, 0, p) == E + 4); CHECK(L(cellAudioPortStart, 9) == E + 4); CHECK(L(cellAudioPortStart, 0) == E + 7);
+    u32 a = open_port(c, 8, 8), b = open_port(c, 2, 32), i = 0; Config x = config(c, a), y = config(c, b); CHECK(a != b); CHECK(x.state == 1 && x.channels == 8 && x.blocks == 8 && x.size == 65536 && x.at && x.index); CHECK(y.size == 65536 && y.blocks == 32 && y.channels == 2); CHECK(!(x.index & 7) && x.index != y.index); CHECK(config(c, 7).state == 0x1010);
+    CHECK(L(cellAudioPortStop, a) == E + 8); CHECK(!L(cellAudioPortStart, a)); CHECK(L(cellAudioPortStart, a) == E + 6); CHECK(config(c, a).state == 2); u32 first = 9; for (; i < 8; i++) { u32 q = mem(64); st64(g + q, 2); st64(g + q + 8, 8); u64 r = L(cellAudioPortOpen, q, q + 32); if (r) { first = i; CHECK(r == E + 5); break; } } CHECK(first == 6);
+    // the index moves on 187.5 times a second and nothing disturbs that
+    sleep_micros(20000); u64 last = ld64(g + x.index), moves = 0, t0 = micros(), start = sound_report().blocks; while (micros() - t0 < 1500000) { u64 now = ld64(g + x.index); moves += (now - last) & 7; last = now; sleep_micros(300); }   // sleeps: Windows would treat a busy thread worse in the tests after this one
+    double t = (double)(micros() - t0) / 1e6, n = (double)(sound_report().blocks - start); CHECK(std::fabs(n - t * 187.5) < 2.5); CHECK(std::fabs((double)moves - t * 187.5) < 2.5); CHECK(ld64(g + y.index) == 0);
+    // tags count blocks, a block's time goes back from the newest
+    u32 r = mem(32); u64 at = ld64(g + x.index); CHECK(!L(cellAudioGetPortBlockTag, a, at, r)); u64 tag = ld64(g + r); CHECK(tag > 280); CHECK(!L(cellAudioGetPortBlockTag, a, 0, r)); CHECK(!L(cellAudioGetPortBlockTag, a, 7, r + 8)); CHECK(ld64(g + r + 8) - ld64(g + r) == 7 || ld64(g + r + 8) - ld64(g + r) == 6 + 9); CHECK(L(cellAudioGetPortBlockTag, a, 8, r) == E + 4);
+    CHECK(!L(cellAudioGetPortTimestamp, a, tag, r)); CHECK(!L(cellAudioGetPortTimestamp, a, tag - 30, r + 8)); u64 newest = ld64(g + r), older = ld64(g + r + 8), wall = micros(); CHECK(wall - newest < 8000 + 5334 && wall >= newest); CHECK(newest - older >= 160000 - 5334 - 1 && newest - older <= 160000 + 5334 * 2); CHECK(L(cellAudioGetPortTimestamp, a, tag + 1000, r) == E + 0xF);
+    CHECK(!L(cellAudioPortStop, a)); at = ld64(g + x.index); sleep_micros(20000); CHECK(ld64(g + x.index) == at); CHECK(!L(cellAudioPortClose, a)); CHECK(L(cellAudioPortClose, a) == E + 7); CHECK(L(cellAudioPortStop, a) == E + 7); CHECK(!L(cellAudioQuit)); CHECK(L(cellAudioGetPortConfig, b, r) == E + 3);
+}
+// what the clock takes out of the ports, one entry per block
+static SRWLOCK heard_lock = SRWLOCK_INIT; static std::vector<std::array<float, 16>> heard;
+static void hear(const float* b) { AcquireSRWLockExclusive(&heard_lock); std::array<float, 16> x; for (int i = 0; i < 8; i++) { x[i] = b[i]; x[8 + i] = b[255 * 8 + i]; } heard.push_back(x); ReleaseSRWLockExclusive(&heard_lock); }
+static std::vector<std::array<float, 16>> stop_hearing() { sound_tap = nullptr; sleep_micros(2000); AcquireSRWLockExclusive(&heard_lock); auto x = heard; heard.clear(); ReleaseSRWLockExclusive(&heard_lock); return x; }
+static void fill(u32 at, u32 channels, float x) { for (u32 i = 0; i < 256; i++) for (u32 k = 0; k < channels; k++) stf(g + at + (i * channels + k) * 4, x + (float)k * 1000); }
+// the movies' mixer: a queue for two events, found by its key; at each event the thread fills the block at the read index
+static void mixer(Ppu& c) {
+    const u64 E = 0xFFFFFFFF80310700ull, KEY = 0x8000CAFE02460300ull; CHECK(L(cellAudioSetNotifyEventQueue, KEY) == E + 3); CHECK(!L(cellAudioInit)); u32 port = open_port(c, 8, 8); Config f = config(c, port); CHECK(L(cellAudioSetNotifyEventQueue, KEY) == E + 9); u32 q = make_queue(c, 2, KEY);
+    CHECK(!L(cellAudioPortStart, port)); CHECK(!L(cellAudioSetNotifyEventQueue, KEY)); CHECK(L(cellAudioSetNotifyEventQueue, KEY) == E + 9); std::atomic<u32> made{ 0 }; sound_tap = hear;
+    go(c, 1, [&](Ppu& c, int) { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST); u32 tag = mem(8); u64 before = 0; for (int i = 0; i < 300; i++) { CHECK(receive(c, q, 100000)); u64 at = ld64(g + f.index); CHECK(!L(cellAudioGetPortBlockTag, port, at, tag)); if (i > 2) CHECK(ld64(g + tag) >= before); before = ld64(g + tag); fill(f.at + (u32)at * 8192, 8, (float)++made); } });
+    sleep_micros(12000); auto x = stop_hearing(); u32 next = 1, missed = 0, zero = 0; for (auto& b : x) { if (b[0] == 0) { zero++; continue; } missed += (u32)b[0] - next; CHECK(b[0] >= next); next = (u32)b[0] + 1; for (int k = 0; k < 8; k++) CHECK(b[k] == b[0] + k * 1000 && b[8 + k] == b[k]); } CHECK(next >= 298); CHECK(missed <= 12); CHECK(zero < 24);   // on a busy PC a few come too late, and two events waiting together lead to the same block; none is heard twice
+    // nobody takes the events: the clock goes on, the queue keeps two; after the removal no event comes
+    u64 n = sound_report().blocks, sent = sound_report().sent; sleep_micros(200000); n = sound_report().blocks - n; CHECK(n >= 35 && n <= 40); CHECK(sound_report().sent - sent <= 2); CHECK(receive(c, q, 1000) && receive(c, q, 1000)); CHECK(!L(cellAudioRemoveNotifyEventQueue, KEY)); while (receive(c, q, 1000)) {} CHECK(!receive(c, q, 30000)); CHECK(L(cellAudioRemoveNotifyEventQueue, KEY) == E + 9); CHECK(!L(cellAudioQuit)); CHECK(!S(129, q, 1));
+}
+// the game's own engine: no events, it looks at the read index from a timer of its own and fills the blocks that were just played, seven blocks ahead
+static void driver(Ppu& c) {
+    CHECK(!L(cellAudioInit)); u32 port = open_port(c, 8, 8), second = open_port(c, 2, 8, 1), loud = open_port(c, 2, 8, 0x1000, 0.5); Config f = config(c, port), s = config(c, second), h = config(c, loud); SoundReport before = sound_report(); CHECK(!L(cellAudioPortStart, port)); CHECK(!L(cellAudioPortStart, second)); CHECK(!L(cellAudioPortStart, loud)); sound_tap = hear; u32 at = (u32)ld64(g + f.index), made = 0; u64 end = micros() + 1200000;
+    while (micros() < end) { sleep_micros(1500); for (u32 now = (u32)ld64(g + f.index); at != now; at = (at + 1) % 8) fill(f.at + at * 8192, 8, (float)++made); for (u32 k = 0; k < 8; k++) fill(s.at + k * 2048, 2, 77777); }
+    for (u32 i = 0; i < 8 * 256; i++) { st32(g + h.at + i * 8 + 4, 0x7FC00000); stf(g + h.at + i * 8, 0.25); } sleep_micros(60000); auto x = stop_hearing(); u32 next = 1, zero = 0, extra = 0; for (auto& b : x) { float v = b[2] - 2000; if (b[2] == 0) { zero++; continue; } CHECK(v == next); next = (u32)v + 1; CHECK(b[7] == v + 7000); if (b[0] != v) { extra++; CHECK(b[0] == v + 0.125f); CHECK(b[1] == v + 1000); } } CHECK(next > 220 && next >= made); CHECK(zero <= 14); CHECK(extra >= 1 && extra <= 8);
+    { SoundReport r = sound_report(); u64 due = r.due - before.due, missed = r.missed - before.missed; CHECK(due > 220 && due < 520); CHECK(missed > 0 && missed < due); CHECK(r.gaps > before.gaps); }   // two ports: one is served, the other once
+    // quiet is not late: a block of zeros counts as done, one that nobody wrote does not; before the first one nothing is due
+    { u32 late = open_port(c, 2, 8, 0x1000, 1); Config l = config(c, late); CHECK(ld32(g + l.at) == 0x80000000); CHECK(!L(cellAudioPortStop, port)); CHECK(!L(cellAudioPortStop, loud)); CHECK(!L(cellAudioPortStart, late)); SoundReport a = sound_report(); sleep_micros(60000); CHECK(sound_report().due == a.due);
+      u64 end = micros() + 300000; while (micros() < end) { memset(g + l.at, 0, l.size); sleep_micros(1500); } SoundReport b = sound_report(); CHECK(b.due - a.due >= 50); CHECK(b.missed == a.missed); sleep_micros(250000); SoundReport e = sound_report(); CHECK(e.missed - b.missed >= 30); CHECK(e.gaps == b.gaps + 1); CHECK(e.longest >= 30);
+      memset(g + l.at, 0, l.size); sleep_micros(120000); CHECK(sound_report().gaps == b.gaps + 2); }
+    CHECK(!L(cellAudioQuit));
+}
+
+// ---- the store between the clocks, simulated: 100 s of a tone with a device that runs too fast or too slow and threads that come late.
+// Up to 500 millionths off (more than real devices) nothing is ever missing; 2,000 is learnt within 40 s
+static void bridge(Ppu&) {
+    for (double off : { 0.0, 150e-6, -500e-6, 500e-6, 2e-3, -2e-3 }) {
+        static SoundBridge b; b.~SoundBridge(); new (&b) SoundBridge; static float in[256 * 8], out[480 * 8]; double push = 0, pull = 0.004, phase = 0; u32 x = 5; auto late = [&] { x = x * 69069 + 1; return (x >> 12) % 1000 * 1.2e-6; }; std::vector<float> got; u64 n = 0, dry = 0; double low = 1e9, high = 0;
+        for (u32 k = 0, j = 0; pull < 100;) if (push + late() < pull + late()) { for (u32 i = 0; i < 256; i++, n++) { phase = std::fmod((double)n * 1000 / 48000, 1); for (u32 q = 0; q < 8; q++) in[i * 8 + q] = (float)(0.5 * std::sin(phase * 6.283185307179586) * (q + 1) / 8); } b.push(in); push = ++k * 256.0 / 48000; } else { b.pull(out, 480); if (pull <= 40) dry = std::fabs(off) > 1e-3 ? b.dry : 0; else { low = std::min(low, b.level); high = std::max(high, b.level); for (u32 i = 0; i < 480 * 8; i += 8) { got.push_back(out[i + 7]); CHECK(std::fabs(out[i] * 8 - out[i + 7]) < 1e-5); } } pull = 0.004 + ++j * 0.01 / (1 + off); }
+        CHECK(b.dry == dry && b.spilled == 0); CHECK(low > 20 && high < 460); double jump = 0, worst = 0; for (size_t i = 2; i < got.size(); i++) { double w = 6.283185307179586 * 1000 / 48000 * (1 - off), d = got[i] - 2 * std::cos(w) * got[i - 1] + got[i - 2]; jump = std::max(jump, std::fabs(d)); worst = std::max(worst, (double)std::fabs(got[i])); }   // a pure tone obeys x[n] = 2 cos(w) x[n-1] - x[n-2]
+        CHECK(jump < 1e-4); CHECK(worst > 0.499 && worst < 0.501); if (GetEnvironmentVariableA("TMX_TEST_SHOW", nullptr, 0)) printf("  store: device off by %.0f ppm: level %.0f to %.0f samples, roughest step %.7f, dry %llu, over %llu\n", off * 1e6, low, high, jump, b.dry, b.spilled);
+        for (int i = 0; i < 400; i++) b.push(in); for (int i = 0; i < 40; i++) { b.pull(out, 480); b.push(in); b.push(in); if (i & 1) b.pull(out, 64); } CHECK(b.spilled == 1 && b.level < 900);   // the device stood still for two seconds: it does not stay behind
+        for (int i = 0; i < 20; i++) b.pull(out, 480); CHECK(b.dry >= 1); for (float v : out) CHECK(v == 0); dry = b.dry; for (int i = 0; i < 25; i++) b.push(in); b.pull(out, 480); b.push(in); b.push(in); b.pull(out, 480); CHECK(b.level < 260 && b.dry == dry);   // no blocks: silence, and a new start is as close as the first
+    }
+}
+static void speakers(Ppu&) {
+    float k[8][8]; const float H = 0.70710678f; auto near_ = [](float a, float b) { return std::fabs(a - b) < 1e-6f; }; sound_matrix(2, 3, k); const float stereo[8] = { 1, 0, H, 0.5f, H, 0, H, 0 }; for (int i = 0; i < 8; i++) { CHECK(near_(k[0][i], stereo[i])); CHECK(near_(k[1][i], stereo[i < 2 ? 1 - i : i < 4 ? i : i ^ 1])); }
+    for (u32 mask : { 0x3Fu, 0x60Fu }) { sound_matrix(6, mask, k); for (int i = 0; i < 6; i++) for (int j = 0; j < 8; j++) CHECK(near_(k[i][j], i == j ? 1 : j == i + 2 && i > 3 ? H : 0.0f)); }
+    sound_matrix(8, 0x63F, k); for (int i = 0; i < 8; i++) for (int j = 0; j < 8; j++) CHECK(k[i][j] == (i < 4 ? i == j : j == (i ^ 2)));   // Windows has the back before the side
+    sound_matrix(1, 4, k); CHECK(near_(k[0][0], H) && near_(k[0][1], H) && k[0][2] == 1); sound_matrix(4, 0, k); CHECK(k[2][4] == 1 && near_(k[2][6], H) && near_(k[0][2], H)); CHECK(sound_channels() == 2 || !quiet);
+}
+static void silence(Ppu& c) {  // the real device, with zeros
+    if (!GetEnvironmentVariableA("TMX_TEST_DEVICE", nullptr, 0)) return; CHECK(!L(cellAudioInit)); u32 port = open_port(c, 8, 8); CHECK(!L(cellAudioPortStart, port)); sleep_micros(1500000); SoundReport a = sound_report(); sleep_micros(8000000); SoundReport b = sound_report();
+    printf("  device %s: opened %llu times, %u channels, %u Hz, period %u, kept %u, ran dry %llu, over %llu, level %.0f to %.0f, blocks %llu, clock restarted %llu times; the game would mix for %u channels\n", b.device ? "plays" : "is missing", b.opened, b.channels, b.rate, b.period, b.queued, b.dry - a.dry, b.spilled - a.spilled, a.level, b.level, b.blocks - a.blocks, b.late, sound_channels());
+    CHECK(b.blocks - a.blocks >= 1498 && b.blocks - a.blocks <= 1502); if (b.device) { CHECK(b.dry == a.dry && b.spilled == a.spilled); CHECK(b.level > 60 && b.level < 420); } CHECK(!L(cellAudioQuit));
+}
+
+// ---- AC-3
+static std::vector<u8> track(const char* movie, const char* id) {
+    FILE* f = fopen((std::string("game/disc/PS3_GAME/USRDIR/movies/") + movie).c_str(), "rb"); std::vector<u8> d, out; if (!f) { CHECK(!"the movie is missing"); return out; } _fseeki64(f, 0, SEEK_END); d.resize(_ftelli64(f)); rewind(f); CHECK(fread(d.data(), 1, d.size(), f) == d.size()); fclose(f);
+    std::function<void(size_t, size_t)> walk = [&](size_t a, size_t e) { while (a + 8 <= e) { u32 n; memcpy(&n, &d[a + 4], 4); bool list = !memcmp(&d[a], "RIFF", 4) || !memcmp(&d[a], "LIST", 4); if (list) walk(a + 12, std::min(a + 8 + n, e)); else { if (d[a] < '0') return; if (!memcmp(&d[a], id, 4)) out.insert(out.end(), &d[a + 8], &d[a + 8] + n); } a += 8 + n + (n & 1); } }; walk(0, d.size()); return out;
+}
+static void ac3(Ppu&) {
+    // the transforms against the formulas of 7.9.5, slowly; the window from 7.9.5 overlaps to one
+    static Ac3 a; float x[256], out[256], next[256]; const double PI = 3.14159265358979323846; double w[256], sum = 0, part[257]; auto bessel = [](double v) { double s = 1, t = 1; for (int k = 1; k < 80; k++) { t *= v * v / 4 / k / k; s += t; } return s; }; for (int i = 0; i <= 256; i++) part[i] = sum += bessel(5 * PI * std::sqrt(1 - std::pow((i - 128) / 128.0, 2))); for (int i = 0; i < 256; i++) w[i] = std::sqrt(part[i] / sum); for (int i = 0; i < 256; i++) CHECK(std::fabs(w[i] * w[i] + w[255 - i] * w[255 - i] - 1) < 1e-12);
+    u32 r = 3; for (bool two : { false, true }) { for (float& v : x) { r = r * 69069 + 1; v = (float)(s32)r / 2147483648.0f; } a.reset(); Ac3Probe::transform(a, x, two, out); float none[256]{}; Ac3Probe::transform(a, none, false, next); double worst = 0;
+        for (int n = 0; n < 512; n++) { double y = 0; if (!two) for (int k = 0; k < 256; k++) y -= x[k] * std::cos(2 * PI / 2048 * (2 * n + 1) * (2 * k + 1) + PI / 4 * (2 * k + 1)); else for (int k = 0; k < 128; k++) y -= n < 256 ? x[2 * k] * std::cos(2 * PI / 1024 * (2 * n + 1) * (2 * k + 1)) : x[2 * k + 1] * std::cos(2 * PI / 1024 * (2 * (n - 256) + 1) * (2 * k + 1) + PI / 2 * (2 * k + 1)); y *= 2 * (n < 256 ? w[n] : w[511 - n]); worst = std::max(worst, std::fabs(y - (n < 256 ? out[n] : next[n - 256]))); }
+        CHECK(worst < 3e-5); }
+    // whole tracks: every checksum right, nothing over full scale. The energies of the channels, without the noise, are those of the decoder that agreed with FFmpeg's
+    // coefficient by coefficient (139 dB and better) on 21 December 2026
+    struct { const char *movie, *id; u32 frames; double energy[6], noise[6]; } k[] = { { "unlock.avi", "03wb", 1385, { 3336.37216, 294.91874, 3421.3486, 315.704219, 342.600474, 16.8615011 }, { 0.93956, 0.070509, 0.76308, 0.098433, 0.082222, 0 } }, { "ep_2.avi", "02wb", 3730, { 6875.79138, 7392.36981, 7139.55971, 1814.04165, 1878.2211, 1795.70009 }, { 0.18732, 0.24249, 0.14938, 0.032621, 0.035545, 0 } } };
+    for (auto& t : k) { auto s = track(t.movie, t.id); a.reset(); a.dither = 0; u32 frames = 0; double e[6]{}; bool fine = true; size_t i = 0; for (; i + 1792 <= s.size(); i += 1792) { if (a.decode(&s[i], (u32)(s.size() - i)) != Ac3::GOOD) { CHECK(!"a frame is damaged"); break; } frames++; for (int c = 0; c < 6; c++) for (float v : a.pcm[c]) { fine = fine && std::fabs(v) < 1; e[c] += (double)v * v; } } CHECK(fine); CHECK(frames == t.frames); CHECK(s.size() - i < 1792); for (int c = 0; c < 6; c++) { CHECK(std::fabs(e[c] / t.energy[c] - 1) < 1e-5); if (GetEnvironmentVariableA("TMX_TEST_SHOW", nullptr, 0)) printf("%.9g, ", e[c]); }
+        // the noise in empty places has the power that FFmpeg's has (within 2 %)
+        static Ac3 noisy; noisy.reset(); a.reset(); double d[6]{}; for (size_t j = 0; j < i; j += 1792) { a.decode(&s[j], 1792); noisy.decode(&s[j], 1792); for (int c = 0; c < 6; c++) for (u32 n = 0; n < 1536; n++) d[c] += std::pow((double)noisy.pcm[c][n] - a.pcm[c][n], 2); } for (int c = 0; c < 6; c++) { CHECK(std::fabs(d[c] - t.noise[c]) <= 0.02 * t.noise[c]); if (GetEnvironmentVariableA("TMX_TEST_SHOW", nullptr, 0)) printf("noise %.5g, ", d[c]); }
+        // the down-mix, and damaged or cut frames: silence, and the next good frame goes on
+        std::vector<u8> broken(&s[0], &s[0] + 1792); a.decode(&s[1792 * 600], 1792); float l[1536], q[1536]; a.stereo(l, q); for (int n = 0; n < 1536; n++) CHECK(std::fabs(l[n] - (a.pcm[0][n] + 0.70710678 * (a.pcm[1][n] + a.pcm[3][n])) / 2.41421356) < 1e-6 && std::fabs(q[n] - (a.pcm[2][n] + 0.70710678 * (a.pcm[1][n] + a.pcm[4][n])) / 2.41421356) < 1e-6);
+        CHECK(a.decode(broken.data(), 1791) == Ac3::SHORT); for (u32 at : { 2u, 100u, 1119u, 1120u, 1500u, 1791u }) { broken[at] ^= 16; CHECK(a.decode(broken.data(), 1792) == Ac3::BAD_CRC); for (auto& c : a.pcm) for (float v : c) CHECK(v == 0); broken[at] ^= 16; } CHECK(a.decode(broken.data(), 1792) == Ac3::GOOD); broken[0] = 0; CHECK(a.decode(broken.data(), 1792) == Ac3::NO_SYNC); }
+}
+
+// ---- cellAdec, used like the game's movie player
+struct Player { std::vector<std::pair<u32, u64>> calls; std::vector<std::vector<u8>> pcm; std::vector<u32> size, code; std::vector<std::array<u32, 6>> input; u32 handle = 0; std::atomic<int> taken{ 0 }, hold{ 0 }, inside{ 0 }; bool take = true; u32 item = 0, buffer = 0; };
+static Player* player;
+static u64 on_call(Ppu& c, u8*) {
+    Player& p = *player; u32 handle = A(0), what = A(1); u64 data = A64(2); CHECK(A(3) == 0x1234); if (!p.handle) p.handle = handle; CHECK(handle == p.handle); p.inside = 1; while (p.hold) sleep_micros(500);
+    if (what == 1 && p.take) { CHECK(!L(cellAdecGetPcmItem, handle, p.item)); u32 i = rd(p.item); p.size.push_back(rd(i + 12)); CHECK(rd(rd(i + 16) + 20) == rd(i + 12)); p.code.push_back(rd(rd(i + 16) + 28)); p.input.push_back({ rd(i + 24), rd(i + 28), rd(i + 32), rd(i + 36), rd(i + 40), rd(i + 44) }); memset(g + p.buffer, 0xEE, 40000); CHECK(!L(cellAdecGetPcm, handle, p.buffer)); u32 n = p.size.back(); CHECK(g[p.buffer + n] == 0xEE); p.pcm.push_back({ g + p.buffer, g + p.buffer + n }); CHECK(L(cellAdecGetPcm, handle, p.buffer) == 0xFFFFFFFF80610005ull); }
+    p.calls.push_back({ what, data }); p.taken += what == 1; p.inside = 0; return 0;
+}
+static void adec(Ppu& c) {
+    const u64 E = 0xFFFFFFFF80610000ull; auto s = track("unlock.avi", "02wb"); u32 k = mem(256); st32(g + k, 2); CHECK(L(cellAdecQueryAttr, 0, k) == E + 3); CHECK(!L(cellAdecQueryAttr, k, k + 16)); u32 need = rd(k + 16); CHECK(need > 0 && need < 0x80000);
+    static u32 callback = native_descriptor(on_call); u32 res = k + 32, cb = k + 64, par = k + 96, au = k + 160, work = mem(need) , input = mem(1792 * 700); memcpy(g + input, &s[0], 1792 * 700); st32(g + res, need); st32(g + res + 4, work); st32(g + res + 8, 1000); st32(g + res + 12, 0x4000); st32(g + cb, callback); st32(g + cb + 4, 0x1234);
+    auto params = [&](bool stereo) { memset(g + par, 0, 64); g[par] = 1; g[par + 1] = stereo ? 2 : 7; g[par + 2] = !stereo; stf(g + par + 4, 1); stf(g + par + 8, 1); g[par + 12] = 2; g[par + 13] = stereo ? 2 : 6; stf(g + par + 20, 1); const u32 five[6] = { 0, 1, 2, 3, 4, 5 }, two[6] = { 0, 2, 1, 3, 4, 5 }; for (int i = 0; i < 6; i++) st32(g + par + 24 + i * 4, stereo ? two[i] : five[i]); };
+    auto give = [&](u32 h, u32 i, u32 up, u32 low) { st32(g + au, input + i * 1792); st32(g + au + 4, 1792); st32(g + au + 8, up); st32(g + au + 12, low); st64(g + au + 16, i); int tries = 0; u64 r; while ((r = L(cellAdecDecodeAu, h, au)) == E + 4 && tries++ < 20000) sleep_micros(200); return r; };
+    auto until = [&](auto f) { u64 end = micros() + 5000000; while (!f() && micros() < end) sleep_micros(300); return f(); };
+    for (bool stereo : { false, true }) {
+        Player p; p.item = mem(16); p.buffer = mem(40000); player = &p; CHECK(L(cellAdecOpenEx, k, res, 0, k + 24) == E + 3); CHECK(!L(cellAdecOpenEx, k, res, cb, k + 24)); u32 h = rd(k + 24); p.handle = h; params(stereo); CHECK(give(h, 0, 0, 0) == E + 2); CHECK(L(cellAdecEndSeq, h) == E + 2); st32(g + par + 24, 9); CHECK(L(cellAdecStartSeq, h, par) == E + 0x2502); params(stereo); CHECK(!L(cellAdecStartSeq, h, par)); CHECK(L(cellAdecStartSeq, h, 0) == E + 3); CHECK(L(cellAdecDecodeAu, h + 1, au) == E + 3);
+        g[input + 1792 * 650 + 900] ^= 1; for (u32 i = 0; i < 100; i++) CHECK(!give(h, 600 + i, i < 10 ? ~0u : i == 10 ? 0u : i == 50 ? 1u : ~0u, i < 10 ? ~0u : i == 10 ? 5000u : i == 50 ? 0xFFFFFFF0u : ~0u)); CHECK(!L(cellAdecEndSeq, h)); CHECK(give(h, 0, 0, 0) == E + 2); CHECK(until([&] { return !p.calls.empty() && p.calls.back().first == 3; })); g[input + 1792 * 650 + 900] ^= 1;
+        CHECK(p.pcm.size() == 100); CHECK(p.calls.size() == 202); u32 at = 0; for (u32 i = 0; i < 100; i++) { if (i == 50) { CHECK(p.calls[at].first == 2 && p.calls[at].second == E + 0x2503); at++; } CHECK(p.calls[at].first == 0); CHECK(p.calls[at + 1].first == 1 && p.calls[at + 1].second == (i == 50 ? E + 0x2503 : 0)); at += 2; }
+        static Ac3 a; a.~Ac3(); new (&a) Ac3; u32 channels = stereo ? 2 : 6; for (u32 i = 0; i < 100; i++) { CHECK(p.size[i] == (i == 50 ? 0 : 6144 * channels)); CHECK(p.code[i] == (i == 50 ? 0x80612503 : 0)); auto& t = p.input[i]; CHECK(t[0] == input + (600 + i) * 1792 && t[1] == 1792 && t[5] == 600 + i); if (i < 10) CHECK(t[2] == ~0u && t[3] == ~0u); else if (i < 50) CHECK(t[2] == 0 && t[3] == 5000 + (i - 10) * 2880); else CHECK(t[2] == (i == 50 ? 1u : 0u) && t[3] == 0xFFFFFFF0u + (i - 50) * 2880);
+            if (i == 50) { a.reset(); continue; } a.decode(g + input + (600 + i) * 1792, 1792); static float l[1536], r[1536]; a.stereo(l, r); bool same = true; for (u32 n = 0; n < 1536; n++) for (u32 q = 0; q < channels; q++) same = same && ldf(&p.pcm[i][(n * channels + q) * 4]) == (stereo ? (q ? r : l)[n] : a.pcm[q][n]); CHECK(same); }
+        // a second sequence; the game takes nothing for a while, so the decoder is busy; closing ends it in the middle
+        p.calls.clear(); p.pcm.clear(); CHECK(!L(cellAdecStartSeq, h, par)); CHECK(!give(h, 0, ~0u, ~0u)); CHECK(!L(cellAdecEndSeq, h)); CHECK(until([&] { return !p.calls.empty() && p.calls.back().first == 3; })); CHECK(p.input.back()[2] == ~0u && p.input.back()[3] == ~0u); a.reset(); a.decode(g + input, 1792); { static float l[1536], r[1536]; a.stereo(l, r); bool same = p.pcm.size() == 1; for (u32 n = 0; n < 1536 && same; n++) same = ldf(&p.pcm[0][n * channels * 4]) == (stereo ? l : a.pcm[0])[n]; CHECK(same); }   // nothing is left of the sequence before
+        p.calls.clear(); p.pcm.clear(); p.take = false; p.taken = 0; CHECK(!L(cellAdecStartSeq, h, par)); for (u32 i = 0; i < 4; i++) CHECK(!give(h, i, ~0u, ~0u)); CHECK(until([&] { return p.taken == 4; })); st32(g + au, input); CHECK(L(cellAdecDecodeAu, h, au) == E + 4); CHECK(!L(cellAdecGetPcm, h, 0)); p.hold = 1; CHECK(!L(cellAdecDecodeAu, h, au)); CHECK(until([&] { return p.inside == 1; })); CHECK(!L(cellAdecEndSeq, h));
+        HANDLE t = CreateThread(nullptr, 0, [](void* v) -> DWORD { sleep_micros(60000); ((Player*)v)->hold = 0; return 0; }, &p, 0, nullptr); u64 t0 = micros(); CHECK(!L(cellAdecClose, h)); CHECK(micros() - t0 > 30000); size_t n = p.calls.size(); CHECK(p.calls.back().first == 0); sleep_micros(20000); CHECK(p.calls.size() == n); WaitForSingleObject(t, INFINITE); CloseHandle(t); CHECK(L(cellAdecClose, h) == E + 3); CHECK(L(cellAdecEndSeq, h) == E + 3);
+    }
+}
+static Test kTests[] = { { "ports", ports }, { "mixer", mixer }, { "driver", driver }, { "bridge", bridge }, { "speakers", speakers }, { "silence", silence }, { "ac3", ac3 }, { "adec", adec } };
+
+// queues of the game that come late or change: the surround mixer's thread makes its queue while the game already asks for it (95A174, 958DFC)
+static void notify(Ppu& c) {
+    const u64 KEY = 0x8000CAFE02460300ull; auto make = [&](Ppu& c, u64 key) { u32 q = mem(16), a = mem(64); st32(g + a, 1); st32(g + a + 4, 1); CHECK(!S(128, q, a, key, 2)); return rd(q); }; auto comes = [&](u32 q) { return S(130, q, 0, 50000) == OK; };
+    CHECK(!L(cellAudioInit)); u32 a = make(c, KEY); CHECK(!L(cellAudioSetNotifyEventQueue, KEY)); CHECK(L(cellAudioSetNotifyEventQueue, KEY) == 0xFFFFFFFF80310709ull); CHECK(comes(a)); CHECK(!S(129, a, 1)); a = make(c, KEY); CHECK(!L(cellAudioSetNotifyEventQueue, KEY)); CHECK(comes(a)); CHECK(!L(cellAudioRemoveNotifyEventQueue, KEY)); CHECK(!S(129, a, 1));
+    for (u64 key : { KEY, (u64)0 }) { std::atomic<u32> q{ 0 }; go(c, 2, [&](Ppu& c, int me) { if (me) { Sleep(30); q = make(c, KEY); } else CHECK(!L(cellAudioSetNotifyEventQueue, key)); }); CHECK(comes(q)); CHECK(!L(cellAudioRemoveNotifyEventQueue, KEY)); CHECK(!S(129, q, 1)); }
+    CHECK(L(cellAudioSetNotifyEventQueue, 0x1234) == 0xFFFFFFFF80310709ull); CHECK(!L(cellAudioQuit));
+}
+static Test t_notify("notify", notify);

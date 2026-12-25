@@ -1,0 +1,10 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "passes.glsl"
+// Program 13: the picture after smoke and exposure, without the part that is brighter than tone.y (that goes into the glow)
+#include "post_tone.glsl"
+layout(binding = 8) uniform writeonly image2D o;
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy); if (p.x >= W || p.y >= H) return; vec3 c = with_smoke(p) * tone.x; vec2 b = bright_part(c); float m = b.y - b.x;
+    if (CONSOLE) c = min(floor(c * inverse(b.y) * 256.0), 255.0) * (min(floor(m), 255.0) / 256.0); else c *= min(m, 255.0) / b.y; imageStore(o, p, vec4(c, 0));
+}

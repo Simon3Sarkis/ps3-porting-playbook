@@ -1,0 +1,33 @@
+// Showing a picture while another program draws over it, as overlays (RivaTuner, CapFrameX, OBS ..) do: a render pass of their own on our picture of the window, between our last commands and the showing, without a word to anybody.
+// The validation layer blames whoever shows the picture for that (PRESENT_AFTER_WRITE after vkCmdEndRenderPass). It is not ours: surfaces.cpp has no render passes, only vkCmdBeginRendering. So these messages are counted apart; every other one still counts, also
+// behind any number of theirs. The overlays of this PC come and go (seen on 25 December 2026: 32 tests red at 8:00, none at 10:00), so the test brings its own.
+#include "surfaces.cpp"
+#include "recording.h"
+#include <cstdarg>
+namespace tmx::rt { void log(const char* f, ...) { va_list a; va_start(a, f); printf("  "); char t[300]; vsnprintf(t, sizeof t, f, a); printf("%s\n", t); va_end(a); } [[noreturn]] void stop(const char* f, ...) { va_list a; va_start(a, f); printf("STOPPED: "); vprintf(f, a); printf("\n"); fflush(stdout); TerminateProcess(GetCurrentProcess(), 3); for (;;) {} } }
+using namespace tmx::rt::gpu; static u32 failed; static RecordedMemory mem;
+#define CHECK(x, ...) do { if (!(x)) { failed++; printf("WRONG (%d): ", __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
+static struct { PFN_vkCreateRenderPass pass; PFN_vkCreateFramebuffer frame; PFN_vkCmdBeginRenderPass begin; PFN_vkCmdEndRenderPass end; PFN_vkQueuePresentKHR show; VkRenderPass made; VkCommandPool pool; std::map<VkImage, VkFramebuffer> frames; } other; static bool draws, own_mistake;
+static void commands_of(const std::function<void(VkCommandBuffer)>& f) {      // sent at once, no semaphore, then waited for: only the showing knows nothing of it
+    VkCommandBufferAllocateInfo a{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO }; a.commandPool = other.pool; a.commandBufferCount = 1; VkCommandBuffer b; vkAllocateCommandBuffers(device.device, &a, &b); VkCommandBufferBeginInfo i{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO }; vkBeginCommandBuffer(b, &i); f(b); vkEndCommandBuffer(b);
+    VkCommandBufferSubmitInfo c{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO }; c.commandBuffer = b; VkSubmitInfo2 s{ VK_STRUCTURE_TYPE_SUBMIT_INFO_2 }; s.commandBufferInfoCount = 1; s.pCommandBufferInfos = &c; vkQueueSubmit2(device.queue, 1, &s, VK_NULL_HANDLE);
+}
+static VkResult VKAPI_CALL shows(VkQueue q, const VkPresentInfoKHR* p) {
+    const Shown_Image& i = chain_images[p->pImageIndices[0]]; const VkImageSubresourceRange all{ VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+    if (draws) {
+        if (!other.made) { VkAttachmentDescription a{}; a.format = i.format; a.samples = VK_SAMPLE_COUNT_1_BIT; a.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD; a.initialLayout = a.finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR; VkAttachmentReference r{ 0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL }; VkSubpassDescription s{}; s.colorAttachmentCount = 1; s.pColorAttachments = &r; VkSubpassDependency d{ VK_SUBPASS_EXTERNAL, 0, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, 0 };
+            VkRenderPassCreateInfo c{ VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO }; c.attachmentCount = c.subpassCount = c.dependencyCount = 1; c.pAttachments = &a; c.pSubpasses = &s; c.pDependencies = &d; other.pass(device.device, &c, nullptr, &other.made); }
+        VkFramebuffer& f = other.frames[i.image]; if (!f) { VkFramebufferCreateInfo c{ VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO }; c.renderPass = other.made; c.attachmentCount = 1; c.pAttachments = &i.view; c.width = i.width; c.height = i.height; c.layers = 1; other.frame(device.device, &c, nullptr, &f); }
+        commands_of([&](VkCommandBuffer b) { VkRenderPassBeginInfo r{ VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO }; r.renderPass = other.made; r.framebuffer = f; r.renderArea.extent = { i.width, i.height }; other.begin(b, &r, VK_SUBPASS_CONTENTS_INLINE); VkClearAttachment c{ VK_IMAGE_ASPECT_COLOR_BIT, 0, {} }; c.clearValue.color.float32[0] = 1; VkClearRect t{ { { 5, 5 }, { 40, 10 } }, 0, 1 }; vkCmdClearAttachments(b, 1, &c, 1, &t); other.end(b); });
+    }
+    if (own_mistake) commands_of([&](VkCommandBuffer b) { VkImageMemoryBarrier2 m{ VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2 }; m.srcStageMask = m.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT; m.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT; m.oldLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR; m.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR; m.image = i.image; m.subresourceRange = all; VkDependencyInfo d{ VK_STRUCTURE_TYPE_DEPENDENCY_INFO }; d.imageMemoryBarrierCount = 1; d.pImageMemoryBarriers = &m;
+        m.newLayout = VK_IMAGE_LAYOUT_GENERAL; vkCmdPipelineBarrier2(b, &d); m.oldLayout = VK_IMAGE_LAYOUT_GENERAL; m.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR; vkCmdPipelineBarrier2(b, &d); });      // what we would do with a barrier forgotten before the semaphore
+    return other.show(q, p);
+}
+int main() {
+    setvbuf(stdout, nullptr, _IONBF, 0); Settings s; s.window_width = 640; s.window_height = 360; s.check = true; State st{}; st.memory = &mem; if (!device_start(s)) { printf("no device\n"); return 2; } memory = &mem; auto get = [](const char* n) { return vkGetDeviceProcAddr(device.device, n); };
+    other.pass = (PFN_vkCreateRenderPass)get("vkCreateRenderPass"); other.frame = (PFN_vkCreateFramebuffer)get("vkCreateFramebuffer"); other.begin = (PFN_vkCmdBeginRenderPass)get("vkCmdBeginRenderPass"); other.end = (PFN_vkCmdEndRenderPass)get("vkCmdEndRenderPass"); VkCommandPoolCreateInfo c{ VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO }; c.queueFamilyIndex = device.family; vkCreateCommandPool(device.device, &c, nullptr, &other.pool); other.show = vkQueuePresentKHR; vkQueuePresentKHR = shows;
+    auto some = [](int n) { for (int k = 0; k < n; k++) show({ LOCAL, 0x100000, 5120, 1280, 720 }); }; some(12); CHECK(!validation_messages, "%u messages about our own showing", validation_messages); const u32 before = others_messages;
+    draws = true; some(40); CHECK(others_messages >= before + 30, "only %u messages about the other program", others_messages - before); CHECK(!validation_messages, "%u messages about another program's drawing are counted as ours", validation_messages); draws = false; some(6);
+    own_mistake = true; some(4); own_mistake = false; CHECK(validation_messages, "a mistake of our own is not noticed behind theirs"); printf("%u messages about others, %u about the planted mistake of our own, %u wrong\n", others_messages, validation_messages, failed); fflush(stdout); TerminateProcess(GetCurrentProcess(), failed != 0);
+}

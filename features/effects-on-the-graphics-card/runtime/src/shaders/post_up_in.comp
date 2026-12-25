@@ -1,0 +1,16 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "passes.glsl"
+// What an upscaler wants to know of the scene (upscale.h), all of it in the scene's pixels: the light with smoke over it; depth; for each pixel the way to where its point was in the last picture; and how little the past is worth there.
+// The scene was drawn shifted by push0.xy, so a pixel shows what belongs to a place that much further left and up. The ways are those of the unshifted picture, as the makers want them. They are the game's own numbers (post_velocity.comp),
+// without what its blur does to them: strength, threshold and limit
+layout(binding = 0) uniform sampler2D light; layout(binding = 1) uniform sampler2D haze; layout(binding = 2) uniform sampler2D depth; layout(binding = 3) uniform usampler2D numbers;
+layout(binding = 8) uniform writeonly image2D colour; layout(binding = 9) uniform writeonly image2D deep; layout(binding = 10) uniform writeonly image2D moves; layout(binding = 11) uniform writeonly image2D mask;
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy); if (p.x >= W || p.y >= H) return; vec4 s = texelFetch(haze, p, 0); float d = texelFetch(depth, there(p), 0).r; uint id = texelFetch(numbers, there(p), 0).r >> 1 & 127u;
+    float wide = abs(size.w - 1) > 0.002 ? size.w : 1; vec2 uv = (vec2(p) + 0.5 - push0.xy) / size.xy; uv.x = (uv.x - 0.5) * wide + 0.5;       // the corners are those of the 16:9 in the middle (fit_shape in post_game.cpp)
+    float z = 1 / fma(d * 0.99999994, depth_to_z.x, depth_to_z.y); vec4 at = vec4(camera.xyz + z * (corner00.xyz + uv.x * (corner10.xyz - corner00.xyz) + uv.y * (corner01.xyz - corner00.xyz)), 1), q = at.x * matrices[id * 4] + at.y * matrices[id * 4 + 1] + at.z * matrices[id * 4 + 2] + matrices[id * 4 + 3];
+    vec2 v = q.w > 1e-6 ? (vec2(q.x, -q.y) / q.w * 0.5 + 0.5 - uv) * vec2(size.x / wide, size.y) : size.xy * 4; if (!(dot(v, v) < 1e9)) v = size.xy * 4;      // it was behind the camera: from outside the picture
+    if (push0.w != 0) v = vec2(0);                                        // only in tests (still in passes_up.cpp)
+    imageStore(colour, p, vec4(texelFetch(light, p, 0).rgb * (1 - s.a) + s.rgb, 1)); imageStore(deep, p, vec4(d)); imageStore(moves, p, vec4(v, 0, 0)); imageStore(mask, p, vec4(min(s.a * push0.z, 0.9)));
+}

@@ -1,0 +1,4 @@
+[
+    ('skip', 'if (!held) let_go = true;', 'let_go = true;', 'skip'), ('skip', 'return done = asked', 'return asked', 'skip'), ('skip', '&& t - began >= least;', ';', 'skip'), ('skip', '-3 * dt', '0', 'skip'), ('skip', 'std::min(t - last, 0.1)', '(t - last)', 'skip'), ('skip', '|| t - last > AWAY || t < last) {', ') {', 'skip'), ('skip', 't - last < 30) full = 0, last = t;', 't - last < 30) last = t;', 'skip'), ('skip', '&& !done && t >= last', '&& t >= last', 'skip'), ('skip', 'if (what == is && !done', 'if (false && !done', 'skip'),
+    ('skip', 'what != is ||', '', 'skip'), ('skip', '(pressed ? dt', '(held ? dt', 'skip'), ('skip', 'first = films++ == 0;', 'first = true;', 'skip'), ('skip', '|| done || t - last > AWAY) return {};', '|| done) return {};', 'skip'), ('skip', 't - touched < SIGN_STAYS ||', '', 'skip'), ('skip', 'age >= SIGN_AFTER || asked', 'true', 'skip'), ('skip', 'asked |= pressed;', 'asked = pressed;', 'skip'),
+]

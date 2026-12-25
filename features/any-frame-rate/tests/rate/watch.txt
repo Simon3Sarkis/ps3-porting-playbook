@@ -1,0 +1,7 @@
+dt 17DFE70
+clock 17DFD70
+gdt 17DFD88
+ticks 17DFE64
+pictures 17DFE60
+tickdt 17DFE88
+scale 17DFD94

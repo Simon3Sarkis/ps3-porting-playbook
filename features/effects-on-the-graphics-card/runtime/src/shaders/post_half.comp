@@ -1,0 +1,11 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "passes.glsl"
+// 22: the picture's distance at half size: 1 / (the farthest of 2x2 depths * scale + offset), 1 = as far as can be seen. Never a mean: that would be a place where nothing is
+layout(set = 0, binding = 0) uniform sampler2D depth;                 // D24: v / (2^24 - 1); the game reads v / 2^24, which is this times 0.99999994, exactly
+layout(set = 0, binding = 8, r32f) uniform writeonly image2D to;
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy), end = ivec2(W, H) - 1; if (any(greaterThanEqual(p, imageSize(to)))) return; float d = 0;
+    for (int k = 0; k < 4; k++) d = max(d, texelFetch(depth, there(min(2 * p + ivec2(k & 1, k >> 1), end)), 0).r);
+    imageStore(to, p, vec4(1 / fma(d * 0.99999994, depth_to_z.x, depth_to_z.y)));
+}

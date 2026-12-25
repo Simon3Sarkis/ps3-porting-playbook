@@ -1,0 +1,1 @@
+[('services', 'put_text(m, A(0), t["TITLE_ID"], 10)', 'put_text(m, A(0), t["TITLE_ID"], 16)', 'bootdisc'), ('services', 'st32(m + A(0) + 12, n["PARENTAL_LEVEL"]);', '', 'bootdisc'), ('services', 'memset(m + A(0), 0, 32); put_text', 'put_text', 'bootdisc')]

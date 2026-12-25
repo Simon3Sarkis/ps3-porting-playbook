@@ -2,6 +2,8 @@
 
 "The first game" is Twisted Metal (2012), a vehicle combat game. "The second game" is another port with the same tools, not released yet.
 
+**With the toolkit:** each step says below what `kit/` already does for you. How to use it stands in [`kit/README.md`](kit/README.md) and [`kit/docs/INTERFACE.md`](kit/docs/INTERFACE.md).
+
 Words used here: **PPU** is the PS3's main processor, **SPUs** are its helper processors, **RSX** is its graphics chip, **SPURS** is Sony's scheduler for SPU work.
 
 ## The whole way on one page
@@ -24,6 +26,25 @@ Words used here: **PPU** is the PS3's main processor, **SPUs** are its helper pr
 | 13 | One program: setup, settings, menus, shaders | 6 |
 | 14 | Linux and Steam Deck | compile for Linux from the first join |
 | 15 | Join, last checks, release | all |
+
+**What the toolkit brings to each step**
+
+| Step | In `kit/` | Still your work |
+|---|---|---|
+| 0 | `tools/scan`: survey of the program, SPU programs, raw SPU use | the judgement |
+| 1 | `template`, `tools/run_queue.py` | your folders and rules |
+| 2 | `tools/game_file.py` checks `game.txt`; the setup finds and checks copies | the list of your game's files |
+| 3 | `tools/ppu`, `tools/spu`, `tools/translate_game.py`, tests of every instruction | new instruction forms |
+| 4 | `runtime`: memory, threads, files, SPUs, sound, saves, films, offline answers | the calls your game needs that nobody has written |
+| 5 | scripted buttons, hidden runs, recordings of frames and jobs | the way into a typical scene |
+| 6 | the Vulkan renderer and shader translation | new formats and shader forms |
+| 9 | quick SPU code, exact waits, a fast graphics thread | what your game does differently |
+| 10 | scales and shapes | your game's own effects, one compute pass each |
+| 11 | rules for patches (`docs/INTERFACE.md`) | finding every place that counts frames |
+| 12 | SDL input layer | actions, button pictures and texts of your game |
+| 13 | setup window, settings, shader step, release script | your game's rows, look and icon |
+| 14 | not in it yet: see `steam-deck/` in Twisted Metal's source | all of it |
+| later | [`features/`](features/README.md): upscaling, HDR, photo mode, trophies | hooking them in |
 
 Steps 9 to 13 can run side by side. The reading for step 11 needs no graphics card and starts with step 0.
 
@@ -70,6 +91,8 @@ Do this before promising anything. It only reads files. Survey several candidate
 
 **Done when:** one page with the answers, the three greatest risks, and a yes or no.
 **Test:** a second reader confirms the counts from the raw files.
+
+**Commands:** `python kit/tools/scan/scan_eboot.py EBOOT.elf`, `spu_programs.py EBOOT.elf FOLDER` (read what it lists under UNKNOWN), `raw_spu.py EBOOT.elf`. For comparison, our first game: 3,275,160 instruction words, at least 30,250 functions, 450 imports in 33 libraries, 42 SPU programs with 337,453 instructions.
 
 ## 1. Set up the workplace
 
@@ -190,6 +213,10 @@ In the order that helped us:
 
 The first game went from about 50 ms a frame to its own limit of 33.4.
 
+5. **Let the compiler see what really runs.** In the second game the code was laid out by a profile of real play. One spot went from 135 to 148 FPS, and from 47 to 101 with only four processor cores. The profile comes from the game's code, so it stays on your PC.
+
+Before you make draws faster, sample the drawing thread. In the second game 15 of 26 ms were spent on other things ([LESSONS.md, 5.8](LESSONS.md#5-pictures)).
+
 **Done when:** the limit holds in the heaviest scenes. Report the slowest 1 % and the longest frames, not only the mean.
 **Test:** every speed-up needs a test that would notice a wrong result.
 
@@ -202,6 +229,8 @@ Result at 720p without a limit: 50 to 73 FPS before, 227 to 240 after (240 is th
 **High resolution.** Every size in the renderer is the console's size times a scale. Depth and numbers stored in pictures are never averaged. If SPU effects still run at the console's size, a larger scale sharpens nothing.
 
 **Wide pictures.** Change the camera's angle, keep the vertical view, bring flat things back into shape. Check menus, films, fades, names over objects, split screen, texts at the edges, and objects that vanish at the sides.
+
+**Upscaling and HDR** build on this step: both need the game's effects on the card. DLSS, FSR and XeSS: [UPSCALING.md](UPSCALING.md). HDR and photo mode: [features/README.md](features/README.md).
 
 **Done when:** effects, sizes and shapes can change while the game runs, and every screen was looked at in 16:9, 21:9, 32:9, 16:10 and split screen.
 
@@ -251,6 +280,8 @@ Goal: any rate and a changing rate, real frames, the right game speed.
 
 ## 13. One program: setup, settings, menus, shaders
 
+How ours looks and works, with the reasons: [INSTALL_AND_SETTINGS.md](INSTALL_AND_SETTINGS.md).
+
 - **Setup** finds the player's copy, checks, translates, compiles, and prepares the shaders. The program you give away holds no code of the game: that is made on the player's PC.
 - **Shaders:** find all shader programs in the player's own files, build known states ahead of time, and join an unknown state from general parts at once.
 - **Settings:** one table for every place that shows them. A row that does nothing yet is not shown.
@@ -282,6 +313,8 @@ Open for us in the first game: 60 FPS in the heaviest scenes, and sound without 
 3. Measured runs alone on the PC, old against new in turns.
 4. Real hands: controller, screen, sound, feel. Not for the first time here.
 5. **Install the first good version at once,** with a backup, and leave saves and settings alone. One unexplained crash holds back the new version, not the old one.
-6. Before anything goes out: search it for game files, for code generated from the game, for keys and for private details. Plant a private name on purpose to prove that the search works. We once found two sound routines in our own source that had been generated from a game's SPU program. Never generate native replacements from the game's code. Write them anew, from public descriptions where there are any. Where there are none, as with a game's own picture effects, we worked out what the program does and wrote our own version of it. That is not clean-room work, and we say so.
+6. **Give 1.0.0 only to the finished public version.** Everything before it is "test 1", "test 2".
+7. **Name two times,** the next playable version and the complete one, and after a fixed hour take nothing new in. Our estimate slipped by hours, because each test still brought something to light.
+8. Before anything goes out: search it for game files, for code generated from the game, for keys and for private details. Plant a private name on purpose to prove that the search works. We once found two sound routines in our own source that had been generated from a game's SPU program. Never generate native replacements from the game's code. Write them anew, from public descriptions where there are any. Where there are none, as with a game's own picture effects, we worked out what the program does and wrote our own version of it. That is not clean-room work, and we say so.
 
 **Done when:** the list of open points is short, honest, and part of the release notes.

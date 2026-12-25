@@ -1,0 +1,17 @@
+[
+    ('fonts_support', 'if (!at) return 0; void* p = memchr(', 'void* p = memchr(', 'fontstrings'),
+    ('fonts_support', 'memchr(m + at, (u8)A(1), n)', 'memchr(m + at, (u8)A(1), n + 1)', 'fontstrings'),
+    ('fonts_support', 'char* p = strrchr(', 'char* p = strchr(', 'fontstrings'),
+    ('fonts_support', 'k < 0 || k > 127', 'k < 0 || k > 126', 'fontkinds'),
+    ('fonts_support', 'k < 0 || k > 127', 'k > 127', 'fontkinds'),
+    ('fonts_support', "in('0', '9')) r |= 4", "in('1', '9')) r |= 4", 'fontkinds'),
+    ('fonts_support', "in('A', 'F') || in('a', 'f')", "in('a', 'f')", 'fontkinds'),
+    ('fonts_support', 'return r ? r : 0x10;', 'return r;', 'fontkinds'),
+    ('fonts_support', 'if (in(9, 13)', 'if (in(9, 12)', 'fontkinds'),
+    ('fonts_support', '(s32)guest_call(c, compare, { a, b }) < 0', '(s64)guest_call(c, compare, { a, b }) < 0', 'fontsort'),
+    ('fonts_support', 'std::stable_sort(', 'std::sort(', 'fontsort'),
+    ('fonts_support', 'memcpy(m + base + i * size, m + order[i], size); library_memory.give(copy);', 'memcpy(m + base + i * size, m + order[i], size);', 'fontsort'),
+    ('fonts_support', 'order[i] = copy + i * size', 'order[i] = base + i * size', 'fontsort'),
+    ('fonts_support', 'if (n < 2 || !size)', 'if (n < 3 || !size)', 'fontsort'),
+    ('fonts_support', 'LIB(_cellGcmFunc15) { return OK; }', 'LIB(_cellGcmFunc15) { st32(m + A(0), 1); return OK; }', 'gcmstate'),
+]

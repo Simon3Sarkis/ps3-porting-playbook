@@ -1,0 +1,16 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "passes.glsl"
+// Program 13: the bright part, a quarter of the mean over 2x2 pixels of 1280x704, for the glow; and the mean of log2(1 + brightness) of 64 tiles for the automatic exposure (4 x 16 of 160x22; in split screen each view has its part of the 64; of a wider picture the middle that the console shows)
+#include "post_tone.glsl"
+layout(binding = 8, rgba16f) uniform writeonly image2D o; layout(binding = 13, std430) buffer Sums { uint sum[64], count[64]; }; shared float logs[64]; shared int tile[64];
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy); vec2 a = vec2(p) * 2.0 * S, b = a + 2.0 * S; vec3 s = vec3(0); float l = 0.0, area = 4.0 * S * S;
+    for (int y = int(a.y + 0.01); y < b.y - 0.01; y++) for (int x = int(a.x + 0.01); x < b.x - 0.01; x++) {
+        float w = (min(x + 1.0, b.x) - max(float(x), a.x)) * (min(y + 1.0, b.y) - max(float(y), a.y)); vec3 c = with_smoke(min(ivec2(x, y), ivec2(W, H) - 1)); l += w * log2(1.0 + dot(c, GREY)); c *= tone.x; vec2 k = bright_part(c); s += c * inverse(k.y) * (w * k.x);
+    }
+    s *= 0.25 / area; imageStore(o, p, vec4(stored(s), 0));
+    ivec2 t = ivec2(floor((float(p.x) - floor((size.x / S - view.z) / 4.0)) / parts.x), p.y / 22); uint i = gl_LocalInvocationIndex; logs[i] = l / area; tile[i] = t.x < 0 || t.x >= int(parts.y) || t.y >= int(parts.z) || a.x >= size.x || a.y >= size.y ? -1 : min(int(parts.w) + t.y * int(parts.y) + t.x, 63);
+    memoryBarrierShared(); barrier();
+    if (i == 0) { int now = -1; float x = 0.0; uint n = 0; for (int k = 0; k <= 64; k++) { int q = k < 64 ? tile[k] : -2; if (q != now) { if (now >= 0) { atomicAdd(sum[now], uint(x * 2048.0 + 0.5)); atomicAdd(count[now], n); } now = q; x = 0.0; n = 0; } if (k < 64) { x += logs[k]; n++; } } }
+}

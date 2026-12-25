@@ -1,0 +1,10 @@
+#include "src/resources.h"
+ID_ICON ICON "icon/twisted_metal.ico"
+ID_FONT_TITLE RCDATA "fonts/Anton-Regular.ttf"
+ID_PICTURE RCDATA "icon/icon_256.png"
+ID_LICENCES RCDATA "packaging/LICENCES.txt"
+1 24 "launcher.manifest"
+1 VERSIONINFO
+FILEVERSION 1,0,0,0
+PRODUCTVERSION 1,0,0,0
+{ BLOCK "StringFileInfo" { BLOCK "040904b0" { VALUE "FileDescription", "Twisted Metal" VALUE "ProductName", "Twisted Metal (PC port)" VALUE "FileVersion", "1.0.0" VALUE "ProductVersion", "1.0.0" VALUE "InternalName", "Twisted Metal" VALUE "OriginalFilename", "Twisted Metal.exe" } } BLOCK "VarFileInfo" { VALUE "Translation", 0x409, 1200 } }

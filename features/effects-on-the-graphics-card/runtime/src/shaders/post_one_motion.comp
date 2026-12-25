@@ -1,0 +1,26 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#define TABLE
+#include "post_one.glsl"
+// Programs 24 and 13 at the console's size in one: post_motion.comp, then post_tone.comp and post_bright.comp, which need only the pixel itself. A group makes 8x8 pixels and the 4x4 of the bright part over them.
+// way: as post_one_velocity packs it. push0.x: 0 no motion blur
+layout(binding = 0) uniform usampler2D light; layout(binding = 1) uniform usampler2D haze; layout(binding = 2) uniform usampler2D tiles; layout(binding = 3) uniform usampler2D way;
+layout(binding = 8, rgba8ui) uniform writeonly uimage2D toned; layout(binding = 9, rgba16f) uniform writeonly image2D bright; layout(binding = 13, std430) buffer Sums { uint sum[64], count[64]; }; shared uint part[4], members[4]; shared vec4 light_[64];
+vec4 at(ivec2 p) { ivec2 q = clamp(p, ivec2(0), ivec2(W, H) - 1); if (options_a[0].x != 0.0 && q != p) return vec4(0); return vec4(light4(texelFetch(light, q, 0)), 1) * float(texelFetch(way, q, 0).r >> 16); }
+vec3 moved(ivec2 p) {
+    vec3 c = light4(texelFetch(light, p, 0)); if (push0.x == 0.0) return c; uint x = texelFetch(way, p, 0).r; if (x >> 16 == 0u) return c; int n = min(int(texelFetch(tiles, p / ivec2(64, 88), 0).r >> 3), 8); if (n == 0) return c; if (n > 2) n = n + 1 & ~1;                     // steps: 1, 2, 4, 6 or 8
+    int step_ = n == 6 ? 40 : 256 / n; ivec2 b = ivec2(bitfieldExtract(int(x), 0, 8), bitfieldExtract(int(x), 8, 8)); vec4 s = vec4(c, 1) * float(x >> 16);
+    for (int i = 1; i <= n; i++) { ivec2 d = (511 + i * b * step_) >> 10; s += at(p + d) + at(p - d - ivec2(options_a[0].x != 0.0 && d.y < 0 ? 1 : 0, 0)); } return stored(s.rgb * inverse(s.a));
+}
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy), end = ivec2(W, H) - 1, e = min(p, end); uint i = gl_LocalInvocationIndex; if (i < 4u) { part[i] = 0u; members[i] = 0u; } table();
+    vec3 c = moved(e); uvec2 h = texelFetch(haze, e, 0).rg; c = c * (1.0 - float(h.g) / 255.0) + light4(unpack(h.r)); float l = log2(1.0 + dot(c, GREY)); c *= tone.x;
+    float m = max(c.r, max(c.g, c.b)), a = floor(m) + 1.0, b = clamp(a - tone.y, 0.0, tone.z), f = inverse(a); vec3 s = c * f * b; if (e == p) imageStore(toned, p, uvec4(min(floor(c * (f * 256.0)), 255.0), min(floor(a - b), 255.0)));
+    light_[i] = vec4(s, l); memoryBarrierShared(); barrier(); ivec2 g = p >> 1; bool mine = (p & 1) == ivec2(0);
+    ivec2 first = ivec2(gl_WorkGroupID.xy) * 4; float off = floor((size.x - view.z) / 4.0); ivec2 t0 = ivec2(floor((float(first.x) - off) / parts.x), first.y / 22);
+    if (mine) {
+        s = light_[i].rgb + light_[i + 1].rgb + light_[i + 8].rgb + light_[i + 9].rgb; l = light_[i].a + light_[i + 1].a + light_[i + 8].a + light_[i + 9].a; s *= 0.0625; imageStore(bright, g, vec4(stored(s), 0));
+        ivec2 t = ivec2(floor((float(g.x) - off) / parts.x), g.y / 22), d = t - t0; int w = d.x + 2 * d.y; if (all(lessThan(2 * g, ivec2(W, H)))) { atomicAdd(part[w], uint(l * (0.25 * 2097152.0) + 0.5)); atomicAdd(members[w], 1u); }
+    } memoryBarrierShared(); barrier();
+    if (i < 4u && members[i] != 0u) { ivec2 t = t0 + ivec2(i & 1u, i >> 1); if (t.x >= 0 && t.x < int(parts.y) && t.y < int(parts.z)) { int q = min(int(parts.w) + t.y * int(parts.y) + t.x, 63); atomicAdd(sum[q], (part[i] + 512u) >> 10); atomicAdd(count[q], members[i]); } }
+}

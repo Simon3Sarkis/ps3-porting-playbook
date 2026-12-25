@@ -1,0 +1,6 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "passes.glsl"
+// Occlusion switched off: everything sees half of the sky
+layout(set = 0, binding = 8, r16f) uniform writeonly image2D to;
+void main() { imageStore(to, ivec2(gl_GlobalInvocationID.xy), vec4(1)); }

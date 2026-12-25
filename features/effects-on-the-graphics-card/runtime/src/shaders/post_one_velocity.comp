@@ -1,0 +1,22 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#include "post_one.glsl"
+// 23 at the console's size (post_velocity.comp says what it does). Out come the bytes the console keeps: x, y in quarter pixels (signed), the length in eighths; and the amount of distance blur, on its own.
+// And the longest way in every tile of 64x88 pixels, which decides about the steps of the motion blur (post_tiles.comp): the console's program looks at these rows and columns: the first tile of a row at 16 .. 79 instead of
+// 0 .. 63; the first tiles of a column not at the rows 0 .. 15, the last ones not at 72 .. 86, all others also at the row 15 of the tile below. push0.x: 0 not wanted
+layout(binding = 0) uniform sampler2D depth; layout(binding = 1) uniform usampler2D numbers; layout(binding = 8, r32ui) uniform writeonly uimage2D moves; layout(binding = 9, r16f) uniform writeonly image2D soft; layout(binding = 10, r32ui) uniform uimage2D tiles;
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy); uint length_ = 0u; if (p.x < W && p.y < H) { vec2 px = (vec2(p) + 0.5) / S; px.x -= (size.x / S - view.z) * 0.5; vec2 uv = px / view.zw; ivec2 h = there(p);
+    float z = 1 / fma(texelFetch(depth, h, 0).r * 0.99999994, depth_to_z.x, depth_to_z.y); uint id = texelFetch(numbers, h, 0).r >> 1 & 127u; vec4 q;
+    vec3 at = camera.xyz + z * (corner00.xyz + uv.x * (corner10.xyz - corner00.xyz) + uv.y * (corner01.xyz - corner00.xyz));
+    q = at.x * matrices[id * 4] + at.y * matrices[id * 4 + 1] + at.z * matrices[id * 4 + 2] + matrices[id * 4 + 3];                    // not once for all pixels where they have one object: 0.01 ms less, but RADV rounds other steps then
+    vec2 v = (vec2(q.x, -q.y) / q.w * 0.5 + 0.5 - uv) * view.zw * speed.x; float l = length(v), dead = id != 0 ? min(l, speed.y) : 0, rest = l - dead;
+    if (!(l < 1e6)) { v = vec2(0); rest = 0; } else if (l > 0) { v *= 1 - dead / l; if (rest > speed.z) { float k = speed.z / l; v *= k; rest *= k; } }
+    float far = clamp(max((z - ramps.y) / (ramps.x - ramps.y), (z - ramps.z) / (ramps.w - ramps.z)), 0, 1);
+    v = cut(vec3(v, 0)).xy; rest = cut(vec3(rest)).x;                              // as post_velocity.comp keeps them
+    ivec2 b = ivec2(clamp(floor(v * 4.0 + 0.001), -128.0, 127.0)) & 255; length_ = rest < 0.125 ? 0u : uint(floor(min(rest * 8.0 + 0.001, 255.0))); imageStore(moves, p, uvec4(uint(b.x) | uint(b.y) << 8 | length_ << 16)); imageStore(soft, p, vec4(far)); }
+    if (push0.x == 0.0) return; ivec2 t = ivec2(gl_WorkGroupID.xy) / ivec2(8, 11); int y = p.y - t.y * 88; bool last = (t.y + 1) * 88 >= H;                   // a group lies in one tile
+    uint own = subgroupMax((t.y == 0 && y < 16) || (last && y >= 72 && y != 87) ? 0u : length_), above = subgroupMax(y == 15 ? length_ : 0u); if (!subgroupElect()) return;
+    for (int k = 0; k < 2; k++) { uint m = k == 0 ? own : above; ivec2 q = t - ivec2(0, k); if (m < 8u || q.y < 0) continue; int c = int(gl_WorkGroupID.x); if (c >= 2 && q.x < imageSize(tiles).x) imageAtomicMax(tiles, q, m); if (c == 8 || c == 9) imageAtomicMax(tiles, ivec2(0, q.y), m); }
+}

@@ -1,0 +1,13 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "passes.glsl"
+// Program 17: the blurred picture laid over the sharp one by the pixel's own amount
+layout(binding = 0) uniform sampler2D light; layout(binding = 1) uniform sampler2D moves; layout(binding = 2) uniform sampler2D blurred; layout(binding = 8) uniform writeonly image2D o;
+vec3 between(ivec2 p) {                                                    // the console's own 1/4 and 3/4; the chip's sampler has only 8 bits for them
+    ivec2 c = (p + 1) / 2 - 1; vec2 k = vec2((p & 1) * -0.5 + 0.75), one = glow_size.xy - 1.0; ivec2 a = clamp(c, ivec2(0), ivec2(one)), b = clamp(c + 1, ivec2(0), ivec2(one));
+    vec3 u = texelFetch(blurred, a, 0).rgb, v = texelFetch(blurred, ivec2(a.x, b.y), 0).rgb; return mix(mix(u, texelFetch(blurred, ivec2(b.x, a.y), 0).rgb, k.x), mix(v, texelFetch(blurred, b, 0).rgb, k.x), k.y);
+}
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy); if (p.x >= W || p.y >= H) return; vec3 c = texelFetch(light, p, 0).rgb; float a = texelFetch(moves, p, 0).w; if (CONSOLE) a = floor(a * 256.0 + 0.001) / 256.0;
+    if (a > 0.0) c = stored(mix(c, CONSOLE ? between(p) : textureLod(blurred, glow_at(vec2(p) + 0.5), 0).rgb, a)); imageStore(o, p, vec4(c, 0));
+}

@@ -1,0 +1,64 @@
+Twisted Metal - PC port: what is in it, and under which licence
+===============================================================
+
+This port contains no program code, no sounds and no shaders of the game "Twisted Metal" (2012). All of that is made on
+your PC from your own copy. What there is of the game: the picture in the icon of the program (see below); pictures of the
+game's menus in the guide, which show artwork of Sony Interactive Entertainment; in the tables of changes
+(tools\ppu\patches*.txt) single instruction words, the old one and the new one; and in the program 16 bytes of one file
+of the disc, to recognise a damage in it and put it right. Some parts of the port (picture
+effects, the faster sound functions) were written by hand after studying what the game's own programs
+do; none of their code is in it. "Twisted Metal" and "PlayStation" are
+trademarks of Sony Interactive Entertainment. This port has nothing to do with Sony and is not
+approved by it.
+
+The port's own code and art ............. GNU General Public License, version 3         GPL-3.0.txt
+                                           with an additional permission (its section 7) for use with NVIDIA DLSS,
+                                           Intel XeSS and AMD FSR   GPL-3.0-additional-permission.txt
+
+The icon of the program ................. made by LittleMissGhostess, from SteamGridDB
+                                           https://www.steamgriddb.com/game/5246667/icons
+                                           It shows artwork of the game, which belongs to Sony
+                                           Interactive Entertainment. It is not under the GPL.
+
+The setup window, the pause menu, the mouse pointer and the performance overlay come
+from our other PC ports (rexglue SDK) and were changed for this game:
+  rexglue SDK ............................ BSD 3-Clause, Copyright (c) 2026, Tom Clay   rexglue-sdk.txt
+                                           Portions of it are derived from the Xenia project, BSD 3-Clause,
+                                           Copyright (c) 2022, Ben Vanik and Xenia project contributors.
+                                           Two of the files taken over are Xenia's, adapted by the SDK:
+                                           rex/ui/virtual_key.h (2021) and rex/ui/immediate_drawer.h (2022)
+
+Inside the programs:
+  Dear ImGui 1.92.5 ...................... MIT, Copyright (c) 2014-2025 Omar Cornut     imgui.txt
+  SDL 3.5.0 (controllers) ................ zlib, Copyright (c) 1997-2026 Sam Lantinga   SDL3.txt
+  AMD FSR 3.1.6 (upscaling) .............. MIT, Copyright (C) 2026 Advanced Micro Devices, Inc.
+                                           AMD-FSR3.txt
+  Anton (font of the titles) ............. SIL Open Font License 1.1                    Anton-font-OFL-1.1.txt
+  Inter (font of the texts) .............. SIL Open Font License 1.1, Copyright (c) 2016
+                                           The Inter Project Authors                    (same licence text)
+
+
+Next to them:
+  gamecontrollerdb.txt (names and buttons of controllers)  zlib, the community's SDL_GameControllerDB
+                                                                                         gamecontrollerdb.txt
+  libshaderc_shared.dll (shader compiler)  Apache 2.0; it contains glslang and SPIRV-Tools
+                                           shaderc.txt, glslang.txt, spirv-tools.txt, spirv-headers.txt
+                                           built by MSYS2 with GCC, whose own library parts are free
+                                           to pass on with it (GCC Runtime Library Exception)
+  tools\llvm (compiler: Clang and LLD 20)  Apache 2.0 with LLVM exceptions              LLVM.txt
+  tools\python (Python 3.12) ............. Python Software Foundation License           Python.txt
+
+Not included, but used: RPCS3 (GPL 2.0), which decrypts the program of your own copy. It is your own, or
+the setup downloads it when you press "Get what is missing", unchanged, from its project's page:
+  https://github.com/RPCS3/rpcs3-binaries-win   its source and licence: https://github.com/RPCS3/rpcs3
+Not included either: the PS3 system software and the update of the game. When you press that button, the setup downloads
+them from Sony's own servers. Sony's terms of use apply to them:
+  https://www.playstation.com/en-us/support/hardware/ps3/system-software/
+Not included: AMD FSR 4, NVIDIA DLSS and Intel XeSS. The game downloads one of them only when you choose it in the
+options and accept its maker's licence, which is shown first, unchanged from its maker's own page on GitHub:
+  https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK   https://github.com/NVIDIA/DLSS   https://github.com/intel/xess
+For DLSS your PC also gets NVIDIA's small library and headers from there, and makes a connector out of them for itself.
+The game goes online for them only when you press a download. If you install DLSS, NVIDIA's own software (driver, NVIDIA App)
+may still bring newer DLSS files by itself: its licence allows that, and the game neither asks for it nor can prevent it.
+These files are not free software. The port's own licence does not cover them, and theirs does not cover the port.
+No program of Sony and no part of RPCS3 is in this port. What there is of the game stands at the beginning.

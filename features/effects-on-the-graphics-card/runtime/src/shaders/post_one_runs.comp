@@ -1,0 +1,62 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "post_one.glsl"
+// Edges, step 2 (post_edges_find.comp) for the runs that post_one_first has found: one invocation each, both directions together
+// A run: neighbouring pixels of a line with an edge to the next line, the brighter side always the same. Only a run's first pixel works, for the whole run. Where an edge ACROSS the line meets the run's
+// two lines, the outline makes a step. Two steps on different sides make a Z: each half of the run is blended on its own side; on the same side a U: both halves on that side. A step's height (0 .. 1, half
+// when the light does not say) comes from the light of the four pixels around it, so that the blended line goes on where its neighbour ends.
+// o: bits 0-8 what the upper pixel keeps of itself (of 256), 9-17 the same for the one in the next line, bit 18: a run of one pixel, both keep 200 of 256 and take 55.
+// Bit 19: both change here, the upper one first (the other then takes from what it has become); bit 20: the lower one first
+layout(binding = 0) uniform usampler2D i;
+layout(binding = 8, r32ui) uniform writeonly uimage2D columns; layout(binding = 9, r32ui) uniform writeonly uimage2D line_rows;
+layout(binding = 13, std430) readonly buffer Runs { uint groups, y1, z1, count, list[]; };
+const int NONE = -1;
+bool rows; ivec2 along, across, limits; uint E1, E2, SG;
+uint at(ivec2 p) { return all(lessThan(uvec2(p), uvec2(limits))) ? texelFetch(i, p, 0).r : 0u; }
+int light(ivec2 p) { return int(texelFetch(i, clamp(p, ivec2(0), limits - 1), 0).r & 15u); }
+uint run_of(ivec2 p) { uint m = at(p); return (m & E2) == 0u ? 0u : (m & SG) != 0u ? 2u : 1u; }
+// side 0: a step in the upper line, 1: in the next one. x: the run's pixel beside the step, place along the line counted from the run's first pixel
+struct Side { ivec2 own, other, beyond; ivec2 flag; };
+Side side(ivec2 p, int k) { return k == 0 ? Side(p, p + across, p - across, p - across) : Side(p + across, p, p + 2 * across, p + across); }
+bool step_left(Side s, int x) { return (at(s.own + (x - 1) * along) & E1) != 0u; }
+bool step_right(Side s, int x) { return (at(s.own + x * along) & E1) != 0u; }
+float height(int a, int b, int top, int n) { int d = (a + b) * n + a - b; return d == 0 ? -1.0 : float(top * n + a - b) / float(d); }
+float left(Side s, int x, int n) {                                      // n: from here to the run's end. Below 0 or above 1: the light does not go on there
+    if ((at(s.own + (x - 1) * along) & E1) == 0u || (at(s.flag + (x - 1) * along) & E2) == 0u) return -1.0;
+    int u = light(s.own + x * along), l = light(s.other + x * along), f = light(s.beyond + (x - 1) * along), v = light(s.own + (x - 1) * along); return height(u - l, f - v, f - l, n);
+}
+float right(Side s, int x, int n) {
+    if ((at(s.own + x * along) & E1) == 0u || (at(s.flag + (x + 1) * along) & E2) == 0u) return -1.0;
+    int u = light(s.own + (x + 1) * along), f = light(s.beyond + (x + 1) * along), l = light(s.other + x * along), v = light(s.own + x * along); return height(u - f, l - v, l - f, n);
+}
+bool good(float h) { return h >= 0.0 && h <= 1.0; }
+uint whole(float h) { return uint((h * 0.99996948 + 1.5259022e-5) * 65536.0); }
+struct Shape { int a, b, ha, hb; bool low, u; int sa, sb; };            // from pixel a to b, heights, which line; then what the blend grows by with each pixel
+int slope(int h, int n) { float g = float(h) / 65536.0 * 1.0000305 - 1.5259022e-5; return int((2.0 - g * 2.0) * inverse(float(n)) * 65536.0); }
+Shape shape(int a, int b, uint ha, uint hb, bool low, bool u) { int n = max(b - a + 1, 1); return Shape(a, b, int(ha), int(hb), low, u, slope(int(ha), n), slope(int(hb), n)); }
+void main() {
+    uint k_ = gl_WorkGroupID.x * 64u + gl_LocalInvocationIndex; limits = ivec2(W, H); if (k_ >= min(count, uint(W * H))) return; uint w_ = list[k_]; ivec2 p = ivec2(w_ & 16383u, w_ >> 14 & 16383u); if (any(greaterThanEqual(p, limits))) return;
+    rows = w_ >> 28 != 0u; along = rows ? ivec2(1, 0) : ivec2(0, 1); across = ivec2(1) - along; E1 = rows ? 0x80u : 0x40u; E2 = rows ? 0x40u : 0x80u; SG = rows ? 0x10u : 0x20u;
+    uint mine = run_of(p); if (mine == 0u) return; int n = 2, most = rows ? W - p.x : H - p.y; for (; n < most; n++) if (run_of(p + n * along) != mine) break;                // post_one_first lists only pixels with a run, and none is longer than its line; but the end must never hang on what a list or a picture holds
+    int pos[4]; uint h[4]; float g[4]; bool there[2] = bool[](false, false);           // left and right end in the upper line, then in the next one
+    for (int k = 0; k < 2; k++) { Side s = side(p, k); g[2 * k] = left(s, 0, n); g[2 * k + 1] = right(s, n - 1, n); pos[2 * k] = step_left(s, 0) ? 0 : NONE; pos[2 * k + 1] = step_right(s, n - 1) ? n - 1 : NONE; there[0] = there[0] || good(g[2 * k]); there[1] = there[1] || good(g[2 * k + 1]); }
+    for (int k = 0; k < 4; k++) h[k] = good(g[k]) ? whole(g[k]) : 32768u;
+    if (!(there[0] && there[1]) && n > 2) for (int k = 0; k < 2; k++) {               // no clear step at both ends: the first good one from the left, the last good one from the right
+        Side s = side(p, k); int first = NONE, q = NONE; uint z = 0u;
+        for (int x = 0; x < n; x++) if (step_left(s, x)) { if (first == NONE) first = x; float v = left(s, x, n - x); if (good(v)) { q = x; z = whole(v); break; } }
+        if (q == NONE && first != NONE) { q = first; z = 32768u; } pos[2 * k] = q; h[2 * k] = z; first = NONE; q = NONE; z = 0u;
+        for (int x = n - 1; x > 0; x--) if (step_right(s, x)) { if (first == NONE) first = x; float v = right(s, x, x + 1); if (good(v)) { q = x; z = whole(v); break; } }
+        if (q == NONE && first != NONE) { q = first; z = 32768u; } pos[2 * k + 1] = q; h[2 * k + 1] = z;
+    }
+    Shape list[2]; int m = 0;
+    if (pos[0] != NONE && pos[3] != NONE) list[m++] = shape(pos[0], pos[3], h[0], h[3], false, false); if (pos[2] != NONE && pos[1] != NONE) list[m++] = shape(pos[2], pos[1], h[2], h[1], true, false);
+    if (m == 0) { if (pos[0] != NONE && pos[1] != NONE) list[m++] = shape(pos[0], pos[1], h[0], h[1], false, true); if (pos[2] != NONE && pos[3] != NONE) list[m++] = shape(pos[2], pos[3], h[2], h[3], true, true); }
+    n = min(n, most); for (int x = 0; x < n; x++) {
+        uint keep[2] = uint[](256u, 256u), order = 0u;
+        for (int k = 0; k < m; k++) {
+            Shape s = list[k]; if (x < s.a || x > s.b || s.b == s.a) continue; int mid = (s.a + s.b) >> 1; bool first = x <= mid;
+            int w = first ? min(65535, s.ha + (s.sa >> 1) + s.sa * (x - s.a)) : max(0, 65535 - s.sb * (x - mid)); int side_ = (first || s.u) == s.low ? 1 : 0; keep[side_] = keep[side_] * (uint(w >> 8) + 1u) >> 8; if (k == 1 && keep[1 - side_] != 256u) order = side_ == 1 ? 1u << 19 : 1u << 20;
+        }
+        uvec4 r = uvec4(keep[0] | keep[1] << 9 | order); if (rows) imageStore(line_rows, p + x * along, r); else imageStore(columns, p + x * along, r);
+    }
+}

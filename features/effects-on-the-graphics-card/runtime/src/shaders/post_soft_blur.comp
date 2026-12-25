@@ -1,0 +1,12 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "passes.glsl"
+// Program 17: 1 6 15 20 15 6 1 along push0.xy; the second time (push0.z) light / amount comes out. Larger pictures: two reads between pixels do for four
+layout(binding = 0) uniform sampler2D i; layout(binding = 8) uniform writeonly image2D o;
+vec4 at(ivec2 p) { return texelFetch(i, clamp(p, ivec2(0), ivec2(glow_size.xy) - 1), 0); }
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy); vec2 t = glow_size.zw, u = (vec2(p) + 0.5) * t, d = push0.xy * t;
+    vec4 s = textureLod(i, u, 0) * 20.0 + (textureLod(i, u + d * (1.0 + 6.0 / 21.0), 0) + textureLod(i, u - d * (1.0 + 6.0 / 21.0), 0)) * 21.0 + textureLod(i, u + d * 3.0, 0) + textureLod(i, u - d * 3.0, 0);
+    if (CONSOLE) { ivec2 e = ivec2(push0.xy); s = at(p) * 20.0 + (at(p + e) + at(p - e)) * 15.0 + (at(p + 2 * e) + at(p - 2 * e)) * 6.0 + at(p + 3 * e) + at(p - 3 * e); }
+    if (push0.z != 0.0) s.rgb = s.a > 0.0 ? s.rgb * inverse(s.a) : vec3(0); else s /= 64.0; imageStore(o, p, s);
+}

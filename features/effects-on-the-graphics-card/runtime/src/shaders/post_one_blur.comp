@@ -1,0 +1,19 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#define GROUP 16
+#include "post_one.glsl"
+// 11 at the console's size: post_blur.comp across and down in one; push0.x = 1: of the picture made half as large (post_halve.comp), which is then not kept
+layout(binding = 0) uniform sampler2D from; layout(binding = 8, rgba16f) uniform writeonly image2D to;
+const float K[5] = { 70. / 256, 56. / 256, 28. / 256, 8. / 256, 1. / 256 }; const int N = 24; shared uint rg[N * N], ba[N * N]; ivec2 n; bool open; vec3 mine[3];
+vec3 get(int i) { return vec3(unpackHalf2x16(rg[i]), unpackHalf2x16(ba[i]).x); }
+void put(int i, vec3 c) { c = cut(c); rg[i] = packHalf2x16(c.rg); ba[i] = packHalf2x16(vec2(c.b, 0)); }
+void load(int i) {
+    if (i >= N * N) return; ivec2 q = ivec2(gl_WorkGroupID.xy) * 16 - 4 + ivec2(i % N, i / N); if (open && (q.x < -1 || q.x > n.x)) { put(i, vec3(0)); return; } q = clamp(q, ivec2(0), n - 1);
+    if (push0.x == 0.0) { put(i, texelFetch(from, q, 0).rgb); return; } ivec2 end = textureSize(from, 0) - 1; vec3 s = vec3(0); for (int k = 0; k < 4; k++) s += texelFetch(from, min(2 * q + ivec2(k & 1, k >> 1), end), 0).rgb; put(i, stored(s / 4));
+}
+void main() {
+    int i = int(gl_LocalInvocationIndex); ivec2 p = ivec2(gl_GlobalInvocationID.xy); n = imageSize(to); open = options_b[0].x == 0; for (int k = 0; k < 3; k++) load(i + 256 * k); memoryBarrierShared(); barrier();
+    vec3 r[2]; for (int k = 0; k < 2; k++) { int j = i + 256 * k, y = j / 16, at = y * N + (j & 15); if (y < N) { vec3 s = vec3(0); for (int x = -4; x <= 4; x++) s += K[abs(x)] * get(at + 4 + x); r[k] = s; } } barrier();
+    for (int k = 0; k < 2; k++) { int j = i + 256 * k; if (j / 16 < N) put(j, r[k]); } memoryBarrierShared(); barrier();
+    if (any(greaterThanEqual(p, n))) return; vec3 s = vec3(0); for (int y = -4; y <= 4; y++) s += K[abs(y)] * get(i + (4 + y) * 16); imageStore(to, p, vec4(stored(s), 0));
+}

@@ -1,0 +1,12 @@
+[
+    ('pads', 'm[i + 12 + 4 * MOST_PADS + p] = CONNECTED;', 'm[i + 12 + 2 * MOST_PADS + p] = CONNECTED;', 'oldpads'), ('pads', 'memset(m + i, 0, 12 + 5 * MOST_PADS);', 'memset(m + i, 0, 12 + 6 * MOST_PADS);', 'oldpads'), ('pads', 's = on ? s | bit : s & ~bit; return OK;', 's = on ? bit : 0; return OK;', 'oldpads'),
+    ('pads', 'return r ? r : 1; }', 'return 1; }', 'oldpads'), ('pads', 'LIB(cellPadSetSensorMode) { return turn(A(0), SENSOR_ON, A(1)); }', 'LIB(cellPadSetSensorMode) { return OK; }', 'oldpads'),
+    ('mic', 'LIB(cellMicIsAttached) { return 0; }', 'LIB(cellMicIsAttached) { return MIC_NO_DEVICE; }', 'oldrest'), ('mic', 'return mic_on ? MIC_NOT_OPEN : MIC_NOT_INIT; }', 'return OK; }', 'oldrest'),
+    ('net', 'x >> 24, x >> 16 & 255, x >> 8 & 255, x & 255); return room;', 'x & 255, x >> 8 & 255, x >> 16 & 255, x >> 24); return room;', 'oldrest'), ('net', 'ctl = false; net_handlers = 0;', 'ctl = false;', 'oldrest'), ('net', 'if (!(net_handlers.fetch_or(1u << i) >> i & 1))', 'if (net_handlers.fetch_or(1u << i), true)', 'oldrest'),
+    ('dialogs', 'if (u32 f = A(1), user = A(2); f) at_check_callback', 'if (u32 f = 0, user = A(2); f) at_check_callback', 'oldrest'), ('audio', 'p.level = (float)c.f[1]; return OK; }', 'return OK; }', 'oldrest'),
+    ('threads', 'if (A(1)) st64(m + A(1), t % 10000000 * 100); return OK;', 'st64(m + A(1), t % 10000000 * 100); return OK;', 'oldclock'),
+    ('np', 'LIB(sceNpInit) { return lib_sceNp2Init(c, m); }', 'LIB(sceNpInit) { return OK; }', 'oldnp'), ('np', 'MANAGER(sceNpManagerRequestTicket, !A(0) || !A(1), return NP_OFFLINE)', 'MANAGER(sceNpManagerRequestTicket, !A(0) || !A(1), return OK)', 'oldnp'), ('np', 'LIB(sceNpTerm) { return lib_sceNp2Term(c, m); }', 'LIB(sceNpTerm) { return OK; }', 'oldnp'),
+    ('saves', 'LIB(cellSaveDataAutoLoad) { return start(c, { "load", false, true, DIR(1), 0, A(2), A(3), 0, A(4), A(5), 0 }); }', 'LIB(cellSaveDataAutoLoad) { return start(c, { "load", false, true, DIR(1), 0, A(2), A(3), 0, A(4), A(5), A(7) }); }', 'oldsaves'), ('saves', 'LIB(cellSaveDataAutoSave) { return start(c, { "save", true,', 'LIB(cellSaveDataAutoSave) { return start(c, { "save", false,', 'oldsaves'),
+    ('audio_decode', 'was never closed: its memory gets a new one", handle); close_decoder(c, handle); }', 'was never closed: its memory gets a new one", handle); }', 'oldfilms'),
+    ('audio_decode', 'LIB(cellAdecOpen) { return open_decoder(c, m, 16); }', 'LIB(cellAdecOpen) { return open_decoder(c, m, 12); }', 'oldfilms'),
+]

@@ -1,0 +1,18 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "post_one.glsl"
+// Edges, the easy part of step 2 (post_edges_find.comp) for both directions: pixels without an edge and runs of one pixel are done here; the first pixels of longer runs go into a list for post_one_runs, so that there
+// every invocation has work. In the list: x, y << 14, the direction << 28
+layout(binding = 0) uniform usampler2D i; layout(binding = 8, r32ui) uniform writeonly uimage2D columns; layout(binding = 9, r32ui) uniform writeonly uimage2D rows;
+layout(binding = 13, std430) buffer Runs { uint groups, y1, z1, count, list[]; };
+const uint NOTHING = 256u | 256u << 9, SINGLE = 1u << 18;
+uint kind(ivec2 p, uint before, uint x, uint after, uint E1, uint E2, uint SG, uint way) {                        // what goes into the picture, 0: nothing yet
+    uint mine = x & (E2 | SG); if ((mine & E2) == 0u) return NOTHING; if ((before & (E2 | SG)) == mine) return 0u; if ((after & (E2 | SG)) != mine) return way == 0u && ((before | x | after) & E1) != 0u ? NOTHING : SINGLE;
+    uint at = atomicAdd(count, 1u); if ((at & 63u) == 0u) atomicAdd(groups, 1u); if (at < uint(W * H)) list[at] = uint(p.x) | uint(p.y) << 14 | way << 28; return 0u;
+}
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy); if (p.x >= W || p.y >= H) return; uint x = texelFetch(i, p, 0).r;
+    if ((x & 0xC0u) == 0u) { imageStore(columns, p, uvec4(NOTHING)); imageStore(rows, p, uvec4(NOTHING)); return; }
+    uint up = p.y > 0 ? texelFetch(i, p - ivec2(0, 1), 0).r : 0u, down = p.y + 1 < H ? texelFetch(i, p + ivec2(0, 1), 0).r : 0u, left = p.x > 0 ? texelFetch(i, p - ivec2(1, 0), 0).r : 0u, right = p.x + 1 < W ? texelFetch(i, p + ivec2(1, 0), 0).r : 0u;
+    uint a = kind(p, up, x, down, 0x40u, 0x80u, 0x20u, 0u), b = kind(p, left, x, right, 0x80u, 0x40u, 0x10u, 1u); if (a != 0u) imageStore(columns, p, uvec4(a)); if (b != 0u) imageStore(rows, p, uvec4(b));
+}

@@ -1,0 +1,17 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "passes.glsl"
+// The light picture (hdr.h) gets the edges of the picture it belongs to: post_edges_blend.comp with the same marks, but no whole numbers and no upper end. Edges, step 3: blends as step 2 says, first the columns (push0.x = 0), then the rows (1). The program goes from line to line and works in place, so a pixel first takes from the line before (which has
+// itself already taken from the one before it) and then from the next line, which is still as it was
+layout(binding = 0) uniform sampler2D i;
+layout(binding = 1) uniform usampler2D how;
+layout(binding = 8, rgba16f) uniform writeonly image2D o;
+vec3 colour(ivec2 p) { return texelFetch(i, clamp(p, ivec2(0), ivec2(W, H) - 1), 0).rgb; }
+const uint SINGLE = 1u << 18; const int DEEP = 8;
+vec3 blend(vec3 own, vec3 other, uint keep, bool one) { return mix(other, own, one ? 200.0 / 256.0 : float(keep) / 256.0); }
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy); if (p.x >= W || p.y >= H) return; ivec2 across = floatBitsToInt(push0.x) != 0 ? ivec2(0, 1) : ivec2(1, 0); int k = 0; uint w[DEEP];
+    for (; k < DEEP; k++) { ivec2 q = p - (k + 1) * across; if (min(q.x, q.y) < 0) break; w[k] = texelFetch(how, q, 0).r; if ((w[k] & SINGLE) == 0u && (w[k] >> 9 & 511u) == 256u) break; }
+    vec3 c = colour(p - k * across); for (int j = k - 1; j >= 0; j--) { vec3 own = colour(p - j * across); if ((w[j] & 1u << 19) != 0u) c = blend(c, own, w[j] & 511u, false); c = blend(own, c, w[j] >> 9 & 511u, (w[j] & SINGLE) != 0u); }
+    uint u = texelFetch(how, p, 0).r; if ((u & SINGLE) != 0u || (u & 511u) != 256u) { vec3 next = colour(p + across); if ((u & 1u << 20) != 0u) next = blend(next, c, u >> 9 & 511u, false); c = blend(c, next, u & 511u, (u & SINGLE) != 0u); } imageStore(o, p, vec4(c, 0));
+}

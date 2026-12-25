@@ -1,0 +1,27 @@
+; How a player's own files become tmx_code.dll. Read by the launcher (src/prepare.cpp).
+; {version} is v106, and {changes} patches.txt; for the game without its update, as it came on the disc, they are v100 and patches_100.txt.
+; {llvm} {python} are the tools shipped with the port. Everything runs in the port's main folder. Lines with ; are explanation.
+;
+; run  | share of the bar | what the player reads | command. Runs again when a file behind "from:" changed (a folder: any
+; file in it), or when what it made was changed or damaged since. "also:" files that it makes beside the one that its command names
+run | 1 | the system's libraries | {python} -I -X utf8 tools/ppu/link_prx.py exe/fw492/libsre.prx 0x02000000 exe/fw492/libsre.elf | from: exe/fw492/libsre.prx tools/ppu/link_prx.py tools/scan/prx.py | also: exe/fw492/libsre.exports
+run | 1 | the system's libraries | {python} -I -X utf8 tools/ppu/link_prx.py exe/fw492/libspurs_jq.prx 0x02040000 exe/fw492/libspurs_jq.elf | from: exe/fw492/libspurs_jq.prx tools/ppu/link_prx.py tools/scan/prx.py | also: exe/fw492/libspurs_jq.exports
+run | 1 | the system's libraries | {python} -I -X utf8 tools/scan/spu_library.py exe/fw492/spu | from: exe/fw492/libsre.elf exe/fw492/libspurs_jq.elf exe/fw492/libsre.exports exe/fw492/libspurs_jq.exports tools/scan/spu_library.py
+run | 1 | the game's programs | {python} -I -X utf8 tools/scan/spu_programs.py exe/{version}/EBOOT.elf exe/{version}/spu | from: exe/{version}/EBOOT.elf tools/scan/spu_programs.py
+run | 6 | the game's program | tools/ppu/ppu.exe exe/{version}/EBOOT.elf generated/ppu --patches tools/ppu/{changes} | from: exe/{version}/EBOOT.elf tools/ppu/ppu.exe tools/ppu/{changes}
+run | 1 | the system's libraries | tools/ppu/ppu.exe --module libsre 1000 exe/fw492/libsre.elf generated/libsre | from: exe/fw492/libsre.elf tools/ppu/ppu.exe
+run | 1 | the system's libraries | tools/ppu/ppu.exe --module libspurs_jq 1100 exe/fw492/libspurs_jq.elf generated/libspurs_jq | from: exe/fw492/libspurs_jq.elf tools/ppu/ppu.exe
+run | 8 | the programs of the SPUs | {python} -I -X utf8 tools/spu/translate.py exe/{version}/spu exe/fw492/spu generated/spu | from: exe/{version}/spu exe/fw492/spu tools/spu
+;
+; flags | for every file. code | files (*: anything, #: a digit) | more flags | what is added to the object's name. Compiled again when the file, a header below "headers" or a flag
+; changed. wide | the same, only on a processor with AVX-512: the programs of the SPUs are compiled for AVX2 and for AVX-512, as in tools/build_spu.py, and the game picks one when it
+; starts (spu.h, SPU_ISA). Without AVX-512 {only_narrow} is -DTMX_SPU_ONLY_NARROW and the second build is left out
+headers | tools/code/include tools/code/split
+flags | -nologo -std:c++20 -O2 -clang:-ffp-contract=off -GS- -Zc:threadSafeInit- -X -w -DTMX_MODULE -Itools/code/split/include -imsvc {llvm}/lib/clang/20/include -Itools/code/include -Itools/code/split
+code | generated/ppu/*.cpp | -arch:AVX2
+code | generated/libsre/*.cpp | -clang:-march=x86-64-v3 -clang:-frounding-math
+code | generated/libspurs_jq/*.cpp | -clang:-march=x86-64-v3 -clang:-frounding-math
+code | generated/spu/*.cpp | -arch:AVX2 -clang:-frounding-math {only_narrow}
+wide | generated/spu/p#*.cpp | -clang:-march=x86-64-v4 -clang:-mavx512vbmi -clang:-mprefer-vector-width=256 -clang:-frounding-math | w
+code | tools/code/split/module.cpp | -arch:AVX2 -clang:-frounding-math
+link | -nologo -dll -entry:tmx_dll_start -nodefaultlib -opt:ref -noimplib

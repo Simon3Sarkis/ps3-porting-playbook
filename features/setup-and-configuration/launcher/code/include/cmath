@@ -1,0 +1,4 @@
+// A handful of functions for translated code; the compiler makes instructions of all but exp2f and log2f, which come from the runtime.
+#pragma once
+extern "C" { float __cdecl exp2f(float); float __cdecl log2f(float); }
+namespace std { inline double fabs(double x) { return __builtin_fabs(x); } inline float fabs(float x) { return __builtin_fabsf(x); } inline double sqrt(double x) { return __builtin_sqrt(x); } inline float sqrt(float x) { return __builtin_sqrtf(x); } }

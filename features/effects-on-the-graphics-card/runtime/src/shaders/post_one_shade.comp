@@ -1,0 +1,15 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "post_one.glsl"
+// 32 at the console's size: post_occlusion_blur.comp (it says what it does); groups away from the picture's edge do not look for it
+layout(binding = 0) uniform sampler2D a_; layout(binding = 1) uniform sampler2D z_; layout(binding = 8, r16f) uniform writeonly image2D to;
+bool near_(float a, float b) { return min(a, b) > 0.99 * max(a, b); }
+float N;
+bool line(float p, float q) { float s = p * q + N; return s * s > (p * p + N) * (q * q + N) * ao_blur.y * ao_blur.y; }
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy), n = imageSize(to), d = floatBitsToInt(push0.xy), g = ivec2(gl_WorkGroupID.xy) * 8; if (any(greaterThanEqual(p, n))) return; float z[5], a[5]; bool rim = any(lessThan(g, ivec2(2))) || any(greaterThan(g + 10, n));
+    [[unroll]] for (int k = 0; k < 5; k++) { ivec2 q = p + (k - 2) * d; if (rim) { if (q.x < 0) q.x += 4; if (q.x >= n.x) q.x -= 4; q.y = clamp(q.y, 0, n.y - 1); } z[k] = texelFetch(z_, q, 0).r; a[k] = texelFetch(a_, q, 0).r; }
+    N = ao_blur.x / S * z[2]; N *= N; bool l = line(z[1] - z[0], z[2] - z[1]), m = line(z[2] - z[1], z[3] - z[2]), r = line(z[3] - z[2], z[4] - z[3]);
+    float w0 = near_(z[0], z[2]) || l ? 1 : 0, w1 = near_(z[1], z[2]) || l || m ? 2 : 0, w3 = near_(z[3], z[2]) || r || m ? 2 : 0, w4 = near_(z[4], z[2]) || r ? 1 : 0;
+    imageStore(to, p, vec4((2 * a[2] + w0 * a[0] + w1 * a[1] + w3 * a[3] + w4 * a[4]) * inverse(2 + w0 + w1 + w3 + w4) * 1.00036));
+}

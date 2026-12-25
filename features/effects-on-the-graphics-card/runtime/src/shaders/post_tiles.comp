@@ -1,0 +1,12 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "passes.glsl"
+// Program 24 at the console's size: the longest way in a tile of 64x88 pixels decides how many steps its pixels take (1, 2, 4, 6 or 8). The rows and columns searched are the program's own, with its gaps.
+// First (push0.x = 0) the longest of the 64 pixels of every row of a column of tiles, then of the tile's rows
+layout(binding = 0) uniform sampler2D moves; layout(binding = 1) uniform usampler2D row_most; layout(binding = 8, r32ui) uniform writeonly uimage2D o;
+void main() {
+    ivec2 t = ivec2(gl_GlobalInvocationID.xy); int x0 = t.x == 0 ? 16 : t.x * 64; if (t.x * 64 >= W) return;
+    if (floatBitsToInt(push0.x) == 0) { if (t.y >= H) return; float m = 0.0; for (int x = x0; x < x0 + 64; x++) m = max(m, texelFetch(moves, ivec2(min(x, W - 1), t.y), 0).z); imageStore(o, t, uvec4(min(m * 8.0, 255.0))); return; }
+    int at = t.y * 88; if (at >= H) return; int first = t.y == 0 ? 16 : 0, last = at + 88 >= H ? 87 : 103; uint m = 0u; for (int y = first; y <= last - 15; y++) m = max(m, texelFetch(row_most, ivec2(t.x, min(at + (y == last - 15 ? last : y), H - 1)), 0).r);
+    uint n = min(m >> 3, 8u); if (n > 2u) n = n + 1u & ~1u; imageStore(o, t, uvec4(n));
+}

@@ -1,0 +1,10 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "passes.glsl"
+// 18: half the size, the mean of 2x2
+layout(set = 0, binding = 0) uniform sampler2D from;
+layout(set = 0, binding = 8, rgba16f) uniform writeonly image2D to;
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy); if (any(greaterThanEqual(p, imageSize(to)))) return; vec3 sum = vec3(0); ivec2 end = textureSize(from, 0) - 1;
+    for (int k = 0; k < 4; k++) sum += texelFetch(from, min(2 * p + ivec2(k & 1, k >> 1), end), 0).rgb; imageStore(to, p, vec4(stored(sum / 4), 0));
+}

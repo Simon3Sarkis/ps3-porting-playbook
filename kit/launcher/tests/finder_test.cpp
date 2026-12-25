@@ -1,0 +1,71 @@
+// What the setup finds in one folder, without a window.   finder_test FOLDER      (filled by made_up.py: every case is a folder below it)
+#include "../src/finder.h"
+#include "../src/options.h"
+#include <cstdio>
+#include <fstream>
+#include <windows.h>
+using namespace tmx; using namespace tmx::ui;
+static int checks, failed; static std::string now;
+static void check(bool ok, const std::string& what, int line, const std::string& more = {}) { checks++; if (!ok) { failed++; printf("FAILED line %d, %s: %s   %s\n", line, now.c_str(), what.c_str(), more.c_str()); } }
+#define CHECK(x) check(bool(x), #x, __LINE__)
+#define HAS(s, t) check((s).find(t) != std::string::npos, #s " says " t, __LINE__, (s))
+static std::string all(const Answer& a) { return a.found.message + " | " + a.more; }
+static bool is(const fs::path& a, const fs::path& b) { std::error_code e; return !a.empty() && fs::equivalent(far_name(a), far_name(b), e); }
+static void put(const fs::path& p, const std::string& s = "x") { fs::create_directories(p.parent_path()); std::ofstream(p, std::ios::binary) << s; }
+static bool junction(const fs::path& at, const fs::path& to) { return !_wsystem((L"mklink /J \"" + fs::path(at).make_preferred().wstring() + L"\" \"" + fs::path(to).make_preferred().wstring() + L"\" >nul").c_str()); }
+int wmain(int n, wchar_t** a) {
+    if (n < 2) return 2; _putenv("TMX_LOOK_ONLY_HERE=1"); const fs::path t = fs::absolute(a[1]); std::error_code e; auto in = [&](const char* name) { now = name; return t / fs::u8path(name); }; auto look = [&](const char* name) { return look_through(in(name), {}); };
+    // ---- complete ones: each piece is found, wherever it lies
+    { Look l = look("all_folder"); CHECK(is(l.game.at, t / "all_folder/Twisted Metal") && l.game.found.ok && !l.game.found.image); CHECK(is(l.update.at, t / "all_folder/RPCS3/dev_hdd0/game/BCUS98106")); CHECK(is(l.key.at, t / "all_folder/RPCS3/rpcs3.exe")); HAS(l.game.found.message, "US edition (BCUS98106)"); HAS(l.update.found.message, "1.06, installed"); CHECK(l.note.empty() && l.game.others.empty() && !l.stopped && !l.enough && !l.gone && !l.closed); }
+    { Look l = look("iso_packages"); CHECK(is(l.game.at, t / "iso_packages/Twisted Metal (USA).iso") && l.game.found.image); CHECK(is(l.update.at, t / "iso_packages/Update")); HAS(l.update.found.message, "five packages"); CHECK(l.update.found.packages.size() == 5); if (l.update.found.packages.empty()) { printf("%d checks, %d failed\n", checks, failed); return 1; } std::string order; for (auto& k : l.update.found.packages) order += k.version + " "; check(order == "01.01 01.02 01.04 01.05 01.06 ", "in their order", __LINE__, order); CHECK(!l.key.at.empty()); }
+    { Look l = look("letters"); CHECK(is(l.game.at, t / fs::u8path("letters/Игры/ツイステッド メタル/Größe 1")) && l.update.found.packages.size() == 5 && is(l.key.at, t / fs::u8path("letters/エミュレータ/rpcs3.exe"))); }
+    { Look l = look("deep"); CHECK(is(l.game.at, t / "deep/a/b/c/d/e/f/Twisted Metal.iso") && l.update.found.ok && l.key.found.ok); Limits few; few.depth = 4; l = look_through(t / "deep", {}, {}, few); CHECK(l.game.at.empty() && l.enough); HAS(l.note, "not every folder"); }
+    { Look l = look("packages_beside"); CHECK(is(l.game.at, t / "packages_beside") && l.update.found.packages.size() == 5); }
+    // ---- the update: missing, old, not all of it, damaged, of another game
+    { Look l = look("no_update"); CHECK(l.game.found.ok && l.key.found.ok && l.update.at.empty() && !l.update.found.ok); HAS(all(l.update), "was not found"); HAS(l.update.more, "Check for Game Updates"); HAS(l.update.more, "Look again"); }
+    { Look l = look("old_update"); CHECK(l.update.at.empty()); HAS(l.update.found.message, "version 1.04"); HAS(l.update.more, "Check for Game Updates"); }
+    { Look l = look("half_update"); CHECK(l.update.at.empty() && !l.update.found.ok); HAS(l.update.found.message, "1.02 and 1.05 are missing"); HAS(l.update.found.message, "All five packages are needed, one after the other"); }
+    { Look l = look("cut_package"); CHECK(l.update.at.empty()); HAS(l.update.found.message, "1.05 is not complete: 11 MB of 20 MB"); HAS(l.update.found.message, "Download it again"); }
+    { Look l = look("other_package"); CHECK(l.update.at.empty() && l.game.found.ok); HAS(l.update.found.message, "another game: BCES00081"); }
+    // ---- the game: several, encrypted, in pieces, packed, another one, not whole
+    { Look l = look("two_copies"); CHECK(!l.game.at.empty() && l.game.others.size() == 1 && l.game.found.ok && !is(l.game.at, l.game.others[0])); }
+    { Look l = look("better_copy"); CHECK(is(l.game.at, t / "better_copy/more/deeper/Twisted Metal.iso") && l.game.others.empty()); }
+    { Look l = look("encrypted"); CHECK(l.game.at.empty()); HAS(all(l.game), "encrypted"); CHECK(is(l.game.found.at, t / "encrypted/Twisted Metal (USA).iso")); }
+    { Look l = look("split"); CHECK(l.game.at.empty()); HAS(all(l.game), "\"BCUS98106.iso\" is cut into pieces (.0"); HAS(all(l.game), "joined"); }
+    { Look l = look("split_66600"); CHECK(l.game.at.empty()); HAS(all(l.game), "\"Twisted Metal\" is cut into pieces (.66600"); }
+    { Look l = look("archive"); CHECK(l.game.at.empty()); HAS(all(l.game), "\"Twisted.Metal.USA.PS3.7z\" is an archive. Unpack it first."); }
+    { Look l = look("edition"); CHECK(l.game.at.empty()); HAS(all(l.game), "another edition"); HAS(all(l.game), "BCES01010"); CHECK(l.game.more.empty()); }
+    { Look l = look("other_games"); CHECK(l.game.at.empty()); HAS(all(l.game), "2 other games are here, but not Twisted Metal."); }
+    { Look l = look("incomplete"); CHECK(l.game.at.empty()); HAS(all(l.game), "weapons.bnk is missing"); HAS(all(l.game), "not complete"); }
+    { Look l = look("broken_and_edition"); CHECK(l.game.at.empty()); HAS(all(l.game), "weapons.bnk is missing"); CHECK(is(l.game.found.at, t / "broken_and_edition/Twisted Metal")); }
+    { Look l = look("cut_image"); CHECK(l.game.at.empty()); HAS(all(l.game), "ends too early"); }
+    { Look l = look("empty"); CHECK(l.game.at.empty() && l.update.at.empty() && l.key.at.empty()); HAS(all(l.game), "not found here"); HAS(all(l.game), "BCUS98106"); }
+    // ---- RPCS3: not there, without the system software, with an old one; and one that knows where the game is
+    { Look l = look("no_rpcs3"); CHECK(l.key.at.empty() && l.game.found.ok); HAS(all(l.key), "RPCS3 was not found"); HAS(all(l.key), "has no keys"); HAS(all(l.key), "free"); HAS(all(l.key), "system software 4.92"); HAS(all(l.key), "Install Firmware"); }
+    { Look l = look("no_firmware"); CHECK(l.key.at.empty()); HAS(all(l.key), "no PS3 system software yet"); HAS(all(l.key), "4.92 from playstation.com"); HAS(all(l.key), "Install Firmware"); HAS(all(l.key), "Look again"); CHECK(is(l.key.found.at, t / "no_firmware/RPCS3/rpcs3.exe")); }
+    { put(t / "no_firmware/RPCS3/dev_flash/sys/external/libsre.sprx"); put(t / "no_firmware/RPCS3/dev_flash/sys/external/libspurs_jq.sprx"); put(t / "no_firmware/RPCS3/dev_flash/vsh/etc/version.txt", "release:04.9000:\n"); Look l = look("no_firmware"); CHECK(l.key.at.empty()); HAS(all(l.key), "system software 4.90. The port needs 4.92."); fs::remove_all(t / "no_firmware/RPCS3/dev_flash", e); }
+    { now = "known"; Look l = look_through(t / "known/empty", {}); CHECK(is(l.game.at, t / "known/elsewhere/TM") && l.game.outside && l.key.outside && l.update.outside); HAS(l.game.found.message, "Your RPCS3 knows where it is"); HAS(l.update.found.message, "as your RPCS3 has installed it"); }
+    // ---- one file, or a folder inside the copy
+    { now = "chosen"; Look l = look_through(t / "iso_packages/Twisted Metal (USA).iso", {}); CHECK(l.game.found.ok && l.game.found.image && l.update.found.ok && l.key.found.ok); l = look_through(t / "two_copies/Twisted Metal (USA).iso", {}); CHECK(l.game.found.image && l.game.others.empty()); l = look_through(t / "encrypted/Twisted Metal (USA).iso", {}); HAS(all(l.game), "encrypted");
+      l = look_through(t / "all_folder/Twisted Metal/PS3_GAME/USRDIR", {}); CHECK(is(l.game.at, t / "all_folder/Twisted Metal")); l = look_through(t / "all_folder/Twisted Metal/PS3_GAME/", {}); CHECK(is(l.game.at, t / "all_folder/Twisted Metal")); l = look_through(t / "archive/Twisted.Metal.USA.PS3.7z", {}); HAS(all(l.game), "archive");
+      l = look_through(t / "all_folder/RPCS3/rpcs3.exe", {}); CHECK(l.key.found.ok && l.update.found.ok); Limits only; only.only = 0; l = look_through(t / "known/empty", {}, {}, only); CHECK(l.game.at.empty()); }
+    // ---- links: in circles, and one that leads to the game
+    { now = "links"; fs::path d = t / "links"; put(d / "one/two/x"); CHECK(junction(d / "one/two/up", d / "one")); CHECK(junction(d / "one/two/top", t)); CHECK(junction(d / "one/again", d / "one/two")); CHECK(junction(d / "nowhere", d / "gone")); int seen = 0; Look l = look_through(d, {}, [&](auto&, uint64_t) { seen++; return seen < 500; }); CHECK(!l.stopped && l.folders <= 5 && l.game.at.empty());
+      CHECK(junction(d / "games", t / "all_folder/Twisted Metal")); l = look_through(d, {}); CHECK(l.game.found.ok && is(l.game.at, t / "all_folder/Twisted Metal")); for (auto x : { "one/two/up", "one/two/top", "one/again", "nowhere", "games" }) RemoveDirectoryW((d / x).c_str()); CHECK(fs::exists(t / "all_folder/Twisted Metal/PS3_DISC.SFB")); }
+    // ---- names longer than Windows' old limit: looked into, and said plainly when the copy itself is too deep to be used
+    { now = "long"; std::wstring name(100, L'n'); fs::path d = t / "long" / name / name / name; fs::create_directories(far_name(d / "update"), e); CHECK(!e); fs::copy(far_name(t / "iso_packages/Twisted Metal (USA).iso"), far_name(d / "Twisted Metal.iso"), e); CHECK(!e); Look l = look_through(t / "long", {}); CHECK(l.folders >= 5); check(l.game.found.ok && l.game.found.image, "the image is found", __LINE__, std::to_string(l.folders) + " " + all(l.game));
+      fs::copy(far_name(t / "all_folder/Twisted Metal"), far_name(d / "copy"), fs::copy_options::recursive, e); fs::remove(far_name(d / "Twisted Metal.iso"), e); l = look_through(t / "long", {}); if (too_long(d / "copy", (size_t)game_file().longest_name)) { CHECK(l.game.at.empty()); HAS(all(l.game), "long"); } else CHECK(l.game.found.ok); fs::remove_all(far_name(t / "long"), e); }
+    // ---- a folder nobody may open
+    { now = "closed"; fs::path d = t / "closed"; put(d / "shut/inside/x"); put(d / "open/x"); std::wstring q = L"icacls \"" + (d / "shut").make_preferred().wstring() + L"\" "; CHECK(!_wsystem((q + L"/deny *S-1-1-0:(RD) >nul").c_str())); Look l = look_through(d, {}); CHECK(l.closed == 1 && !l.gone); HAS(l.note, "1 folder could not be opened"); l = look_through(d / "shut", {}); HAS(l.note, "does not allow this folder to be opened"); CHECK(!_wsystem((q + L"/remove:d *S-1-1-0 >nul").c_str())); }
+    // ---- the place goes away: a drive that is not there, and a folder that disappears in the middle
+    { now = "gone"; wchar_t w[] = L"A:\\"; for (w[0] = L'Z'; w[0] > L'C' && GetDriveTypeW(w) != DRIVE_NO_ROOT_DIR; w[0]--) {} Look l = look_through(fs::path(w) / "Games", {}); CHECK(l.gone && l.game.at.empty()); HAS(l.note, "is not there any more. Connect it"); l = look_through(t / "never was", {}); CHECK(l.gone); HAS(l.note, "This folder is not there");
+      fs::copy(t / "all_folder/Twisted Metal", t / "leaves/1/game", fs::copy_options::recursive, e); fs::create_directories(t / "leaves/1/game", e); fs::copy(t / "all_folder/Twisted Metal", t / "leaves/1/game", fs::copy_options::recursive | fs::copy_options::overwrite_existing, e); put(t / "leaves/2/3/4/x"); int calls = 0; l = look_through(t / "leaves", {}, [&](auto&, uint64_t) { if (++calls == 5) { std::error_code x; fs::rename(t / "leaves", t / "left", x); } return true; }); CHECK(calls >= 5 && l.gone && l.game.at.empty() && l.game.others.empty()); HAS(l.note, "not there any more"); fs::remove_all(t / "left", e); }
+    { now = "thrown"; int calls = 0; Look l = look_through(t / "deep", {}, [&](auto&, uint64_t) -> bool { if (++calls == 3) throw fs::filesystem_error("the device is not ready", std::make_error_code(std::errc::io_error)); return true; }); CHECK(l.gone && l.game.at.empty() && l.update.at.empty() && l.key.at.empty()); HAS(l.note, "could not be read to the end"); HAS(all(l.game), "not found here"); }
+    // ---- it can be stopped, and ends by itself
+    { now = "stop"; int calls = 0; Look l = look_through(t, {}, [&](auto&, uint64_t) { return ++calls < 3; }); CHECK(l.stopped && l.folders == 2 && calls == 3); HAS(l.note, "Stopped"); Limits few; few.folders = 4; l = look_through(t / "deep", {}, {}, few); CHECK(l.enough && l.folders == 4); }
+    // ---- the head of a package
+    { now = "package"; fs::path d = t / "iso_packages/Update"; Package k; auto v = packages_in(d); CHECK(v.size() == 5); for (auto& x : v) { CHECK(x.title == "BCUS98106" && x.bytes == x.should); CHECK(sha1_of(x.at, {}, 32) == x.sum && sha1_of(x.at) != x.sum); if (x.version == "01.04") { CHECK(x.needs == "01.02"); k = x; } if (x.version == "01.01") CHECK(x.needs.empty()); } CHECK(short_version("01.04") == "1.04");
+      std::string b; read_file(k.at.wstring(), b); fs::path f = t / "head.pkg"; auto with = [&](size_t at, const std::string& x) { std::string c = b; c.replace(at, x.size(), x); put(f, c); Package p; return read_package(f, p); }; CHECK(with(0, "\x7FPKG")); CHECK(!with(1, "X")); CHECK(!with(6, std::string("\0\2", 2))); CHECK(!with(0x36, "_")); put(f, b.substr(0, 60)); CHECK(!read_package(f, k)); put(f, ""); CHECK(!read_package(f, k)); CHECK(with(8, "\xFF\xFF\xFF\xFF") && with(12, "\xFF\xFF\xFF\xFF")); for (size_t i = 0; i < b.size(); i++) with(i, "\xFF"); fs::remove(f, e);
+      Package half = v[1]; half.bytes--; v.insert(v.begin(), half); Steps s = steps_of(v); CHECK(s.use.size() == 5 && s.cut.empty() && s.missing.empty()); v.erase(v.begin()); v.push_back(half); s = steps_of(v); CHECK(s.use.size() == 5 && s.cut.empty()); auto w = v; for (auto& x : w) if (x.version == "01.02") x.title = "BCES00081"; s = steps_of(w); CHECK(s.missing.size() == 1 && s.missing[0] == "01.02"); std::erase_if(v, [](auto& x) { return x.version == "01.06"; }); s = steps_of(v); CHECK(s.missing == std::vector<std::string>{ "01.06" }); }
+    printf("%d checks, %d failed\n", checks, failed); return failed != 0;
+}

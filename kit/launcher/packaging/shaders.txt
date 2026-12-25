@@ -1,0 +1,4 @@
+; The variables that make the game (PROGRAM.exe --engine) build all shaders ahead and end, without a window (runtime/src/prepare.cpp). {file}: it writes "done all" there and, in a second line, the seconds left.
+; Without this file the setup leaves the step out.
+TMX_BUILD_SHADERS=1
+TMX_SHADER_PROGRESS={file}

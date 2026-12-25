@@ -1,0 +1,15 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "passes.glsl"
+// Edges, step 1 (the game's SPU task "edgepost-mlaa", found out by us from the program and its recorded pictures): what every pixel has beside it.
+// 0x80 an edge to the right, 0x40 an edge below, 0x20 brighter than its right neighbour, 0x10 brighter than the one below, low 4 bits: how bright it is, from bit 8: the same in 8 bits.
+// An edge: one colour differs by at least max(16, a quarter of the brightest colour), of the darker of the two pixels
+layout(binding = 0) uniform sampler2D i;
+layout(binding = 8, r32ui) uniform writeonly uimage2D o;
+ivec4 at(ivec2 p) { return ivec4(texelFetch(i, clamp(p, ivec2(0), ivec2(W, H) - 1), 0) * 255.0 + 0.5); }
+int limit(ivec3 c) { return max(16, max(c.r, max(c.g, c.b)) >> 2); }
+uint beside(ivec3 a, ivec3 b, uint edge, uint sign_) { ivec3 d = abs(a - b); return (max(d.r, max(d.g, d.b)) >= min(limit(a), limit(b)) ? edge : 0u) | (a.r + a.g + a.b > b.r + b.g + b.b ? sign_ : 0u); }
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy); if (p.x >= W || p.y >= H) return; ivec3 c = at(p).rgb; uint sum = uint(c.r + c.g + c.b);
+    imageStore(o, p, uvec4(sum * 1365u >> 16 | beside(c, at(p + ivec2(1, 0)).rgb, 0x80, 0x20) | beside(c, at(p + ivec2(0, 1)).rgb, 0x40, 0x10) | sum / 3 << 8));
+}

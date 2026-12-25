@@ -1,0 +1,14 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "passes.glsl"
+// 20: reflections in the lens: eight tinted copies of the glow, mirrored about the middle (sizes above 0) and scaled, darker towards the corners. A copy ends where the picture ends.
+// On a wide picture the middle 16:9 part makes the same reflections as on the console: the darkening is 0 from there on
+layout(set = 0, binding = 0) uniform sampler2D from;
+layout(set = 0, binding = 8, rgba16f) uniform writeonly image2D to;
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy), n = imageSize(to), m = ivec2(int(size.x / (16 * S) + 0.5), n.y / 2); if (any(greaterThanEqual(p, n))) return; vec3 sum = vec3(0); vec2 shape = vec2(n.y * view.z / view.w, n.y);
+    for (int k = 0; k < 8; k++) {
+        ivec2 q = ivec2(-(vec2(p) - vec2(m)) / lens[k].w); if (any(greaterThanEqual(q, m)) || any(lessThan(q, -m))) continue; vec2 c = 2 * vec2(q) / shape; float d = dot(c, c), dark = max(0, 1 - d * d);
+        sum += texelFetch(from, q + m, 0).rgb * dark * lens[k].rgb;
+    } imageStore(to, p, vec4(stored(clamp(sum * corner.w, 0, 254)), 0));
+}

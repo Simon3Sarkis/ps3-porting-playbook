@@ -1,0 +1,47 @@
+// The player's own copy of the game: what is chosen, whether it is right, and in plain words what is wrong with it. Reads only, never writes into it.
+#pragma once
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <map>
+#include <string>
+#include <vector>
+#include "game_file.h"
+namespace tmx::ui {
+namespace fs = std::filesystem;
+struct Package { fs::path at; std::string title, version, needs, sum; uint64_t bytes = 0, should = 0; };      // what the open header of an update package says (.pkg). version: the one it brings, "01.04"; needs: the one that has to be there first, empty = none; sum: its own SHA-1, over everything but the last 32 bytes; should: how long it is when it is whole
+struct Found { bool ok = false, warning = false; std::string message; fs::path at; bool image = false; uint64_t bytes = 0; std::vector<Package> packages; std::string id, help; };      // at: the folder that holds PS3_GAME (disc), PARAM.SFO (update), or the file. packages: the update is not installed yet, these are its steps in their order. id: whose it is, as far as that can be read. help: what the player can do, where message only says what is wrong
+Found check_disc(const fs::path&);                                    // a folder with PS3_GAME (or PS3_GAME itself, or its USRDIR), or a decrypted disc image
+Found check_update(const fs::path&);                                  // the installed update: the folder with the game's title id, or one above it, or RPCS3's folder; or a folder with its packages
+bool read_package(const fs::path&, Package&);                         // false: this is no PlayStation 3 package. Reads only the header and the end
+struct Steps { std::vector<Package> use; std::vector<std::string> missing; std::string cut; }; Steps steps_of(const std::vector<Package>&);      // of these packages the ones that lead from the disc's version to the last one; which versions are missing; what is wrong with one that is not whole
+std::vector<Package> packages_in(const fs::path&, int depth = 3);     // all packages in a folder and a little below it, of any game
+std::string short_version(const std::string&);                        // "01.23" -> "1.23"
+struct Decrypted { fs::path rpcs3, firmware; std::vector<fs::path> files; };      // rpcs3: it decrypts; else all files are there already, in the order of GameFile::plain()
+Found check_decryption(const fs::path&, Decrypted* out = nullptr);    // rpcs3.exe (or its folder), or a folder with files that are decrypted already
+fs::path find_rpcs3(const std::vector<fs::path>& beside);               // next to what was chosen, and where people put it
+const char* rpcs3_help(bool there);                                  // why RPCS3 is needed and what to do; there: only its system software is not right
+fs::path rpcs3_game(const fs::path& rpcs3_exe);                       // where RPCS3 has noted that the game lies (config/games.yml); empty = it does not know it
+fs::path rpcs3_drive(const fs::path& rpcs3_exe, const char* device);  // "/dev_hdd0/" or "/dev_flash/": where the player told RPCS3 to keep it
+std::map<std::string, std::string> read_sfo(const std::string& bytes);
+std::string sha1_of(const fs::path&, const std::function<bool(uint64_t)>& step = {}, uint64_t without = 0);        // small letters; empty = cannot be read, or stopped. without: so many bytes at the end are left out
+struct Entry { std::wstring name; unsigned long attributes = 0, tag = 0; uint64_t bytes = 0; bool folder() const, link() const, away() const; };      // link: a junction or a symbolic link; away: only in the cloud (OneDrive), reading it would fetch it
+unsigned long list_folder(const fs::path&, std::vector<Entry>&);      // one folder, also behind very long names; 0, or the error of Windows
+std::wstring far_name(const fs::path&);                               // the form in which Windows takes names of any length
+bool too_long(const fs::path& folder, size_t longest_below);          // the names in it would be longer than Windows allows this program
+std::string utf8(const fs::path&);
+bool has_old_folders(const fs::path& data);                           // one of the folders that game.txt calls `renamed` is there under its old name
+std::vector<std::string> take_over_folders(const fs::path& data);     // gives them their names of today, so that nothing that an older version of the port has made is made again. What was done or could not be done, for the log. Overwrites nothing
+struct Image {                                                        // a disc image (ISO 9660, files in several pieces as PS3 discs have them)
+    struct Piece { uint64_t at, bytes; }; struct File { std::string path; uint64_t bytes; std::vector<Piece> pieces; }; std::vector<File> files; std::string error;
+    ~Image(); bool open(const fs::path&, bool only_head = false); const File* find(const std::string& path) const; bool read(const File&, uint64_t at, void* to, size_t bytes);
+    uint64_t end = 0;                                                 // where the last file ends: a shorter image is not complete. only_head: just what lies directly in the disc and in PS3_GAME, for a quick look at whose it is
+private:
+    void* handle = nullptr; bool head = false; bool raw(uint64_t at, void* to, size_t bytes); bool folder(uint32_t sector, uint32_t bytes, const std::string& path, int depth);
+};
+// What the texts say about the game: all of it comes from game.txt
+const std::string& title_id(); std::string update_number(), system_number();      // "1.23", "4.56"
+std::string in_words(size_t n); std::string listed(const std::vector<std::string>&);      // "five"; "a, b and c"
+bool other_edition(const std::string& title);                         // a disc of this title is another edition of the game
+std::wstring program_name();                                          // the name of the port's program, without .exe
+}

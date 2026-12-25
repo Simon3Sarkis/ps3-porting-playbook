@@ -1,0 +1,15 @@
+[
+    ('runtime/src/menu_extras.cpp', 'p.focus = have || match ? 1 : 0;', 'p.focus = 0;'),
+    ('runtime/src/menu_extras.cpp', 'return e.empty() ? "=" : "<";', 'return "=";'),
+    ('runtime/src/menu_extras.cpp', 'if (!wrong.empty()) for (auto& x : p.lines) x.hint = tr(wrong);', ''),
+    ('runtime/src/menu_extras.cpp', 'if (match) h += ', 'if (false) h += '),
+    ('runtime/src/menu_extras.cpp', 'if (set_up && !found.empty())', 'if (true)'),
+    ('runtime/src/menu_extras.cpp', 'wrong = e; if (e.empty()) report = out', 'if (e.empty()) report = out'),
+    ('runtime/src/menu_extras.cpp', 'parts.clear(); saved.clear();', 'parts.clear();'),
+    ('runtime/src/menu_book.cpp', 'if (w == MORE && out.more_news && out.more_news() != more_seen)', 'if (false)'),
+    ('runtime/src/menu_book.cpp', 'if (to == "=") return leave_for(RESTART);', 'if (to == "=") return back();'),
+    ('runtime/src/menu_book.cpp', 'v.lines.back().fixed = l.fixed;', ''),
+    ('runtime/src/menu_book.cpp', 'out.more ? out.more(to, match).focus : 0', '0'),
+    ('launcher/src/pc_settings.cpp', 'if (low(x.values[i].value) == low(now)) x.index = (int)i;', ';'),
+    ('launcher/src/pc_settings.cpp', 'if (x.index < 0) { x.index = (int)x.values.size(); x.values.push_back({ g->second.gone.label', 'if (false) { x.index = (int)x.values.size(); x.values.push_back({ g->second.gone.label'),
+]

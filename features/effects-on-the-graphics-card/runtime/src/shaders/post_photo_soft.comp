@@ -1,0 +1,22 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "passes.glsl"
+// The photo mode's unsharpness: as through a lens that is set to one distance. Every pixel collects from the circles of its neighbours that reach it: 128 looks on a spiral, turned a little from pixel to pixel. What lies behind the pixel's own
+// place may not spread over it further than the pixel itself is unsharp, so a sharp edge stays sharp in front of an unsharp ground; what lies in front spreads freely.
+// While a picture is taken (push1.x: of how many looks at the same point, push1.y: which one this is) nothing is turned from pixel to pixel, or the dice would be seen in a large picture: all looks share one spiral, each takes every so-many-th place of it.
+// Half of the places lie within the circle of what is endlessly far away, which is most of a picture; the others reach out to the largest circle, for things right in front.
+// push0: focus (in parts of the far plane, as z here), the circle's size in the console's pixels for things endlessly far away, the largest one, 1: with the fourth number (the density of the smoke). Only one view, so the depth is found by its share of the picture (an upscaler: it is smaller)
+layout(binding = 0) uniform sampler2D light; layout(binding = 1) uniform sampler2D depth; layout(binding = 8) uniform writeonly image2D o;
+const int LOOKS = 128;
+float far_of(vec2 uv) { ivec2 n = textureSize(depth, 0); return 1.0 / (texelFetch(depth, clamp(ivec2(uv * vec2(n)), ivec2(0), n - 1), 0).r * depth_to_z.x + depth_to_z.y); }
+float circle(float z) { return min(abs(1.0 - push0.x / max(z, 1e-9)) * push0.y, push0.z) * S; }       // radius in pixels
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy); if (p.x >= W || p.y >= H) return; vec2 one = 1.0 / vec2(size.xy), uv = (vec2(p) + 0.5) * one; float z = far_of(uv), own = circle(z); vec4 c = textureLod(light, uv, 0);
+    float most = push0.z * S, inner = min(push0.y * S, most), of = max(push1.x, 1.0), turn = push1.x > 0.0 ? 0.0 : fract(52.9829189 * fract(dot(vec2(p), vec2(0.06711056, 0.00583715)))) * 6.2831853, area = max(own * own, 0.25); vec4 sum = c / area; float all = 1.0 / area; const float HALF = float(LOOKS / 2);
+    [[unroll]] for (int i = 0; i < LOOKS; i++) {
+        bool outer = i >= LOOKS / 2; float n = (float(outer ? i - LOOKS / 2 : i) * of + push1.y + 0.5) / (HALF * of), r = outer ? sqrt(mix(inner * inner, most * most, n)) : sqrt(n) * inner, part = (outer ? most * most - inner * inner : inner * inner) / HALF, a = fract((float(i) * of + push1.y) * 0.381966011) * 6.2831853 + turn; if (part <= 0.0) continue;
+        vec2 at = uv + vec2(cos(a), sin(a)) * r * one; if (any(lessThan(at, vec2(0))) || any(greaterThan(at, vec2(1)))) continue;
+        float q = far_of(at), k = circle(q); if (q > z * 1.02) k = min(k, own); float w = smoothstep(r - 1.0 - most * 0.02, r + 1.0, k); if (w <= 0.0) continue; w *= part / (0.32 * max(k * k, 0.25)); sum += textureLod(light, at, 0) * w; all += w;
+    }
+    imageStore(o, p, push0.w != 0.0 ? sum / all : vec4((sum / all).rgb, 0));
+}

@@ -1,0 +1,15 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "passes.glsl"
+// Program 14: ambient light * occlusion + direct light; smoke and fire. Occlusion and smoke have half the size: each pixel mixes four cells, weights 9 3 3 1 divided by how far the cell's depth is from its own.
+layout(binding = 0) uniform sampler2D colour; layout(binding = 1) uniform sampler2D sun; layout(binding = 2) uniform sampler2D depth; layout(binding = 3) uniform sampler2D shade; layout(binding = 4) uniform sampler2D smoke;
+layout(binding = 8) uniform writeonly image2D lit; layout(binding = 9) uniform writeonly image2D haze;
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy); if (p.x >= W || p.y >= H) return; ivec2 cells = textureSize(shade, 0), own = p / 2, other = own + (p & 1) * 2 - 1; float z = texelFetch(depth, there(p), 0).r, w[4], n = 0.0, ao = 0.0, ao0[4]; vec4 s = vec4(0), s0[4]; ivec2 c[4];
+    for (int k = 0; k < 4; k++) {                                          // own, beside, above or below, across
+        c[k] = ivec2((k & 1) == 0 ? own.x : other.x, k < 2 ? own.y : other.y); ivec2 q = clamp(c[k], ivec2(0), cells - 1); vec4 d = textureGather(depth, clamp(vec2(2 * q + 1) + origin.xy, alone.xy + 1.0, alone.zw) * whole_pixel.xy); float far = max(max(d.x, d.y), max(d.z, d.w));
+        w[k] = (k == 0 ? 9.0 : k == 3 ? 1.0 : 3.0) * inverse(abs(z - far) + 1e-5); n += w[k]; c[k].x = c[k].x == q.x || options_a[0].x == 0.0 ? 1 : 0; ao0[k] = texelFetch(shade, q, 0).r; s0[k] = c[k].x == 1 ? texelFetch(smoke, min(in_smoke(q), textureSize(smoke, 0) - 1), 0) : vec4(0);      /* half of an odd size is rounded down there */
+    }
+    n = inverse(n); for (int k = 0; k < 4; k++) { float v = w[k] * n; ao += v * ao0[k]; s += v * s0[k]; } ao = ao > 1.0 ? 1.0 + (ao - 1.0) * (ao - 1.0) : ao * ao;
+    imageStore(lit, p, vec4(stored(light_of(texelFetch(colour, there(p), 0)) * ao + light_of(texelFetch(sun, there(p), 0))), 0)); float a = CONSOLE ? min(floor(s.a * 256.0), 255.0) / 255.0 : min(s.a * (256.0 / 255.0), 1.0); imageStore(haze, p, vec4(stored(max(s.rgb, 0.0) * 32.0), a));
+}

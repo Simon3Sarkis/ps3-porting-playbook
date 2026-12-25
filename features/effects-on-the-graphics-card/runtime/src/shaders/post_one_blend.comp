@@ -1,0 +1,16 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "post_one.glsl"
+// Edges, step 3 at the console's size: post_edges_blend.comp (it says what it does), but most pixels, which neither give nor take, are done with one look
+layout(binding = 0) uniform sampler2D i; layout(binding = 1) uniform usampler2D how; layout(binding = 8, rgba8) uniform writeonly image2D o;
+const uint SINGLE = 1u << 18, NOTHING = 256u | 256u << 9; const int DEEP = 8;
+ivec3 colour(ivec2 p) { return ivec3(texelFetch(i, clamp(p, ivec2(0), ivec2(W, H) - 1), 0).rgb * 255.0 + 0.5); }
+ivec3 blend(ivec3 own, ivec3 other, uint keep, bool one) { return one ? (own * 200 + other * 55) >> 8 : (other * 256 + (own - other) * int(keep)) >> 8; }
+bool still(uint w) { return (w & SINGLE) == 0u && (w >> 9 & 511u) == 256u; }                 // the pixel in the next line takes nothing
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy); if (p.x >= W || p.y >= H) return; ivec2 across = floatBitsToInt(push0.x) != 0 ? ivec2(0, 1) : ivec2(1, 0), b = p - across; vec4 own_ = texelFetch(i, p, 0);
+    uint u = texelFetch(how, p, 0).r, v = min(b.x, b.y) < 0 ? NOTHING : texelFetch(how, b, 0).r; if (u == NOTHING && still(v)) { imageStore(o, p, own_); return; } ivec3 c = ivec3(own_.rgb * 255.0 + 0.5);
+    if (!still(v)) { uint w[DEEP]; int k = 0; for (; k < DEEP; k++) { ivec2 q = p - (k + 1) * across; if (min(q.x, q.y) < 0) break; w[k] = k == 0 ? v : texelFetch(how, q, 0).r; if (still(w[k])) break; }
+        c = colour(p - k * across); for (int j = k - 1; j >= 0; j--) { ivec3 own = colour(p - j * across); if ((w[j] & 1u << 19) != 0u) c = blend(c, own, w[j] & 511u, false); c = blend(own, c, w[j] >> 9 & 511u, (w[j] & SINGLE) != 0u); } }
+    if ((u & SINGLE) != 0u || (u & 511u) != 256u) { ivec3 next = colour(p + across); if ((u & 1u << 20) != 0u) next = blend(next, c, u >> 9 & 511u, false); c = blend(c, next, u & 511u, (u & SINGLE) != 0u); } imageStore(o, p, vec4(vec3(c) / 255.0, 0));
+}

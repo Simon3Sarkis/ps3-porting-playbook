@@ -1,0 +1,18 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "passes.glsl"
+// 32: five taps in one direction (push0.xy) that stop where the surface ends. A neighbour counts when its distance is nearly the same (1 %) or when the steps on the way to it go on in one line
+// (half a degree, seen as (width of a pixel there, step in depth)), so slopes are blurred too. ao_blur.x is the width of a pixel at distance 1 at the game's size: divided by s here
+layout(set = 0, binding = 0) uniform sampler2D a_; layout(set = 0, binding = 1) uniform sampler2D z_;
+layout(set = 0, binding = 8, r16f) uniform writeonly image2D to;
+bool near_(float a, float b) { return min(a, b) > 0.99 * max(a, b); }
+float N;
+bool line(float p, float q) { float s = p * q + N; return s * s > (p * p + N) * (q * q + N) * ao_blur.y * ao_blur.y; }
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy), n = imageSize(to), d = floatBitsToInt(push0.xy); if (any(greaterThanEqual(p, n))) return; float z[5], a[5];
+    for (int k = 0; k < 5; k++) { ivec2 q = p + (k - 2) * d; if (q.x < 0) q.x += 4; if (q.x >= n.x) q.x -= 4; q.y = clamp(q.y, 0, n.y - 1);        // beside the picture the game repeats its last four columns as they are
+        z[k] = texelFetch(z_, q, 0).r; a[k] = texelFetch(a_, q, 0).r; }
+    N = ao_blur.x / S * z[2]; N *= N; bool l = line(z[1] - z[0], z[2] - z[1]), m = line(z[2] - z[1], z[3] - z[2]), r = line(z[3] - z[2], z[4] - z[3]);
+    float w0 = near_(z[0], z[2]) || l ? 1 : 0, w1 = near_(z[1], z[2]) || l || m ? 2 : 0, w3 = near_(z[3], z[2]) || r || m ? 2 : 0, w4 = near_(z[4], z[2]) || r ? 1 : 0;
+    imageStore(to, p, vec4((2 * a[2] + w0 * a[0] + w1 * a[1] + w3 * a[3] + w4 * a[4]) * inverse(2 + w0 + w1 + w3 + w4) * 1.00036));
+}

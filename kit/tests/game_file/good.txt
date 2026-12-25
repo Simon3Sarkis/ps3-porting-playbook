@@ -1,0 +1,63 @@
+; A made-up game for the tests of the kit: no real game has these names and sums. Two programs, one library, no update.
+[game]
+title = Paper Boats ; the title
+title_id = ABCD12345
+program = Paper Boats
+short_name = PaperBoats
+version = 1.2.3
+icon = icon/boats.ico
+edition = the only edition
+edition_short = only edition
+what_to_bring = Your own Paper Boats; it was never sold
+other_edition = PAPER BOATS
+sounds_like = paperboats abcd12345
+
+[program harbour]
+start = /dev_bdvd/PS3_GAME/USRDIR/EBOOT.BIN
+file = exe/game/EBOOT.elf
+sha1 = 0123456789abcdef0123456789abcdef01234567
+bytes = 1234567
+from = disc PS3_GAME/USRDIR/EBOOT.BIN
+code = generated/ppu
+spu = exe/game/spu
+
+[program open_sea]
+start = /dev_bdvd/PS3_GAME/USRDIR/sea.self
+file = exe/game/sea.elf
+sha1 = 1123456789abcdef0123456789abcdef01234567
+bytes = 7654321
+from = disc PS3_GAME/USRDIR/sea.self
+code = generated/ppu_open_sea
+spu = exe/game/spu_open_sea
+hooks = hooks_sea.txt
+patches = patches_sea.txt
+
+[system]
+version = 01.02
+[library libboat]
+file = exe/system/libboat.prx
+sha1 = 2123456789abcdef0123456789abcdef01234567
+bytes = 1000
+from = system sys/external/libboat.sprx
+place = 2000000
+imports_from = 1000
+
+[data sails.sdat]
+file = exe/sdat/disc/sails.sdat.unedat
+sha1 = 3123456789abcdef0123456789abcdef01234567
+bytes = 99
+from = disc PS3_GAME/USRDIR/big sails.sdat
+
+[disc]
+longest_name = 60
+sample = 1000 PS3_GAME/USRDIR/EBOOT.BIN
+sample = 2000 PS3_GAME/USRDIR/a folder/b.bin
+
+[pictures]
+states = states_sea.inc
+[spu]
+not_in_picture = 07 08
+[threads]
+second_cache = main  painter
+[folders]
+renamed = exe/old name  >  exe/game

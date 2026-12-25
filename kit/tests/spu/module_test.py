@@ -1,0 +1,38 @@
+"""Modules of the SPU, raw images that are linked for a fixed place of local store (kind "module" of tools/scan/spu_programs.py), through the SPU translator: python tests/spu/module_test.py        no game; a compiler, some seconds
+A module of our own is translated and run at its place; calls, a constant with an address in it, a jump through a table in its data. Then what the translator cannot do has to be counted and named."""
+import json, struct, subprocess, sys, tempfile
+from pathlib import Path
+K = Path(__file__).resolve().parents[2]; sys.path[:0] = [str(K / 'tools'), str(K / 'tools/spu')]; import where; bad = 0; AT = 0x4000
+def say(ok, what): global bad; bad += not ok; print('ok  ' if ok else 'BAD ', what)
+ri16 = lambda op, t, i: op << 23 | (i & 0xFFFF) << 7 | t; ri10 = lambda op, t, a, i: op << 24 | (i & 0x3FF) << 14 | a << 7 | t; rr = lambda op, t, a, b=0: op << 21 | b << 14 | a << 7 | t; ila = lambda t, x: 0x21 << 25 | x << 7 | t
+il = lambda t, i: ri16(0x81, t, i); ai = lambda t, a, i: ri10(0x1C, t, a, i); BI0 = rr(0x1A8, 0, 0); STOP = 0x3FFE
+# r3: a number. The entry calls add5 (relative), then goes through a table of two addresses to twice or thrice; all of that needs the place at which the image is linked
+def image(extra=()):
+    W = [ila(2, 1 + k) for k in range(4)] + [0x40, 0, 0, 0x40, 0xC0DEC0DE, 4, AT, 4] + [0] * 4            # 16 words
+    code = [ai(4, 3, 0), ri16(0x66, 0, 12), ri10(0x14, 5, 4, 1), rr(0x0C0, 5, 5, 5), rr(0x0C0, 5, 5, 5), ila(6, 0), rr(0x1C4, 6, 6, 5), rr(0x1DC, 6, 6, 5), rr(0x1A9, 0, 6), STOP, STOP, STOP]
+    a = 16 + len(code); code[1] = ri16(0x66, 0, a - 17); body = [ai(3, 3, 5), *extra, BI0]; twice = a + len(body); body += [rr(0x0C0, 3, 3, 3), BI0]; thrice = a + len(body); body += [rr(0x0C0, 4, 3, 3), rr(0x0C0, 3, 4, 3), BI0]; n = a + len(body); n += -n % 4
+    code[5] = ila(6, AT + 4 * n); w = W + code + body; w += [0x40200000] * (n - len(w)) + [AT + 4 * twice, AT + 4 * thrice, 0, 0]; w[5] = 4 * len(w); return struct.pack(f'>{len(w)}I', *w)
+def translate(T, b):
+    d = T / 'spu'; d.mkdir(exist_ok=True); (d / '00_module.bin').write_bytes(b); json.dump(dict(programs=[dict(kind='module', file=0, va=0x100000, size=len(b), entry=AT + 0x40, image='00_module.bin', loads=[dict(at=AT, file=0, bytes=len(b), memory=len(b), code=True)])]), open(d / 'index.json', 'w'))
+    r = subprocess.run([sys.executable, '-B', str(K / 'tools/spu/translate.py'), str(d), str(T / 'g')], capture_output=True, text=True); return r.returncode, r.stdout + r.stderr
+HARNESS = r"""#include <tmx/spu.h>
+#include <cstdio>
+#include <cstdlib>
+using namespace tmx; namespace tmx { u32 spu_read_channel(Spu&, u8*, u32) { exit(4); } u32 spu_channel_count(Spu&, u8*, u32) { exit(4); } void spu_write_channel(Spu&, u8*, u32, u32) { exit(4); } u32 spu_stop(Spu&, u8*, u32 s, u32) { if (s != 0x3FFE) exit(5); return kSpuExit; } void spu_bad(Spu&, u32, const char* w) { puts(w); exit(6); }
+bool spu_event_due(Spu&, bool) { return false; } }
+#ifdef TMX_SPU_MFC
+namespace tmx { void spu_command(Spu&, u8*, u32) { exit(4); } }
+#endif
+int main() { alignas(64) static u8 ls[0x40000]; static Spu c; const SpuProgram& p = *kSpuList[0]; FILE* f = fopen("spu/00_module.bin", "rb"); fread(ls + 0x4000, 1, 0x4000, f); spu::enter_spu_float_mode(); int bad = 0;
+    for (u32 n = 0; n < 50; n++) { c = {}; c.ls = ls; spu_load(c, &p, 0); c.r[3] = _mm_set_epi32(n, 0, 0, 0); spu_run(c, ls, p.entry, kSpuExit); u32 want = (n + 5) * (n & 1 ? 3 : 2), got = spu::w0(c, 3); if (got != want || c.interpreted) { if (!bad++) printf("%u: %u, not %u; %llu interpreted\n", n, got, want, c.interpreted); } }
+    printf("program of kind %u, %X to %X, entry %X, 50 runs, %d wrong\n", p.kind, p.lo, p.hi, p.entry, bad); return bad; }
+"""
+if __name__ == '__main__':
+    with tempfile.TemporaryDirectory() as T:
+        T = Path(T); rc, s = translate(T, image()); say(rc == 0 and 'not translated' not in s, 'a module is translated, nothing is left over' + ('' if rc == 0 else s[-400:]))
+        (T / 'h.cpp').write_text(HARNESS); r = subprocess.run([str(where.CLANG_CL), '-nologo', '-std:c++20', '-O1', '-EHsc', '-arch:AVX2', '-clang:-ffp-contract=off', '-clang:-frounding-math', '-w', '-D_CRT_SECURE_NO_WARNINGS', '-DTMX_SPU_ONLY_NARROW', f'-I{K / "runtime/include"}', 'h.cpp', str(K / 'runtime/src/spu_run.cpp'), *(f'g/{p.name}' for p in (T / 'g').glob('*.cpp')), '-Feh.exe'], cwd=T, capture_output=True, text=True)
+        if r.returncode: say(False, 'it does not compile: ' + (r.stdout + r.stderr)[-900:])
+        else: r = subprocess.run([str(T / 'h.exe')], cwd=T, capture_output=True, text=True); say(r.returncode == 0 and '50 runs, 0 wrong' in r.stdout and 'program of kind 0' in r.stdout, '   it runs at its place: ' + r.stdout.strip()[-200:])
+        rc, s = translate(T, image([rr(0x1AB, 0, 3)])); say(rc == 0 and 'not translated: 1 instructions' in s and 'bisled' in s, 'an instruction that is refused is counted and named' + ('' if 'bisled' in s else '   ' + s[-300:]))
+        rc, s = translate(T, image([ri16(0x62, 0, 0x100)])); say(rc == 0 and '1 jumps out of the image' in s and '-> 400' in s, 'a call out of the image is counted, with its place' + ('' if '-> 400' in s else '   ' + s[-300:]))
+    print('all right' if not bad else f'{bad} bad'); sys.exit(bad != 0)

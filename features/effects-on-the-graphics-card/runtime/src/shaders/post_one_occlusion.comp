@@ -1,0 +1,18 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "post_one.glsl"
+// 33 at the console's size (post_occlusion.comp says what it does). Every 4th pixel of every 4th row has the same 16 lines: a group works on such pixels only (its number z: which of the 16 kinds), reads one of the 16
+// small pictures that post_one_half has made, where these pixels are neighbours, and has the numbers of its lines once for all
+layout(binding = 0) uniform sampler2D apart; layout(binding = 8, r16f) uniform writeonly image2D to;
+void main() {
+    ivec2 kind = ivec2(gl_WorkGroupID.z & 3u, gl_WorkGroupID.z >> 2), s = ivec2(gl_GlobalInvocationID.xy), p = s * 4 + kind, n = imageSize(to), one = textureSize(apart, 0) / 4; if (any(greaterThanEqual(p, n))) return;
+    ivec2 low = ivec2(gl_WorkGroupID.xy) * 32 + kind, end = n - 1; bool free = all(greaterThanEqual(low, ivec2(64))) && all(lessThan(low + 28 + 64, n)); float z = texelFetch(apart, kind * one + s, 0).r;
+    if (z >= 1) { imageStore(to, p, vec4(1)); return; } float r = ao.x * z, sum = 0, range = 1 / (ao.y * r); int row = ((kind.y + 2) & 3) * 64 + kind.x;
+    [[unroll]] for (int k = 0; k < 16; k++) {
+        vec4 t = samples[row + k * 4]; ivec2 d = ivec2(roundEven(t.xy)), a = kind + d, b = kind - d; float u, v;                   // roundEven: whole numbers already
+        if (free) { u = texelFetch(apart, s + ((a & 3) * one + (a >> 2)), 0).r; v = texelFetch(apart, s + ((b & 3) * one + (b >> 2)), 0).r; }
+        else { a = clamp(p + d, ivec2(0), end); b = clamp(p - d, ivec2(0), end); u = texelFetch(apart, (a & 3) * one + (a >> 2), 0).r; v = texelFetch(apart, (b & 3) * one + (b >> 2), 0).r; }
+        sum += (u > fma(t.z, r, z) ? 2 : clamp((z - u) * range * t.w - 1, 0, 1)) + (v > fma(-t.z, r, z) ? 2 : clamp((z - v) * range * t.w - 1, 0, 1));
+    }
+    imageStore(to, p, vec4((sum * ao.z / 32 + 1 - ao.z) * 1.00036));
+}

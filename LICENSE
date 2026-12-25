@@ -1,11 +1,16 @@
-PS3 porting playbook
+PS3 porting playbook and toolkit
 Copyright (c) 2026 Simon3Sarkis
 
-The texts in this repository are licensed under the Creative Commons
-Attribution 4.0 International licence (CC BY 4.0).
+THE TOOLKIT, everything in the folders kit/ and features/:
+GNU General Public License, version 3, with an additional permission for use
+together with NVIDIA DLSS, Intel XeSS and AMD FSR. The texts are in
+kit/LICENSE and kit/LICENSE-ADDITIONAL-PERMISSION.txt. Parts of other projects
+in there keep their own licences: kit/NOTICE.md lists them.
 
-You may share and change them, also commercially, if you give credit, link to
-the licence and say what you changed.
+THE GUIDES, all other texts in this repository:
+Creative Commons Attribution 4.0 International (CC BY 4.0). You may share and
+change them, also commercially, if you give credit, link to the licence and
+say what you changed.
 
 Summary:     https://creativecommons.org/licenses/by/4.0/
 Legal text:  https://creativecommons.org/licenses/by/4.0/legalcode

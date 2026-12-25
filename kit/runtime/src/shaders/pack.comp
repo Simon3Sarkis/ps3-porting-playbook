@@ -1,0 +1,24 @@
+#version 450
+// The two commonest pictures, eight bits times four and depth with stencil, straight from the image into the console's bytes. Copying such an image into a buffer first takes ten times as long.
+layout(local_size_x = 16, local_size_y = 4) in;
+layout(set = 0, binding = 0) uniform sampler2D picture;                    // colour or depth
+#ifdef DEPTH
+layout(set = 0, binding = 1) uniform usampler2D stencil;
+#endif
+layout(set = 0, binding = 2, std430) writeonly buffer O { uint o[]; };
+layout(push_constant) uniform P { uint mode, kx, ky, width, height, x0, y0, row, o_at, keep, set; };   // mode 0 b8g8r8a8, 1 r8g8b8a8; + 2: the bytes are no colour, take one pixel. kx, ky: scale in parts of ONE (kOne in surfaces.cpp), or kx = 0 for the image's own size. x0, y0: the first pixel; row, o_at in words
+const uint ONE = 11520; uvec2 edge(uvec2 p) { return (2 * p * uvec2(kx, ky) + ONE - 1) / (2 * ONE); }
+uint turn(uint v) { return v << 24 | (v & 0xFF00) << 8 | (v >> 8 & 0xFF00) | v >> 24; }
+uint to_number(float f) { precise float m = f * 16777216.0, r = m - f; return uint(roundEven(r)); }
+void main() {
+    uvec2 g = gl_GlobalInvocationID.xy; if (g.x >= width || g.y >= height) return; uvec2 p = g + uvec2(x0, y0); if (kx != 0) p = (2 * p + 1) * uvec2(kx, ky) / (2 * ONE); uint v;
+#ifdef DEPTH
+    v = to_number(texelFetch(picture, ivec2(p), 0).r) << 8 | texelFetch(stencil, ivec2(p), 0).r;
+#else
+    vec4 c = texelFetch(picture, ivec2(p), 0);
+    if (max(kx, ky) > ONE && kx != 0 && mode < 2) {                                                           // a larger picture on its way to memory of the console's size: the mean of all that the console's pixel covers (depth above: one of them, a mean would be no depth). The game keeps a label of the area in alpha: also from one
+        uvec2 a = edge(g + uvec2(x0, y0)), b = edge(g + uvec2(x0, y0) + 1); vec3 m = vec3(0); for (uint y = a.y; y < b.y; y++) for (uint x = a.x; x < b.x; x++) m += texelFetch(picture, ivec2(x, y), 0).rgb; c.rgb = m / float((b.x - a.x) * (b.y - a.y));
+    } uvec4 b = uvec4(round(((mode & 1) == 0 ? c.bgra : c.rgba) * 255.0)); v = (b.x | b.y << 8 | b.z << 16 | b.w << 24) & keep | set;
+#endif
+    o[o_at + g.y * row + g.x] = turn(v);
+}

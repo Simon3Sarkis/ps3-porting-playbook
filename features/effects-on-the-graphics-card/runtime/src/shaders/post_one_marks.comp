@@ -1,0 +1,15 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "post_one.glsl"
+// Edges, step 1 at the console's size: post_marks.comp (it says what the bits mean), without its bits from 8 on. In colours of 0 .. 1 instead of whole numbers: a step of one is 1 / 255, so half a step parts them safely.
+// "differs by at least max(16, top / 4 without the rest)" is the same as "4 times the difference is at least max(64, top - 3)"
+layout(binding = 0) uniform sampler2D i; layout(binding = 8) uniform writeonly uimage2D o;
+const float ONE_ = 1.0 / 255.0;
+float top(vec3 c) { return max(c.r, max(c.g, c.b)); }
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy), end = ivec2(W, H) - 1; if (any(greaterThan(p, end))) return; vec3 c = texelFetch(i, p, 0).rgb, r = texelFetch(i, ivec2(min(p.x + 1, end.x), p.y), 0).rgb, b = texelFetch(i, ivec2(p.x, min(p.y + 1, end.y)), 0).rgb;
+    float t = top(c), s = c.r + c.g + c.b; uint m = uint(s * 255.0 + 0.5) * 1365u >> 16;
+    if (4.0 * top(abs(c - r)) + 0.5 * ONE_ >= max(64.0 * ONE_, min(t, top(r)) - 3.0 * ONE_)) m |= 0x80u; if (s > r.r + r.g + r.b + 0.5 * ONE_) m |= 0x20u;
+    if (4.0 * top(abs(c - b)) + 0.5 * ONE_ >= max(64.0 * ONE_, min(t, top(b)) - 3.0 * ONE_)) m |= 0x40u; if (s > b.r + b.g + b.b + 0.5 * ONE_) m |= 0x10u;
+    imageStore(o, p, uvec4(m));
+}

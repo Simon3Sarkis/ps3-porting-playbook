@@ -1,0 +1,12 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "passes.glsl"
+// 11: the glow's blur, 1 8 28 56 70 56 28 8 1 / 256 in one direction (push0.xy). Beyond the first and last row the picture goes on; beside it the game takes one more pixel and then black (options_b[0].x: goes on too)
+layout(set = 0, binding = 0) uniform sampler2D from;
+layout(set = 0, binding = 8, rgba16f) uniform writeonly image2D to;
+const float K[5] = { 70. / 256, 56. / 256, 28. / 256, 8. / 256, 1. / 256 };
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy), n = imageSize(to), d = floatBitsToInt(push0.xy); if (any(greaterThanEqual(p, n))) return; vec3 sum = vec3(0); bool open = options_b[0].x == 0;
+    for (int k = -4; k <= 4; k++) { ivec2 q = p + k * d; if (open && (q.x < -1 || q.x > n.x)) continue; sum += K[abs(k)] * texelFetch(from, clamp(q, ivec2(0), n - 1), 0).rgb; }
+    imageStore(to, p, vec4(push0.z == 0 ? sum : stored(sum), 0));
+}

@@ -1,0 +1,13 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "post_one.glsl"
+// 22 at the console's size (post_half.comp), and two more pictures of it: the farthest raw depth of the 2x2 pixels, for post_one_light; and the distance once more, taken apart into 4x4 small pictures (every 4th pixel
+// of every 4th row in one of them), for post_one_occlusion.
+// And the picture of post_one_velocity's tiles is made empty
+layout(binding = 0) uniform sampler2D depth; layout(binding = 8, r32f) uniform writeonly image2D to; layout(binding = 9, r32f) uniform writeonly image2D farthest; layout(binding = 10, r32f) uniform writeonly image2D apart; layout(binding = 11, r32ui) uniform writeonly uimage2D tiles;
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy); if (all(lessThan(p, imageSize(tiles)))) imageStore(tiles, p, uvec4(0)); ivec2 n = imageSize(to), end = ivec2(W, H) - 1; if (any(greaterThanEqual(p, n))) return;
+    vec4 d = textureGather(depth, clamp(vec2(2 * p + 1) + origin.xy, alone.xy + 1.0, alone.zw) * whole_pixel.xy); float raw = max(max(d.x, d.y), max(d.z, d.w)), most = raw; ivec2 a = there(2 * p), b = there(min(2 * p + 1, end));
+    if (b - a != ivec2(1) || any(lessThan(a, ivec2(alone.xy))) || any(greaterThan(b, ivec2(alone.zw)))) { most = 0; for (int k = 0; k < 4; k++) most = max(most, texelFetch(depth, there(min(2 * p + ivec2(k & 1, k >> 1), end)), 0).r); }
+    float z = 1 / fma(most * 0.99999994, depth_to_z.x, depth_to_z.y); imageStore(to, p, vec4(z)); imageStore(farthest, p, vec4(raw)); imageStore(apart, (p & 3) * (imageSize(apart) / 4) + (p >> 2), vec4(z));
+}

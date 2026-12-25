@@ -1,0 +1,17 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#define TABLE
+#include "post_one.glsl"
+// Program 14 at the console's size (post_light.comp says what it does). The half-size cells around the group's 8x8 pixels, 6x6, are read once for all
+layout(binding = 0) uniform sampler2D colour; layout(binding = 1) uniform sampler2D sun; layout(binding = 2) uniform sampler2D depth; layout(binding = 3) uniform sampler2D shade; layout(binding = 4) uniform sampler2D smoke; layout(binding = 5) uniform sampler2D farthest;
+layout(binding = 8, rgba8ui) uniform writeonly uimage2D lit; layout(binding = 9, rg32ui) uniform writeonly uimage2D haze;
+const int N = 6; shared vec4 smokes[N * N]; shared float fars[N * N], shades[N * N]; shared uint some;
+void main() {
+    int k = int(gl_LocalInvocationIndex); if (k == 0) some = 0u; memoryBarrierShared(); barrier(); ivec2 p = ivec2(gl_GlobalInvocationID.xy), cells = textureSize(shade, 0), first = ivec2(gl_WorkGroupID.xy) * 4 - 1;
+    if (k < N * N) { ivec2 e = first + ivec2(k % N, k / N), q = clamp(e, ivec2(0), cells - 1); vec4 s = e.x == q.x || options_a[0].x == 0.0 ? texelFetch(smoke, min(in_smoke(q), textureSize(smoke, 0) - 1), 0) : vec4(0); smokes[k] = s; if (s != vec4(0)) atomicOr(some, 1u); fars[k] = texelFetch(farthest, q, 0).r; shades[k] = texelFetch(shade, q, 0).r; } table();
+    if (p.x >= W || p.y >= H) return; ivec2 h = there(p), l = ivec2(gl_LocalInvocationID.xy) / 2 + 1, d = (p & 1) * 2 - 1; int o0 = l.y * N + l.x, o1 = o0 + d.x, o2 = o0 + d.y * N, o3 = o2 + d.x; float z = texelFetch(depth, h, 0).r;
+    float w0 = 9.0 * inverse(abs(z - fars[o0]) + 1e-5), w1 = 3.0 * inverse(abs(z - fars[o1]) + 1e-5), w2 = 3.0 * inverse(abs(z - fars[o2]) + 1e-5), w3 = inverse(abs(z - fars[o3]) + 1e-5), n = inverse(w0 + w1 + w2 + w3);
+    w0 *= n; w1 *= n; w2 *= n; w3 *= n; float a = w0 * shades[o0] + w1 * shades[o1] + w2 * shades[o2] + w3 * shades[o3]; a = a > 1.0 ? 1.0 + (a - 1.0) * (a - 1.0) : a * a;
+    imageStore(lit, p, four(light_of(texelFetch(colour, h, 0)) * a + light_of(texelFetch(sun, h, 0)))); if (some == 0u) { imageStore(haze, p, uvec4(1u << 24, 0, 0, 0)); return; }                    // no smoke near these 8x8 pixels
+    vec4 v = w0 * smokes[o0] + w1 * smokes[o1] + w2 * smokes[o2] + w3 * smokes[o3]; imageStore(haze, p, uvec4(pack(four(max(v.rgb, 0.0) * 32.0)), uint(clamp(floor(v.a * 256.0), 0.0, 255.0)), 0, 0));
+}

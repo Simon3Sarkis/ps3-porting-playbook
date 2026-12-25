@@ -1,0 +1,10 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "post_one.glsl"
+// Program 17 at the console's size, the last step (post_soft_mix.comp): the blurred picture laid over the sharp one by the pixel's own amount, in its place: what is sharp is not touched
+layout(binding = 0) uniform sampler2D amount; layout(binding = 1) uniform sampler2D blurred; layout(binding = 8, rgba8ui) uniform uimage2D light;
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy); if (p.x >= W || p.y >= H) return; float a = floor(texelFetch(amount, p, 0).r * 256.0 + 0.001) / 256.0; if (a <= 0.0) return;
+    ivec2 q = (p + 1) / 2 - 1, one = ivec2(glow_size.xy) - 1, u = clamp(q, ivec2(0), one), v = clamp(q + 1, ivec2(0), one); vec2 f = vec2((p & 1) * -0.5 + 0.75);
+    vec3 c = mix(mix(texelFetch(blurred, u, 0).rgb, texelFetch(blurred, ivec2(v.x, u.y), 0).rgb, f.x), mix(texelFetch(blurred, ivec2(u.x, v.y), 0).rgb, texelFetch(blurred, v, 0).rgb, f.x), f.y); imageStore(light, p, four(mix(light4(imageLoad(light, p)), c, a)));
+}

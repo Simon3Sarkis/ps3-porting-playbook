@@ -1,0 +1,17 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "passes.glsl"
+// 23: how far each pixel has moved since the last picture, in pixels of 1280x704 whatever the real size is, and how unsharp its distance makes it.
+// The point in the world is the camera + distance * ray; the matrix of its object says where that point was on the last picture. The rays are linear in x and y, so a picture wider than the
+// console's only goes on beyond 0 .. view.z on both sides: nothing else changes
+layout(set = 0, binding = 0) uniform sampler2D depth; layout(set = 0, binding = 1) uniform usampler2D numbers;
+layout(set = 0, binding = 8, rgba16f) uniform writeonly image2D to;
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy); if (p.x >= W || p.y >= H) return; vec2 px = (vec2(p) + 0.5) / S; px.x -= (size.x / S - view.z) * 0.5; vec2 uv = px / view.zw;
+    float z = 1 / fma(texelFetch(depth, there(p), 0).r * 0.99999994, depth_to_z.x, depth_to_z.y); uint id = texelFetch(numbers, there(p), 0).r >> 1 & 127u;
+    vec4 at = vec4(camera.xyz + z * (corner00.xyz + uv.x * (corner10.xyz - corner00.xyz) + uv.y * (corner01.xyz - corner00.xyz)), 1), q = at.x * matrices[id * 4] + at.y * matrices[id * 4 + 1] + at.z * matrices[id * 4 + 2] + matrices[id * 4 + 3];
+    vec2 v = (vec2(q.x, -q.y) / q.w * 0.5 + 0.5 - uv) * view.zw * speed.x; float l = length(v), dead = id != 0 ? min(l, speed.y) : 0, rest = l - dead;
+    if (!(l < 1e6)) { v = vec2(0); rest = 0; } else if (l > 0) { v *= 1 - dead / l; if (rest > speed.z) { float k = speed.z / l; v *= k; rest *= k; } }   // divided by the length before the dead zone is taken off, as the game does
+    float far = clamp(max((z - ramps.y) / (ramps.x - ramps.y), (z - ramps.z) / (ramps.w - ramps.z)), 0, 1);
+    imageStore(to, p, vec4(v, rest < 0.125 ? 0 : rest, far));                                                                            // the console keeps eighths: less than one is no movement
+}

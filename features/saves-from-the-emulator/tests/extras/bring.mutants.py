@@ -1,0 +1,15 @@
+[
+    ('launcher/src/bring_saves.cpp', 'a.written > b.written', 'a.written < b.written'),
+    ('launcher/src/bring_saves.cpp', 'if (data.size() != kSize || memcmp(data.data(), "TwkBin\\0", 8)) return false;', 'if (memcmp(data.data(), "TwkBin\\0", 8)) return false;'),
+    ('launcher/src/bring_saves.cpp', 'memcmp(data.data(), "TwkBin\\0", 8)) return false; auto', 'false) return false; auto'),
+    ('launcher/src/bring_saves.cpp', 'i != s.end() && i->second == kName', 'i != s.end()'),
+    ('launcher/src/bring_saves.cpp', 'if (std::find(seen.begin(), seen.end(), real) != seen.end()) continue;', ''),
+    ('launcher/src/bring_saves.cpp', 'be(d, at + 0x14, 4) == 1 &&', ''),
+    ('launcher/src/bring_saves.cpp', 'be(d, at + 0x20, 8)', 'be(d, at + 0x24, 8)'),
+    ('launcher/src/bring_saves.cpp', 'take_back(user); std::error_code e; fs::path to', 'std::error_code e; fs::path to'),
+    ('launcher/src/bring_saves.cpp', 'if (!save_is_whole(files[0], files[1])) { take_back(user); return kGone; }', ''),
+    ('launcher/src/bring_saves.cpp', 'n * 100 / 18', 'n * 100 / 40'),
+    ('launcher/src/bring_saves.cpp', 'at += 0x1D2', 'at = d.size()'),
+    ('launcher/src/bring_saves.cpp', 'n * step > d.size() - at', 'false'),
+    ('launcher/src/bring_saves.cpp', 'fs::remove(trophies_coming(user), e);', ''),
+]

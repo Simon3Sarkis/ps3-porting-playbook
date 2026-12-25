@@ -1,0 +1,12 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "passes.glsl"
+// 35: adds a picture to the one twice its size: the four nearest pixels, 9 3 3 1 / 16. The picture's first and last row get 3 and 1 of its nearest row only, a mistake of the game that is part of its look
+// (options_b[0].x: not so)
+layout(set = 0, binding = 0) uniform sampler2D from;
+layout(set = 0, binding = 8, rgba16f) uniform image2D to;
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy), n = imageSize(to), h = p >> 1, s = (p & 1) * 2 - 1, end = textureSize(from, 0) - 1; if (any(greaterThanEqual(p, n))) return;
+    vec3 a = texelFetch(from, h, 0).rgb, b = texelFetch(from, clamp(h + ivec2(s.x, 0), ivec2(0), end), 0).rgb, c = texelFetch(from, clamp(h + ivec2(0, s.y), ivec2(0), end), 0).rgb, d = texelFetch(from, clamp(h + s, ivec2(0), end), 0).rgb;
+    bool rim = options_b[0].x == 0 && (p.y == 0 || p.y == n.y - 1); vec3 sum = rim ? (3 * a + b) / 16 : (9 * a + 3 * b + 3 * c + d) / 16; imageStore(to, p, vec4(stored(imageLoad(to, p).rgb + sum), 0));
+}

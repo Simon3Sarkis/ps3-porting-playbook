@@ -1,0 +1,25 @@
+; How a player's own files become tmx_code.dll. This is the pattern: tools/game_file.py makes the recipe of the game out of it (build/made/prepare.txt), which the launcher reads (src/prepare.cpp).
+; A line behind "for program |" or "for library |" stands there once for each program or library of game.txt, one behind "if libraries |" if there is any. {file} {name} {code} {spu} {elf} ...: from there.
+; {--hooks} {--patches} {--sizes} {--natives} {--repairs}: the option with the list of the game, {hooks} ...: the list alone; nothing if the game has none
+; {llvm} {python} are the tools shipped with the port. Everything runs in the port's main folder. Lines with ; are explanation.
+;
+; run  | share of the bar | what the player reads | command. Runs again when a file behind "from:" changed (a folder: any
+; file in it), or when what it made was changed or damaged since. "also:" files that it makes beside the one that its command names
+for library | run | 1 | the system's libraries | {python} -I -X utf8 tools/ppu/link_prx.py {prx} {place} {elf} | from: {prx} tools/ppu/link_prx.py tools/scan/prx.py | also: {exports}
+if libraries | run | 1 | the system's libraries | {python} -I -X utf8 tools/scan/spu_library.py {library spu} {all libraries: place} | from: {all libraries: elf} tools/scan/spu_library.py
+for program | run | 1 | the game's programs | {python} -I -X utf8 tools/scan/spu_programs.py {file} {spu} | from: {file} tools/scan/spu_programs.py
+for program | run | 6 | the game's program | tools/ppu/ppu.exe {file} {code}{space}{--hooks}{--patches}{--careful-waits} | from: {file} tools/ppu/ppu.exe{hooks}{patches}
+for library | run | 1 | the system's libraries | tools/ppu/ppu.exe --module {name} {first} {elf} generated/{name}{--careful-waits} | from: {elf} tools/ppu/ppu.exe
+run | 8 | the programs of the SPUs | {python} -I -X utf8 tools/spu/translate.py{--sizes}{--natives}{--repairs}{--programs} {all programs: spu}{ library spu} generated/spu | from: {all programs: spu}{ library spu} tools/spu{sizes}{natives}{repairs}
+;
+; flags | for every file. code | files (*: anything, #: a digit) | more flags | what is added to the object's name. Compiled again when the file, a header below "headers" or a flag
+; changed. wide | the same, only on a processor with AVX-512: the programs of the SPUs are compiled for AVX2 and for AVX-512, as in tools/build_spu.py, and the game picks one when it
+; starts (spu.h, SPU_ISA). Without AVX-512 {only_narrow} is -DTMX_SPU_ONLY_NARROW and the second build is left out
+headers | tools/code/include tools/code/split
+flags | -nologo -std:c++20 -O2 -clang:-ffp-contract=off -GS- -Zc:threadSafeInit- -X -w -DTMX_MODULE -Itools/code/split/include -imsvc {llvm}/lib/clang/20/include -Itools/code/include -Itools/code/split
+for program | code | {code}/*.cpp | -arch:AVX2
+for library | code | generated/{name}/*.cpp | -clang:-march=x86-64-v3 -clang:-frounding-math
+code | generated/spu/*.cpp | -arch:AVX2 -clang:-frounding-math {only_narrow}
+wide | generated/spu/p#*.cpp | -clang:-march=x86-64-v4 -clang:-mavx512vbmi -clang:-mprefer-vector-width=256 -clang:-frounding-math | w
+code | tools/code/split/module.cpp | -arch:AVX2 -clang:-frounding-math
+link | -nologo -dll -entry:tmx_dll_start -nodefaultlib -opt:ref -noimplib

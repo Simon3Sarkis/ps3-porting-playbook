@@ -19,6 +19,12 @@ What happened, why, and the **rule** we took from it. "(our conclusion)" means n
 
 **1.7 One hanging program held the queue.** **Rule:** every run has a time limit, and a run that hits it says "this is not a result".
 
+**1.8 Long runs with Vulkan's validation layer all failed,** 8 of 8, while runs without it were fine for much longer. We don't know why. **Rule:** use the layer for short runs and recorded frames.
+
+**1.9 The game's own setup started 32 compilers** and starved everything beside it. **Rule:** every program that compiles, the shipped setup too, reads one limit.
+
+**1.10 The virus scanner deleted our test program,** three times. **Rule:** if a program vanishes, look there first. Never switch the scanner off by script.
+
 ## 2. Measuring
 
 **2.1 The same program was once faster, once slower.** Other programs, other clocks, other starting places. **Rule:** compare in turns, A B A B. Best: switch the variant inside one running program every 1.5 seconds. Never compare with a number from another day.
@@ -33,6 +39,8 @@ What happened, why, and the **rule** we took from it. "(our conclusion)" means n
 **2.5 Endless comparing** of variants that differed by 0.1 %. **Rule:** write down before the first run what would decide it, and how many runs are allowed.
 
 **2.6 One run is a hint, never a number.** We had to take several figures back. If two runs of the same program lie further apart than the difference you ask for, the answer is "not known", not "about the same".
+
+**2.7 Our best figure for watts came from a version that left work out.** **Rule:** beside every number for speed or watts stands a count of the work done.
 
 ## 3. Tests that prove nothing
 
@@ -53,6 +61,12 @@ What happened, why, and the **rule** we took from it. "(our conclusion)" means n
 **3.8 Key presses by the clock came too early** on a busy PC. **Rule:** scripted input follows the log or the game's state, never the clock.
 
 **3.9 A larger resolution "passed", but nothing was sharper.** **Rule:** test the aim, not only the switch.
+
+**3.10 Most red steps were faults of the tests.** About 23 of the last 28. The scripts ran together for the first time in the big round, at night. **Rule:** run each step once against a known good build first.
+
+**3.11 A random test missed a shortcut's fault,** because its memory was so small that every page was watched at once. **Rule:** a random test needs room that nobody has touched yet.
+
+**3.12 Ten runs refused to start and nobody noticed for an hour.** Windows takes `F30a` and `f30a` for the same folder. **Rule:** a series says at its end how many of its runs exist.
 
 ## 4. The game's threads against ours
 
@@ -84,6 +98,10 @@ Most of our hardest faults come from one difference: on the console some steps a
 
 **4.11 With a dump solved, without one not.** One freeze was explained within half an hour from a full dump. A sound fault left only a log line and is still open. **Rule:** never end a standing game before a full dump, with SPU memory and stacks. A watcher should do this by itself.
 
+**4.12 A short sleep was long.** `usleep(40)` really took about 515 microseconds. **Rule:** measure the system's sleeps on the first day.
+
+**4.13 A game without a lock relies on the chip being quick.** The second game writes its menu into the same memory for every frame and only sleeps a little before. We read it 10 ms later instead of 1, and 1 frame in 150 was torn. **Rule:** the time from "commands released" to "vertices read" is part of being right, not only of speed.
+
 ## 5. Pictures
 
 **5.1 One register was ignored and everything was too dark.** **Rule:** log every unknown register with its first value, also harmless ones. The chip starts with the library's values, not with zeros.
@@ -108,6 +126,12 @@ Most of our hardest faults come from one difference: on the console some steps a
 
 **5.11 After a change that must not change pictures,** draw the same recorded frames with the old and the new renderer and compare to the pixel. It takes a minute and says more than any look.
 
+**5.12 A memory a little larger than the largest program.** The chip keeps 544 instructions for vertex programs, one program has 512 at most. The second game loads 527 at once. Ours went round and spoiled the first program, so a floor was missing in one level. **Rule:** a counter that goes over the end is a line in the log.
+
+**5.13 A missing thing is found by its picture.** Put all textures that a recorded frame uses on one sheet, with the draws that use them. The thing was there, so it was asked for and lost by us, not forgotten by the game.
+
+**5.14 One piece of memory, two shapes.** Shadow maps and glow share it in every frame. **Rule:** what is cleared or wholly overwritten needs nothing from before. The rest can change its shape on the card.
+
 ## 6. Things tied to the frame rate
 
 **6.1 There is no single switch.** About 580 lines had changed in the end. **Rule:** plan the search by kinds ([PLAYBOOK.md, step 11](PLAYBOOK.md#11-unlocked-frame-rate)).
@@ -127,6 +151,10 @@ Most of our hardest faults come from one difference: on the console some steps a
 
 **6.8 A formula that fitted was still the wrong cause.** It matched in 40 of 40 cases, and the cure changed nothing. **Rule:** before building a cure, read the value at the suspected place while it happens. A hardware watchpoint named the guilty function within a minute, three times.
 
+**6.9 The answer lies in the game's own clock.** The second game has one structure with its clocks and one function that counts timers down, used in 375 places. **Rule:** find that structure first, then all its readers, and follow each value to its **last** use. One use lay 180 lines behind the load. It was where every enemy chooses its target.
+
+**6.10 The game plays a recorded controller.** One scripted scene moves by a recording with one entry per frame. At 120 FPS it was over after a quarter of the time. No constant and no counter gave it away. **Rule:** compare scenes that run by themselves too, by places at fixed times.
+
 ## 7. Release
 
 **7.1 It worked only on the builder's PC.** **Rule:** test from the packed file, in a new folder with foreign letters, with an empty PATH. Start the packed program after every join.
@@ -138,6 +166,12 @@ Most of our hardest faults come from one difference: on the console some steps a
 **7.4 We built a launcher and dropped it.** **Rule:** show a sketch of the way from double click to game before building it.
 
 **7.5 A person played late, and found in one evening what 75 test steps had not.** Three of the six points were no faults by our tests' measure at all. They were what a player wants. **Rule:** let somebody play when the first scene draws, when the frame rate is unlocked, and when the setup exists. Write their words down before anybody explains them.
+
+**7.6 The quick parts never ran in the packed game,** because program and library each had their own copy of a variable. **Rule:** the log says at each start which quick parts are in use, and a test reads it.
+
+**7.7 Tests left 74 files with build paths in the finished release.** **Rule:** the release check runs last, and no test writes into the release.
+
+**7.8 Five keys were accepted and refused at the next start.** **Rule:** write, start again, compare.
 
 ## 8. A program that plays the game
 
@@ -158,3 +192,7 @@ For the second game we wrote a program that plays by itself: it finds the way, a
 **8.7 When it is stuck, suspect the port too.** Three faults of the port came out on the first evening this way. But an aid makes faults of its own: refilling the health of a dying player left them neither dead nor alive.
 
 **8.8 What it can't judge:** how it sounds, how it feels, whether it is too hard, whether a picture is beautiful. That stays with a person.
+
+**8.9 Work offline first.** Keep each level's map in a file and a small tool that walks a way over it without the game. A run takes minutes, the same question offline a second.
+
+**8.10 A level is played to its end when the next one has begun,** not when the last place was reached.

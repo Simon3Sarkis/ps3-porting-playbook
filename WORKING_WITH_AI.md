@@ -12,7 +12,7 @@ Most of the code of these ports was written by Claude through Claude Code: one l
 1. The human's originals are read only.
 2. No game data, keys or code made from a game in version control or in a release.
 3. Nothing is copied from projects without a fitting licence. Note where each idea or file came from.
-4. Every run goes through one queue. The human's own use of the PC always comes first.
+4. Every run goes through one queue (`kit/tools/run_queue.py` is a small one). The human's own use of the PC always comes first.
 5. Hidden is the default: no window, no sound.
 6. End only programs you started, by process number and never by name.
 7. No unknown system call is answered silently.
@@ -24,6 +24,8 @@ The graphics card is the narrow place, not the number of agents. At the worst mo
 - At most about three agents that need the card for long. (our conclusion)
 - Any number of readers beside them. Three agents read all 553 changed lines of one night in about an hour, and found 8 wrong ones.
 - Give out work that needs no card first.
+
+More agents also use up a plan's limits quickly. Eight at once nearly emptied ours in one night. We now run **two at most**, let long tests run as plain scripts (they cost nothing), and start no agent that only waits.
 
 ## The brief of an agent
 An agent doesn't see your conversation. Its first message holds:

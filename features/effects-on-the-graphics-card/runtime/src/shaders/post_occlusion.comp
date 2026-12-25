@@ -1,0 +1,15 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "passes.glsl"
+// 33: how much of the sky a point sees. 16 lines through a sphere around it, two ends each: open when the picture is deeper than the sphere there, neutral (1) when something far in front hides it.
+// (times 1.00036: cards cut to 16 bits, this makes a rounding of it.) 4x4 pixels have different lines, the blur after it takes the pattern out. The lines have a fixed size on the screen (62 half-size pixels of 1280x704), so they grow with s; distances stay.
+layout(set = 0, binding = 0) uniform sampler2D z_;
+layout(set = 0, binding = 8, r16f) uniform writeonly image2D to;
+ivec2 end; float z, range;
+float one(ivec2 q, float plane, float thin) { float v = texelFetch(z_, clamp(q, ivec2(0), end), 0).r; return v > plane ? 2 : clamp((z - v) * range * thin - 1, 0, 1); }
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy), n = imageSize(to); if (any(greaterThanEqual(p, n))) return; end = n - 1; z = texelFetch(z_, p, 0).r;
+    if (z >= 1) { imageStore(to, p, vec4(1)); return; } float r = ao.x * z, sum = 0; range = 1 / (ao.y * r); int row = ((p.y + 2) & 3) * 64 + (p.x & 3);
+    for (int k = 0; k < 16; k++) { vec4 t = samples[row + k * 4]; ivec2 d = ivec2(roundEven(t.xy * S)); sum += one(p + d, fma(t.z, r, z), t.w) + one(p - d, fma(-t.z, r, z), t.w); }
+    imageStore(to, p, vec4((sum * ao.z / 32 + 1 - ao.z) * 1.00036));
+}

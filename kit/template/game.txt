@@ -1,0 +1,57 @@
+; An empty game to begin with: copy this folder out of the kit and put in what your game has. Every name is explained in the kit's docs/INTERFACE.md.
+; Check it with: python ../kit/tools/game_file.py
+; What stands behind " ;" is explanation. The sums and lengths here are made up: 0123... belongs to nothing.
+
+[game]
+title = Empty Game
+title_id = ABCD12345                             ; four capital letters and five digits, from PS3_GAME/PARAM.SFO
+program = Empty Game                             ; the name of the program (.exe)
+short_name = EmptyGame                           ; the same where no blank may stand
+version = 0.0.1                                  ; of the port
+icon = icon/game.ico                             ; below launcher; only launcher/build.py needs it
+edition = the edition that you have
+edition_short = your edition
+what_to_bring = Your own disc of Empty Game
+careful_waits = yes                              ; loops that wait through a function of their own stay in the program
+
+[program main]                                   ; the first program is the one that starts
+start = /dev_bdvd/PS3_GAME/USRDIR/EBOOT.BIN      ; with an update that brings the program: /dev_hdd0/game/TITLE_ID/USRDIR/EBOOT.BIN
+file = exe/game/EBOOT.elf                        ; the decrypted program
+sha1 = 0123456789abcdef0123456789abcdef01234567
+bytes = 1
+from = disc PS3_GAME/USRDIR/EBOOT.BIN            ; where the encrypted one lies: disc, update or system
+code = generated/ppu
+spu = exe/game/spu
+; hooks = hooks.txt
+; patches = patches.txt
+
+[system]
+version = 01.00                                  ; the console's system software from which the libraries come
+
+; [library NAME]                                 ; one for each library of the system that is translated
+; file = exe/system/NAME.prx
+; sha1 = 0123456789abcdef0123456789abcdef01234567
+; bytes = 1
+; from = system sys/external/NAME.sprx
+; place = 2000000
+; imports_from = 1000
+
+; [update]
+; version = 01.01
+; package = 01.01 1 0123456789abcdef0123456789abcdef01234567
+
+[disc]
+longest_name = 100                               ; letters of the longest path on the disc
+; sample = 1 PS3_GAME/USRDIR/EBOOT.BIN           ; length and path of files that every good copy has
+
+; [pictures]
+; states = states.inc
+
+; [spu]
+; sizes = sizes.json
+; natives = natives.txt
+; repairs = repairs.txt
+; not_in_picture = 05
+
+; [threads]
+; second_cache = main

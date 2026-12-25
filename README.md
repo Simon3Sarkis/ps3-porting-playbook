@@ -1,76 +1,82 @@
-# PS3 porting playbook
+# PS3 porting playbook and toolkit
 
-How to turn a PlayStation 3 game into a native PC program by static recompilation: the order of the steps, how to tell that a step is finished, and the mistakes that cost us the most time.
+How to turn a PlayStation 3 game **that you own** into a native PC program by static recompilation: the tools we made for it, the order of the steps, how to tell that a step is finished, and the mistakes that cost us the most time.
 
 It comes from two ports made with our own tools:
 
 1. **Twisted Metal (2012)**, source: [twisted-metal-2012-pc-recomp](https://github.com/Simon3Sarkis/twisted-metal-2012-pc-recomp). The game's PowerPC and SPU code is translated to C++ ahead of time. The system layer and the Vulkan renderer were written for the project. It is not based on RPCS3 or ps3recomp. The setup window, pause menu and overlay started from the ReXGlue SDK.
 2. **A second, unreleased port**, made with the same tools. It showed which lessons were general and which were not.
 
-If you use another toolkit, most of this still applies: the hard parts are waiting, timing, testing and the picture, not the translation.
+If you use another toolkit, most of the guides still apply: the hard parts are waiting, timing, testing and the picture, not the translation.
 
-| File | What is in it |
+**The toolkit itself is here too,** free under the GPL-3.0. It grows with our own ports, and we keep adding what they teach us.
+
+| | What is in it |
 |---|---|
+| [`kit/`](kit/README.md) | **The toolkit:** translators for the PS3's main and helper processors, the system layer, the Vulkan renderer, sound, films, saves, controllers, setup window, tests, and an empty game to start from |
+| [`features/`](features/README.md) | The simple one-folder installation, the Configuration program outside the game, DLSS, FSR, XeSS, HDR, photo mode, any frame rate, trophies, RecompLauncher support and more: working code from our first port that still has to be moved into the toolkit |
 | [PLAYBOOK.md](PLAYBOOK.md) | The way from the disc to a release in steps 0 to 15, each with "done when", tests and what went wrong |
+| [INSTALL_AND_SETTINGS.md](INSTALL_AND_SETTINGS.md) | How players install the game (one folder, one button), the settings program outside the game, why both are simple, and how to give your game the same |
+| [UPSCALING.md](UPSCALING.md) | How DLSS, FSR and XeSS get into a port, and what their licences allow |
 | [LESSONS.md](LESSONS.md) | What happened, why, and the rule we took from it |
 | [PLAYER_STANDARD.md](PLAYER_STANDARD.md) | What a player should get from a finished port, with a checklist |
 | [WORKING_WITH_AI.md](WORKING_WITH_AI.md) | How we worked with several AI agents on one PC, and which rules that needed |
+| [CLAUDE.md](CLAUDE.md), `.claude/` | What Claude Code reads by itself when you open this folder: rules, a skill that starts a new port, one that lets a program play the game, and an independent reviewer. In Claude Code, just type `/new-ps3-port` |
+
+## What it can and can't do today
+
+**Honest first:** this is not a button that turns a disc into a PC game. Each game needs work of its own, usually a lot of it.
+
+- Twisted Metal's program was rebuilt from this toolkit and is the same, and the second port started from it.
+- Without a game, the sources compile and the tests that need no game pass. Nothing is drawn without a real game.
+- Windows is the main system. The Linux and Steam Deck side is not in `kit/` yet; it is in Twisted Metal's source (`steam-deck/`).
+- Some menu, controller and setup files still carry things of Twisted Metal. [`kit/docs/STILL_OF_TM.md`](kit/docs/STILL_OF_TM.md) lists them all, and what a game can't do yet.
+- The newest features sit in `features/` and have to be taken over by hand for now.
+
+## What you need
+
+- Your own copy of the game, decrypted by your own RPCS3.
+- A Windows PC with a Vulkan graphics card and a lot of free space on a fast drive.
+- Visual Studio 2022 (the free Build Tools are enough) with "C++ Clang tools", Python 3 with `numpy`, `capstone` and `Pillow`, Git Bash, and for the shaders MSYS2 with shaderc, glslang, SPIRV-Tools and the Vulkan validation layers. `kit/tools/where.py` finds them, or tells you what is missing.
+- An AI coding assistant, unless you want to write a great deal of C++ yourself.
 
 ## Use it with your AI assistant
 
-Works with Claude Code, Codex or any other coding agent that can read files and run commands. Fill in the brackets, then paste this as your first message. It only starts the survey: the agent reports back before it builds anything.
-
-The prompt asks for **tools of your own**: translators, system layer and renderer written for your project, not a port on top of ps3recomp or an emulator. That is how our two ports were made, and it is what this playbook is about. It is much more work, but you understand every part and can change it for your game. If you only want to get a game running soon, an existing toolkit is the shorter way.
+Download or clone this repository, open the folder in Claude Code, Codex or another coding agent, fill in the brackets and paste this. It only starts the survey: the agent reports back before it builds anything.
 
 ```text
-You are helping me make a native PC port of a PS3 game I own, by static recompilation, with tools we write ourselves.
+You are helping me make a native PC port of a PS3 game I own, by static recompilation, with the toolkit in this folder.
 
 Game: [TITLE, TITLE ID, UPDATE VERSION]
 My copy, already decrypted with my own RPCS3 (read only): [FOLDER]
-Work folder for everything you make: [FOLDER ON A LARGE, FAST DRIVE]
-My PC: [PROCESSOR, GRAPHICS CARD, MEMORY, WINDOWS OR LINUX]
-What matters most to me: [FOR EXAMPLE: RIGHT GAME SPEED AT ANY FRAME RATE, STEAM DECK, 4K]
+Folder for the port and everything you make: [FOLDER ON A LARGE, FAST DRIVE, NO SPACES IN THE PATH]
+My PC: [PROCESSOR, GRAPHICS CARD, MEMORY]
+What matters most to me: [FOR EXAMPLE: RIGHT GAME SPEED AT ANY FRAME RATE, DLSS, STEAM DECK, 4K]
 
-Read these first, completely and in this order:
-https://github.com/Simon3Sarkis/ps3-porting-playbook
-1. README.md  2. PLAYBOOK.md  3. LESSONS.md  4. PLAYER_STANDARD.md  5. WORKING_WITH_AI.md
-Use them as experience from two other games, not as facts about mine. Check everything in my game.
-
-We build our own tools from scratch:
-- a translator for the main processor (PPU) and one for the helper processors (SPU), from the game's machine code to C++, ahead of time
-- a system layer that stands in for the PS3: memory, threads, files, SPU threads, sound, saves, controllers
-- a renderer of our own with Vulkan, planned for this game, that later takes over the game's picture effects on the graphics card
-Do not build on ps3recomp, RPCS3 or another port, and do not copy or rewrite their code. Work from public descriptions of the hardware and from what my game does. General libraries (Vulkan headers, SDL, a shader compiler) are fine if their licences allow it: list them for me first.
-Keep the tools free of the game's name, so that they can serve a second game. What belongs to the game lives in its own folder.
-Prove each tool before the next one stands on it: every instruction the game uses against an independent model, whole test programs with a known result, recorded SPU jobs and frames. Plant mistakes on purpose to see that the tests notice them.
-
-Rules from the first minute:
-- Never change or delete my originals. Work on copies, and only in the work folder.
-- No game files, keys, system software or code made from the game in version control, in a release or in anything you send out. Set up .gitignore before the first commit.
-- Don't look for or download games, updates, keys or system software. If something is missing, tell me what it is.
-- Ask me before you install or download anything, and before anything is published.
-- Note where every fact and every library came from, with its licence.
-- Test runs are hidden and silent, have a time limit, and go one at a time through one queue. End only programs you started yourself.
-- No test on my graphics card that can hang it. If the driver resets, stop and tell me.
-- Never answer an unknown system call silently. Stop with its name.
-- "Fixed" means: in the project, with a test that fails without the fix.
-- Mark what you say as seen in a run, read in the code, or guessed. End every report with what was NOT tested.
+Read CLAUDE.md first and follow it, then the files it names, in its order. Its rules hold from the first minute.
+Use the guides as experience from two other games, not as facts about mine. Check everything in my game.
 
 Start with step 0 of PLAYBOOK.md only. Read files, build nothing. Then stop and give me one page:
 - engine and middleware, number of programs and SPU programs, how SPU jobs start
 - how the game counts time, and what that means for higher frame rates
-- which system functions and SPU features the game needs, so how large our system layer has to be
-- what the renderer must be able to do, and in which order you would write the tools
-- the three greatest risks, and an honest yes or no: is this game a good first one for tools of our own?
+- what the toolkit already has for this game, and what is missing (system functions, SPU features, picture formats)
+- which of the features (DLSS, FSR, XeSS, HDR, photo mode) are realistic here, and what each needs first
+- the three greatest risks, and an honest yes or no: is this game a good one to start with?
 - what you need from me
 
-After my yes, make PLAN.md (the steps, each with "done when") and STATE.md (one page, always up to date), so that a new session can go on at any time. Then go on step by step, and tell me early when I should play it myself.
+After my yes, make PLAN.md (the steps, each with "done when") and STATE.md (one page, always up to date) in the port's folder. Then go on step by step, and tell me early when I should play it myself.
 ```
 
 **To go on in a new session**
 
 ```text
-Read STATE.md and PLAN.md in [WORK FOLDER], then the rules in README.md of https://github.com/Simon3Sarkis/ps3-porting-playbook. Tell me in a few sentences where we are and what comes next. Then go on with the next step.
+Read CLAUDE.md here, then STATE.md and PLAN.md in [FOLDER OF THE PORT]. Tell me in a few sentences where we are and what comes next. Then go on with the next step.
+```
+
+**To add DLSS, FSR and XeSS** (once the game's effects run on the graphics card)
+
+```text
+Read UPSCALING.md and features/upscaling. Tell me first which of the inputs it needs my game already has (colour before the film curve, depth, motion, a mask for smoke) and how we get the missing ones. Then start with FSR 3, prove it with recorded scenes, and add the others after that. Never accept a maker's licence for me and never put NVIDIA's or Intel's files into the project.
 ```
 
 **For a second opinion** (in a fresh session that knows nothing of the work)
@@ -83,11 +89,13 @@ Also check: is anything in the sources generated from the game's code? Which tes
 List your findings by weight, each with file, line and evidence, then what you could not check.
 ```
 
+**Would you rather write your own tools?** That is how ours began. Use only the guides then, tell your agent not to read `kit/` and `features/`, and to work from public descriptions of the hardware.
+
 An AI makes mistakes with great confidence. [WORKING_WITH_AI.md](WORKING_WITH_AI.md) shows which ones it made here, and nothing replaces playing the game yourself.
 
 ## The ten things that save the most time
 
-1. **Keep a toolkit that never names a game.** Translators, system layer, renderer, speed and setup were about 60 % of the work on the first game, and most of that can be used again.
+1. **Begin with a toolkit that never names a game,** and put what the new game teaches back into it. Translators, system layer, renderer, speed and setup were about 60 % of the work on the first game, and most of that can be used again.
 2. **Read before you run.** Middleware, SPU programs, sleeps, everything that counts frames: reading needs no graphics card and finds faults that runs miss.
 3. **Collect evidence from the first start.** A full dump of a game that stands still, with SPU memory and stacks. We explained two rare freezes from dumps. A third fault left only a log line, and we never found its cause.
 4. **Let one queue enforce the rules** for the graphics card, time limits and disk space. Rules that were only written down were broken within hours.
@@ -107,9 +115,13 @@ And one that costs nothing: **let a person play early.** In one evening the firs
 - Neither port is finished. Where something is still open, it says so.
 - Most of the code and these texts were written by AI (Claude, through Claude Code), directed and played by a human. See [WORKING_WITH_AI.md](WORKING_WITH_AI.md).
 
+## Helping
+
+It gets better with every game somebody tries. Found a missing system call, a new shader form, a lesson? See [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Bring your own game
 
-This repository holds text only: no game files, no code made from a game, no system software, no keys, and no hints where to get them. Everything here assumes your own copy of the game.
+This repository holds tools and texts only: no game files (single instruction words of Twisted Metal stand in some tests), no code made from a game, no system software, no keys, and no hints where to get a game. The only addresses in it are those of the makers themselves: Sony for its system software and game updates, the RPCS3 project, and the makers of the upscalers, fetched when the player presses a button. Everything here assumes your own copy of the game.
 
 ## Thanks
 
@@ -121,4 +133,5 @@ PlayStation is a trademark of Sony Interactive Entertainment. This project is no
 
 ## Licence
 
-The texts are under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/): use and change them, and say where they come from.
+- **The toolkit** (`kit/`, `features/`): [GPL-3.0](kit/LICENSE), with an [additional permission](kit/LICENSE-ADDITIONAL-PERMISSION.txt) for DLSS, XeSS and FSR. If you publish a port made with it, you publish its source under the GPL too, never the game's files or code made from them. Parts of other projects keep their licences: [kit/NOTICE.md](kit/NOTICE.md).
+- **The guides:** [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Use and change them, and say where they come from.
