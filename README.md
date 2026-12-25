@@ -20,13 +20,14 @@ If you use another toolkit, most of this still applies: the hard parts are waiti
 
 Works with Claude Code, Codex or any other coding agent that can read files and run commands. Fill in the brackets, then paste this as your first message. It only starts the survey: the agent reports back before it builds anything.
 
+The prompt asks for **tools of your own**: translators, system layer and renderer written for your project, not a port on top of ps3recomp or an emulator. That is how our two ports were made, and it is what this playbook is about. It is much more work, but you understand every part and can change it for your game. If you only want to get a game running soon, an existing toolkit is the shorter way.
+
 ```text
-You are helping me make a native PC port of a PS3 game I own, by static recompilation.
+You are helping me make a native PC port of a PS3 game I own, by static recompilation, with tools we write ourselves.
 
 Game: [TITLE, TITLE ID, UPDATE VERSION]
 My copy, already decrypted with my own RPCS3 (read only): [FOLDER]
 Work folder for everything you make: [FOLDER ON A LARGE, FAST DRIVE]
-Toolkit: [YOUR OWN TOOLS / ps3recomp / OTHER / NOT DECIDED: compare them for me first, with their licences]
 My PC: [PROCESSOR, GRAPHICS CARD, MEMORY, WINDOWS OR LINUX]
 What matters most to me: [FOR EXAMPLE: RIGHT GAME SPEED AT ANY FRAME RATE, STEAM DECK, 4K]
 
@@ -35,12 +36,20 @@ https://github.com/Simon3Sarkis/ps3-porting-playbook
 1. README.md  2. PLAYBOOK.md  3. LESSONS.md  4. PLAYER_STANDARD.md  5. WORKING_WITH_AI.md
 Use them as experience from two other games, not as facts about mine. Check everything in my game.
 
+We build our own tools from scratch:
+- a translator for the main processor (PPU) and one for the helper processors (SPU), from the game's machine code to C++, ahead of time
+- a system layer that stands in for the PS3: memory, threads, files, SPU threads, sound, saves, controllers
+- a renderer of our own with Vulkan, planned for this game, that later takes over the game's picture effects on the graphics card
+Do not build on ps3recomp, RPCS3 or another port, and do not copy or rewrite their code. Work from public descriptions of the hardware and from what my game does. General libraries (Vulkan headers, SDL, a shader compiler) are fine if their licences allow it: list them for me first.
+Keep the tools free of the game's name, so that they can serve a second game. What belongs to the game lives in its own folder.
+Prove each tool before the next one stands on it: every instruction the game uses against an independent model, whole test programs with a known result, recorded SPU jobs and frames. Plant mistakes on purpose to see that the tests notice them.
+
 Rules from the first minute:
 - Never change or delete my originals. Work on copies, and only in the work folder.
 - No game files, keys, system software or code made from the game in version control, in a release or in anything you send out. Set up .gitignore before the first commit.
 - Don't look for or download games, updates, keys or system software. If something is missing, tell me what it is.
 - Ask me before you install or download anything, and before anything is published.
-- Copy no code from other projects unless the licence allows it. Note where each part came from.
+- Note where every fact and every library came from, with its licence.
 - Test runs are hidden and silent, have a time limit, and go one at a time through one queue. End only programs you started yourself.
 - No test on my graphics card that can hang it. If the driver resets, stop and tell me.
 - Never answer an unknown system call silently. Stop with its name.
@@ -50,8 +59,9 @@ Rules from the first minute:
 Start with step 0 of PLAYBOOK.md only. Read files, build nothing. Then stop and give me one page:
 - engine and middleware, number of programs and SPU programs, how SPU jobs start
 - how the game counts time, and what that means for higher frame rates
-- system functions that my toolkit doesn't have yet
-- the three greatest risks, and an honest yes or no
+- which system functions and SPU features the game needs, so how large our system layer has to be
+- what the renderer must be able to do, and in which order you would write the tools
+- the three greatest risks, and an honest yes or no: is this game a good first one for tools of our own?
 - what you need from me
 
 After my yes, make PLAN.md (the steps, each with "done when") and STATE.md (one page, always up to date), so that a new session can go on at any time. Then go on step by step, and tell me early when I should play it myself.
