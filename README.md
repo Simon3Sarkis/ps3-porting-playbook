@@ -16,6 +16,65 @@ If you use another toolkit, most of this still applies: the hard parts are waiti
 | [PLAYER_STANDARD.md](PLAYER_STANDARD.md) | What a player should get from a finished port, with a checklist |
 | [WORKING_WITH_AI.md](WORKING_WITH_AI.md) | How we worked with several AI agents on one PC, and which rules that needed |
 
+## Use it with your AI assistant
+
+Works with Claude Code, Codex or any other coding agent that can read files and run commands. Fill in the brackets, then paste this as your first message. It only starts the survey: the agent reports back before it builds anything.
+
+```text
+You are helping me make a native PC port of a PS3 game I own, by static recompilation.
+
+Game: [TITLE, TITLE ID, UPDATE VERSION]
+My copy, already decrypted with my own RPCS3 (read only): [FOLDER]
+Work folder for everything you make: [FOLDER ON A LARGE, FAST DRIVE]
+Toolkit: [YOUR OWN TOOLS / ps3recomp / OTHER / NOT DECIDED: compare them for me first, with their licences]
+My PC: [PROCESSOR, GRAPHICS CARD, MEMORY, WINDOWS OR LINUX]
+What matters most to me: [FOR EXAMPLE: RIGHT GAME SPEED AT ANY FRAME RATE, STEAM DECK, 4K]
+
+Read these first, completely and in this order:
+https://github.com/Simon3Sarkis/ps3-porting-playbook
+1. README.md  2. PLAYBOOK.md  3. LESSONS.md  4. PLAYER_STANDARD.md  5. WORKING_WITH_AI.md
+Use them as experience from two other games, not as facts about mine. Check everything in my game.
+
+Rules from the first minute:
+- Never change or delete my originals. Work on copies, and only in the work folder.
+- No game files, keys, system software or code made from the game in version control, in a release or in anything you send out. Set up .gitignore before the first commit.
+- Don't look for or download games, updates, keys or system software. If something is missing, tell me what it is.
+- Ask me before you install or download anything, and before anything is published.
+- Copy no code from other projects unless the licence allows it. Note where each part came from.
+- Test runs are hidden and silent, have a time limit, and go one at a time through one queue. End only programs you started yourself.
+- No test on my graphics card that can hang it. If the driver resets, stop and tell me.
+- Never answer an unknown system call silently. Stop with its name.
+- "Fixed" means: in the project, with a test that fails without the fix.
+- Mark what you say as seen in a run, read in the code, or guessed. End every report with what was NOT tested.
+
+Start with step 0 of PLAYBOOK.md only. Read files, build nothing. Then stop and give me one page:
+- engine and middleware, number of programs and SPU programs, how SPU jobs start
+- how the game counts time, and what that means for higher frame rates
+- system functions that my toolkit doesn't have yet
+- the three greatest risks, and an honest yes or no
+- what you need from me
+
+After my yes, make PLAN.md (the steps, each with "done when") and STATE.md (one page, always up to date), so that a new session can go on at any time. Then go on step by step, and tell me early when I should play it myself.
+```
+
+**To go on in a new session**
+
+```text
+Read STATE.md and PLAN.md in [WORK FOLDER], then the rules in README.md of https://github.com/Simon3Sarkis/ps3-porting-playbook. Tell me in a few sentences where we are and what comes next. Then go on with the next step.
+```
+
+**For a second opinion** (in a fresh session that knows nothing of the work)
+
+```text
+Review this work. Only read, change nothing. Try to prove it wrong.
+What to read: [FILES, LOGS, TEST RESULTS]
+What is claimed: [FOR EXAMPLE: THE FREEZE WHILE LOADING IS FIXED]
+Also check: is anything in the sources generated from the game's code? Which tests were not repeated?
+List your findings by weight, each with file, line and evidence, then what you could not check.
+```
+
+An AI makes mistakes with great confidence. [WORKING_WITH_AI.md](WORKING_WITH_AI.md) shows which ones it made here, and nothing replaces playing the game yourself.
+
 ## The ten things that save the most time
 
 1. **Keep a toolkit that never names a game.** Translators, system layer, renderer, speed and setup were about 60 % of the work on the first game, and most of that can be used again.
