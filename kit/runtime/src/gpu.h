@@ -63,7 +63,7 @@ struct VertexBlock {                                                  // std140
 };
 struct FragmentBlock {                                                // std140
     float constants[512][4];                                          // the constants embedded in the program text, in order of appearance (FragmentShader::constants)
-    float texture_scale[kTextures][4];                                // xy: multiply coordinates by this (1/size for units with unnormalised coordinates, else 1); z: 1 = depth compare is done here; w: for general shaders: bit 0 gamma, bit 1 signed, from bit 2 the kind (2D, 1D, 3D, cube, 2D with comparison)
+    float texture_scale[kTextures][4];                                // xy: multiply coordinates by this (1/size for units with unnormalised coordinates, else 1); z: 1 = depth compare is done here, and for textures with depth the same as xy for the third coordinate; w: for general shaders: bit 0 gamma, bit 1 signed, from bit 2 the kind (2D, 1D, 3D, cube, 2D with comparison)
     float position_scale[4];                                          // gl_FragCoord.xy * xy + zw = the chip's window position (undoes the larger render resolution)
     float fog[4], fog_colour[4];                                      // { register 0x8CC (mode), 0x8D0, 0x8D4, 0 }
     float alpha_reference; u32 stipple, alpha_function, modes;           // the last two for general shaders: 0..7 (7 = no test); bit 0 = stored as sRGB, bit 1 = the target has no floats (what alpha is compared with), bits 4..13 = this texture coordinate has two parts (0xB40..)
@@ -78,7 +78,7 @@ VertexShader translate_vertex(const State&);
 FragmentShader translate_fragment(const State&, std::span<const TextureKind, kTextures>);
 // General shaders: one for a program, whatever the vertex formats, the outputs that are on (0x1FF4), the targets, the alpha test, sRGB, two-part texture coordinates, gamma and signs of textures are.
 // Those are values in the blocks (general_values), so these shaders can be made before anything is drawn. A little slower than the others, same results.
-bool curve_of(const State&); VertexShader general_vertex(const State&); FragmentShader general_fragment(const State&); bool general_fits(const FragmentShader& general, std::span<const TextureKind, kTextures>);   // false: a unit has a picture that the general shader does not expect there
+u32 curve_of(const State&); VertexShader general_vertex(const State&); FragmentShader general_fragment(const State&); bool general_fits(const FragmentShader& general, std::span<const TextureKind, kTextures>);   // false: a unit has a picture that the general shader does not expect there
 void general_values(const State&, std::span<const TextureKind, kTextures>, VertexBlock&, FragmentBlock&);
 // A number for the program itself: without registers and without the constants inside the text. Also what it reads: attributes and texture units; units and inputs
 u64 vertex_code(const State&, u32& attributes, u32& units); u64 fragment_code(const State&, u32& units, u32& inputs);
@@ -102,7 +102,7 @@ struct TextureInfo {
 struct TextureLevel { u32 level, face, width, height, depth, row_bytes, rows; size_t at; };   // where it stands in the decoded data
 bool texture_info(const State&, u32 unit, bool vertex, TextureInfo& out);                     // false: the unit is off
 std::vector<u8> decode_texture(const State&, const TextureInfo&, std::vector<TextureLevel>& levels);              // tightly packed, host byte order, ready for vkCmdCopyBufferToImage (offsets multiples of 16)
-VkSamplerCreateInfo sampler_info(const State&, u32 unit, bool vertex, const TextureInfo&);                       // no pNext; border colours: the nearest of Vulkan's fixed ones
+VkSamplerCreateInfo sampler_info(const State&, u32 unit, bool vertex, const TextureInfo&);                       // border colours: the nearest of Vulkan's fixed ones; pNext is no pointer here: the colour itself (A R G B), if it is another one, else null; from bit 32 on, which of the four have a sign
 u64 content_hash(Memory&, Space, u32 offset, u32 bytes);              // fast (tens of GB/s where memory is in one piece): has a texture changed?
 struct Primitive { u32 first, count; };                               // one pair of a draw command (0x1814: arrays, 0x1824: indices)
 struct Geometry {                                                     // one draw between begin and end (0x1808), ready for the shader
@@ -166,10 +166,15 @@ u32 lines_of(const char* resolution);                                 // display
 HWND window(); bool window_closed();
 void show_vsync(bool on);                                             // vertical sync from the next picture on, from any thread
 void whole_part(u32 w, u32 h, u32& to_w, u32& to_h);                   // the size of a part of the console's picture where the signs are drawn
+extern bool light_target; bool light_is_side(const Image*); int light_step(const Bound&, VkImageView looked_at, Image*& target, VkDescriptorImageInfo& source); void light_stepped(int step, const Bound&, bool made); bool light_due(const Image* target); bool light_glow(VkImageView); void light_finish();      // light_scene.inc
 extern bool scene_two_samples; extern Image* scene_depth; extern float scene_view[8];      // a game whose scene is what goes into a target of 1280x720 with two samples a pixel says so; the depth picture of its scene, and the scale and offset of its viewport (VertexBlock) without the shift: rsx.cpp tells them (up_scene.inc)
 bool of_the_scene(const Bound&);                                     // these targets are pictures of the 3D scene (an upscaler wants all of them shifted a little)
 void fill_image(const Bound&, float& width, float& height);          // for them: the size of the image, whole pixels. 704 lines can be 938.67 of its 939, and an upscaler takes all of an image for the whole scene
 void size_whole(u32& width, u32& height); void size_now(u32& width, u32& height, u32& percent);                 // the pictures of the game as they are drawn now, and how much of the internal resolution that is: less than asked for when the card cannot do it
+// Another picture in the place of one of the game's textures: larger if you like, for signs that show the buttons of the player's controller. stand_in is asked on the graphics thread for a texture that was looked at anew; hash: of its content in the game's memory; blocks: its first level as the
+// card gets it (of formats with blocks: those), only there when it was just read, else null. Null: the game's own. The answer has to live on; `number` changes with the pixels. Whoever has a new answer counts stand_in_news up. Null when no game wants it
+struct StandIn { u32 width = 0, height = 0, number = 0; std::vector<u32> px; };      // red in the lowest byte, colours not multiplied by alpha
+extern const StandIn* (*stand_in)(const TextureInfo&, u64 hash, const u8* blocks); extern std::atomic<u32> stand_in_news;
 extern void (*size_refused)(u32 asked, u32 got, u32 width, u32 height);       // told once for each wish that does not fit, in per cent, on the graphics thread
 bool size_squeeze();                                                  // a picture of the present size got no memory: the next size is a smaller one. false: it is the smallest already
 bool window_picture(const Shown&, u32 width, u32 height, const char* png);       // for tests: what a window of that size would show, without what lies over it

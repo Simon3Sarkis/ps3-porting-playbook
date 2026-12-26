@@ -68,7 +68,8 @@ const char* label(Pictures, Input);                                   // "Cross"
 std::string prompt(Input, uint32_t port = 0);                         // the name for a picture on the screen now: like label, or the key that does the job of this button here and in this scheme; empty = no key does it
 int prompt_key(Input, uint32_t port = 0); int prompt_key(Input, Where, Scheme);                             // the code of that key, 0 = none
 int prompt_key(Target);                                               // the first key of an action, for texts that say what the player does and not which button it is
-void pointing();                                                      // a menu with a pointer is open: until a quarter of a second after the last call the mouse makes no steps in menus
+void pointing(bool clicks = false);                                   // a menu with a pointer is open: until a quarter of a second after the last call the mouse makes no steps in menus. clicks: its left button is no key there either, whoever knows what lies under the pointer asks clicks_seen()
+uint32_t clicks_seen();                                               // how often the left button was pressed so far
 bool uses_mouse();                                                    // the mouse steers something now: no pointer on the picture
 bool take_mouse(uint32_t port, float& right, float& down);            // IN_AIM: the way of the mouse since the last call, in counts times the player's option; false = it did not move, or belongs to nobody here. What nobody takes for a tenth of a second is dropped
 bool match_runs();                                                    // no menu and no pause: never a pointer on the picture

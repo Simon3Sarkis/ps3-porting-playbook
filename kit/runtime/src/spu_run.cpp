@@ -34,14 +34,16 @@ void spu_steps_report(FILE* f) {
     if (!steps_on) return; std::vector<const Step*> v; for (auto& s : steps) if (s.key) v.push_back(&s); std::sort(v.begin(), v.end(), [](auto a, auto b) { return a->count > b->count; });
     fprintf(f, "  interpreted SPU code: program, address as it was linked, times begun, instructions\n"); for (size_t i = 0; i < v.size() && i < 200; i++) { const u64 k = v[i]->key - 1; const SpuProgram* p = (const SpuProgram*)(uintptr_t)(k >> 18 << 3); fprintf(f, "  step %-28s %05X %10llu %12llu\n", p ? p->name : "-", (u32)(k & 0x3FFFF), (unsigned long long)v[i]->times.load(), (unsigned long long)v[i]->count.load()); }
 }
+bool (*spu_recognise)(Spu& c, const u8* ls, u32 pc);                      // spu_threads.cpp: is this code of a program that is known, although nobody saw it come? Then it counts as loaded
 u32 spu_run(Spu& c, u8* ls, u32 pc, u32 until) {
-    u32 bias = c.bias, depth = c.depth; c.depth = 0; SpuUntil here{ until, c.until }; c.until = &here; Step* step = nullptr;
+    u32 bias = c.bias, depth = c.depth; c.depth = 0; SpuUntil here{ until, c.until }; c.until = &here; Step* step = nullptr; bool strange = false;      // strange: the interpreter is at work already
     // A nested run also ends where an outer one does: the callers in between see an address that is not theirs and return too
     auto ends = [&] { for (SpuUntil* u = c.until; u; u = u->outer) if (pc == u->pc) return true; return pc == kSpuExit; };
     while (!ends()) {
         SpuFn* f = nullptr; pc &= 0x3FFFC; const SpuProgram* p = nullptr;
         for (u32 k = 0; k < c.loaded_count && !f; k++) if (pc >= c.loaded[k].lo && pc < c.loaded[k].hi && (f = spu_find(*c.loaded[k].program, c.loaded[k].bias, pc))) { c.bias = c.loaded[k].bias; c.loaded[k].used = ++c.clock; if (pc == c.loaded[k].program->entry + c.bias) p = c.loaded[k].program; }
         if (p && p->kind == 1 && spu_natives) if (SpuNative* n = spu_natives(*p); n && n(c, ls)) { pc = spu::go(c.r[0]); continue; }    // a job at its beginning, done by effects_*.cpp
+        if (!f && !strange && spu_recognise && spu_recognise(c, ls, pc)) { strange = true; continue; } strange = !f;
         if (!f) { c.interpreted++; c.interpreted_at = pc; if (steps_on) { if (!step && (step = step_at(c, pc))) step->times++; if (step) step->count++; } } else step = nullptr;
         pc = f ? f(c, ls, pc) : spu_step(c, ls, pc); if (pc == kUnwind) { if (here.outer) break; pc = c.resume; continue; } if (!f && c.int_enabled) pc = spu_interrupt(c, pc, true);
     }

@@ -215,6 +215,16 @@ LIB(cellAudioSetPortLevel) { Guard g_; PORT(A(0)); if (p.state == CLOSED) return
 LIB(cellAudioPortClose) { Guard g_; PORT(A(0)); if (p.state == CLOSED) return NOT_OPEN; p.state = CLOSED; return OK; }
 LIB(cellAudioGetPortBlockTag) { Guard g_; PORT(A(0)); if (p.state == CLOSED) return NOT_OPEN; if (A64(1) >= p.blocks || !A(2)) return PARAM; st64(m + A(2), p.tag + A64(1) - p.position); return OK; }   // (port, block, tag*): blocks counted since the start
 LIB(cellAudioGetPortTimestamp) { Guard g_; PORT(A(0)); if (p.state == CLOSED) return NOT_OPEN; if (!A(2)) return PARAM; if (A64(1) > p.tag) return TAG_NOT_FOUND; st64(m + A(2), p.stamp - (p.tag - A64(1)) * 16000 / 3); return OK; }   // (port, tag, microseconds*)
+// A queue for the clock of the blocks, made by the library: { id*, key* }. 32 places, its key is free. From memory
+LIB(cellAudioCreateNotifyEventQueue) { for (u64 k = 0x80004D494F323221ull; k < 0x80004D494F323221ull + 0x100; k++) if (!event_queue_by_key(k)) { u32 id; if (u64 r = event_queue_create(&id, 32, k, "sound blocks")) return r; st32(m + A(0), id); st64(m + A(1), k); return OK; } return 0xFFFFFFFF80310704ull; }
+// Sound added to what lies in the block behind the one that is read next: (port, samples*, how many (256), loudness). A sample that nobody has written yet is -0.0, so adding is right for it too
+static u64 add_sound(Ppu& c, u32 from) {
+    Guard g_; if (!ready) return NOT_INIT; if (A(0) >= PORTS || !A(1) || A(2) != SOUND_BLOCK) return PARAM; SoundPort& p = ports[A(0)]; if (p.state == CLOSED) return NOT_OPEN; if (from > p.channels) return PARAM; const float k = (float)c.f[1];
+    u32 to = p.at + (u32)((p.position + 1) % p.blocks) * SOUND_BLOCK * 4 * p.channels, in = A(1); for (u32 i = 0; i < SOUND_BLOCK; i++) for (u32 n = 0; n < from; n++) { u32 a = to + (i * p.channels + n) * 4; stf(g + a, ldf(g + a) + ldf(g + in + (i * from + n) * 4) * k); } return OK;
+}
+LIB(cellAudioAddData) { if (A(0) >= PORTS) return PARAM; return add_sound(c, ports[A(0)].channels); }
+LIB(cellAudioAdd2chData) { return add_sound(c, 2); }
+LIB(cellAudioAdd6chData) { return add_sound(c, 6); }
 LIB(cellAudioSetNotifyEventQueue) {  // the game's surround mixer makes its queue on a thread of its own and does not wait for it (95A174, 958DFC): a queue that is not there yet may still come
     u64 key = A64(0); if (!key) key = 0x8000CAFE02460300ull; u32 q = 0; for (int i = 0; !(q = event_queue_by_key(key)) && i < 100; i++) { { Guard g_; if (!ready) return NOT_INIT; } sleep_micros(1000); }   // 0: that thread has not even written the key, which is always this one first
     Guard g_; if (!ready) return NOT_INIT; if (!q) return TRANS_EVENT; for (auto& x : queues) if (x.first == key) { if (x.second == q) return TRANS_EVENT; x.second = q; return OK; } queues.push_back({ key, q }); return OK;   // the same key may belong to a new queue by now

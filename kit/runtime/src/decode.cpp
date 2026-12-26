@@ -48,7 +48,7 @@ static const Format* format_of(u32 f) {
         set(0x90, { 4, 1, 4, Z24, { R, R, R, R }, z, no, no, false, false, true }); set(0x91, { 4, 1, 4, Z24F, { R, R, R, R }, z, no, no, false, false, true });
         set(0x92, { 2, 1, 2, SWAP16, { R, R, R, R }, VK_FORMAT_D16_UNORM, no, no, false, false, true }); set(0x93, { 2, 1, 4, Z16F, { R, R, R, R }, z, no, no, false, false, true });
         set(0x94, { 2, 1, 2, SWAP16, { R, ONE, R, ONE }, VK_FORMAT_R16_UNORM, no, VK_FORMAT_R16_SNORM, true });
-        set(0x95, { 4, 1, 4, SWAP32, { G, R, G, R }, VK_FORMAT_R16G16_UNORM, no, VK_FORMAT_R16G16_SNORM, true });                       // X is the low half, so the second in memory
+        set(0x95, { 4, 1, 4, SWAP32, { R, G, R, G }, VK_FORMAT_R16G16_UNORM, no, VK_FORMAT_R16G16_SNORM, true });                       // red is the high half, the first in memory: a game reads its depth like that, red the upper 16 bits and green the lower 8 with the stencil
         set(0x98, { 2, 1, 2, SWAP16, { R, G, R, G }, VK_FORMAT_R8G8_UNORM, no, VK_FORMAT_R8G8_SNORM, true }); set(0x99, { 2, 1, 2, SWAP16, { R, G, R, G }, VK_FORMAT_R8G8_SNORM, no, VK_FORMAT_R8G8_SNORM, true });
         set(0x9A, { 8, 1, 8, HALVES4, { A, R, G, B }, VK_FORMAT_R16G16B16A16_SFLOAT, no, no, false, true }); set(0x9B, { 16, 1, 16, SWAP32, { A, R, G, B }, VK_FORMAT_R32G32B32A32_SFLOAT, no, no, false, true });
         set(0x9C, { 4, 1, 4, SWAP32, { R, R, R, R }, VK_FORMAT_R32_SFLOAT, no, no, false, true }); set(0x9F, { 4, 1, 4, SWAP32, { G, R, G, R }, VK_FORMAT_R16G16_SFLOAT, no, no, true, true });
@@ -170,7 +170,9 @@ VkSamplerCreateInfo sampler_info(const State& s, u32 unit, bool vertex, const Te
     // The chip compares the texture with the coordinate, Vulkan the coordinate with the texture: less and greater change places (the game's shadow map: drawn with "less or equal", read with 6).
     static const VkCompareOp compare[8] = { VK_COMPARE_OP_NEVER, VK_COMPARE_OP_GREATER, VK_COMPARE_OP_EQUAL, VK_COMPARE_OP_GREATER_OR_EQUAL, VK_COMPARE_OP_LESS, VK_COMPARE_OP_NOT_EQUAL, VK_COMPARE_OP_LESS_OR_EQUAL, VK_COMPARE_OP_ALWAYS }; o.compareEnable = i.kind.compare; o.compareOp = i.kind.compare ? compare[address >> 28 & 7] : VK_COMPARE_OP_NEVER;
     bool used = o.addressModeU == VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER || o.addressModeV == VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER || o.addressModeW == VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER; int light = (int)((border >> 16 & 0xFF) + (border >> 8 & 0xFF) + (border & 0xFF)), alpha = (int)(border >> 24);
-    o.borderColor = !used ? VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK : light > 382 && (light + alpha > 510 || i.kind.compare) ? VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE : alpha > 127 || i.kind.compare ? VK_BORDER_COLOR_FLOAT_OPAQUE_BLACK : VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK; return o;
+    o.borderColor = !used ? VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK : light > 382 && (light + alpha > 510 || i.kind.compare) ? VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE : alpha > 127 || i.kind.compare ? VK_BORDER_COLOR_FLOAT_OPAQUE_BLACK : VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK;
+    if (used && !i.kind.compare && border != ~0u && border != 0xFF000000 && border) o.pNext = (const void*)(uintptr_t)(border | (u64)(vertex ? 0 : filter >> 28) << 32);      // none of Vulkan's fixed ones: the colour itself, A R G B. Films take the middle of their colour planes, 80808080, for what lies outside. Above it, from bit 32 on, which of A, R, G, B the texture holds with a sign: for those 80 is zero (slopes of waves: no slope where there is no wave)
+    return o;
 }
 
 // ---- vertices

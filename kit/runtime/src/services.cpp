@@ -87,6 +87,7 @@ LIB(cellGameDataExitBroken) { stop("the game says that its data on the hard disk
 LIB(cellGameDataCheckCreate2) { return game_data_check(c, m, "cellGameDataCheckCreate2"); }      // the same but for how it takes its memory (from memory)
 static const u64 GAME_NO_SUCH_ID = 0xFFFFFFFF8002CB25ull;
 static const std::map<u32, const char*> kNumbers{ { 102, "PARENTAL_LEVEL" }, { 103, "RESOLUTION" }, { 104, "SOUND_FORMAT" } }, kTexts{ { 0, "TITLE" }, { 100, "TITLE_ID" }, { 101, "VERSION" }, { 105, "PS3_SYSTEM_VER" }, { 106, "APP_VER" } };   // 1 to 21: the title in one language
+LIB(cellGameGetHomeLaunchOptionPath) { return 0xFFFFFFFF8002CB04ull; }      // the game was not started from a place of the network with words of its own: not found (the number is from memory)
 LIB(cellGameGetParamInt) { read_sfo(); auto k = kNumbers.find(A(0)); if (k == kNumbers.end()) return GAME_NO_SUCH_ID; st32(m + A(1), sfo_number[k->second]); return OK; }
 static bool text_key(u32 id, std::string& key) { char b[16]; if (id >= 1 && id <= 20) { snprintf(b, sizeof b, "TITLE_%02u", id); key = b; return true; } auto k = kTexts.find(id); if (k == kTexts.end()) return false; key = k->second; return true; }
 LIB(cellGameGetParamString) { read_sfo(); std::string k; if (!text_key(A(0), k)) return GAME_NO_SUCH_ID; put_text(m, A(1), sfo_text[k], A(2)); return OK; }
@@ -122,6 +123,8 @@ LIB(cellSysCacheClear) {  // the files in the game's cache on the hard disk go, 
 static u64 now_tick() { FILETIME f; GetSystemTimePreciseAsFileTime(&f); return ((u64)f.dwHighDateTime << 32 | f.dwLowDateTime) / 10 + 504911232000000000ull / 10; }  // 1601 after 1
 LIB(cellRtcGetCurrentTick) { st64(m + A(0), now_tick()); return OK; }
 static s64 days(s64 y, s64 mo, s64 d) { y -= mo <= 2; s64 e = y / 400, n = y - e * 400, k = (153 * (mo + (mo > 2 ? -3 : 9)) + 2) / 5 + d - 1; return e * 146097 + n * 365 + n / 4 - n / 100 + k - 306; }  // since 1 January of year 1
+LIB(cellRtcGetCurrentClockLocalTime) { FILETIME f, l; GetSystemTimePreciseAsFileTime(&f); SYSTEMTIME u, x; FileTimeToSystemTime(&f, &u); SystemTimeToTzSpecificLocalTime(nullptr, &u, &x); l = f; const u16 v[6] = { x.wYear, x.wMonth, x.wDay, x.wHour, x.wMinute, x.wSecond }; for (u32 i = 0; i < 6; i++) st16(m + A(0) + i * 2, v[i]); st32(m + A(0) + 12, (l.dwLowDateTime / 10) % 1000000 ); return OK; }
+LIB(cellRtcGetDayOfWeek) { SYSTEMTIME x{}; x.wYear = (WORD)A(0); x.wMonth = (WORD)A(1); x.wDay = (WORD)A(2); FILETIME f; if (!SystemTimeToFileTime(&x, &f) || !FileTimeToSystemTime(&f, &x)) return 0xFFFFFFFF80010621ull; return x.wDayOfWeek; }      // (year, month, day): 0 = Sunday
 LIB(cellRtcGetTick) { u32 p = A(0); s64 d = days((s64)ld16(m + p), (s64)ld16(m + p + 2), (s64)ld16(m + p + 4)); st64(m + A(1), (u64)((d * 86400 + (s64)ld16(m + p + 6) * 3600 + (s64)ld16(m + p + 8) * 60 + (s64)ld16(m + p + 10)) * 1000000 + (s64)ld32(m + p + 12))); return OK; }
 LIB(cellRtcSetTick) {
     u32 p = A(0); u64 t = ld64(m + A(1)), us = t % 1000000, s = t / 1000000 % 86400; s64 z = (s64)(t / 86400000000ull) + 306, e = z / 146097, o = z - e * 146097, y = (o - o / 1460 + o / 36524 - o / 146096) / 365, n = o - (365 * y + y / 4 - y / 100), k = (5 * n + 2) / 153, mo = k < 10 ? k + 3 : k - 9;

@@ -45,6 +45,7 @@ struct GameFunctions {
     bool (*in_play)() = nullptr; bool (*paused)() = nullptr;          // pause_self.cpp, only together: one player of this PC is in the middle of the game, and its clock runs; the game's own pause is on
 };
 inline constinit GameFunctions game;
+inline constinit bool time_from_start = false;      // threads.cpp: the console's time base begins with the program (at 60 s), not with this PC. For a game that keeps its time as a float: after days it goes on in steps of 1/32 s, longer than a picture
 std::string what_the_game_brings(u32 taken_over);                       // brings.cpp: one line for the start of the log, so that a list or a function that got lost is seen. taken_over: functions of the table that the game has replaced
 constexpr u32 kPlayerPorts = 7;
 inline bool somebody_in_match() { if (game.in_match) for (u32 p = 0; p < kPlayerPorts; p++) if (game.in_match(p)) return true; return false; }

@@ -94,6 +94,7 @@ struct Shape {
     kPolygon,   // `points`, filled; may be concave
     kStroke,    // a line through `points`, `width` thick at its middle; see `taper`, `smooth`
     kSpecks,  // `count` small irregular chips strewn inside the polygon `points`, up to `size` big
+    kPicture,  // a piece of one of the Painter's pictures; nothing when it has none (SetPictures)
   };
   Kind kind = Kind::kFill;
   Area area;
@@ -110,6 +111,15 @@ struct Shape {
   float glow = 0.0f;    // kStroke: a soft light this wide on both sides
   int count = 0;        // kSpecks
   uint32_t seed = 1;    // kSpecks: another number, another pattern
+  // kPicture. Its number, and the piece in its own pixels.
+  int picture = 0;
+  float from_x0 = 0.0f, from_y0 = 0.0f, from_x1 = 0.0f, from_y1 = 0.0f;
+  // Borders of the piece that keep their shape while the middle is stretched, in its pixels, and how
+  // many units one of these pixels gets (0: as many as the piece's height needs).
+  float keep_left = 0.0f, keep_top = 0.0f, keep_right = 0.0f, keep_bottom = 0.0f;
+  float grain = 0.0f;
+  bool crop = false;        // not stretched: as high as the area, its middle in the area's middle
+  float fade = 0.0f;        // cropped: units over which it comes in at its left and right edge
 };
 using Shapes = std::vector<Shape>;
 
@@ -187,6 +197,40 @@ inline Shape Specks(std::vector<Point> inside, Colors colors, int count, float s
   return s;
 }
 
+// A piece of a picture, stretched over the area.
+struct Piece {
+  float x0 = 0.0f, y0 = 0.0f, x1 = 0.0f, y1 = 0.0f;
+};
+inline Shape Pictured(int picture, Piece piece, Area area, Color tint = 0xFFFFFFFF) {
+  Shape s = Fill(area, Flat(tint));
+  s.kind = Shape::Kind::kPicture;
+  s.picture = picture;
+  s.from_x0 = piece.x0;
+  s.from_y0 = piece.y0;
+  s.from_x1 = piece.x1;
+  s.from_y1 = piece.y1;
+  return s;
+}
+// The same with borders that keep their shape: frames, buttons.
+inline Shape Framed(int picture, Piece piece, Piece keep, float grain, Area area,
+                    Color tint = 0xFFFFFFFF) {
+  Shape s = Pictured(picture, piece, area, tint);
+  s.keep_left = keep.x0;
+  s.keep_top = keep.y0;
+  s.keep_right = keep.x1;
+  s.keep_bottom = keep.y1;
+  s.grain = grain;
+  return s;
+}
+// The same, not stretched but cut off left and right.
+inline Shape Cropped(int picture, Piece piece, float fade, Area area,
+                     Color tint = 0xFFFFFFFF) {
+  Shape s = Pictured(picture, piece, area, tint);
+  s.crop = true;
+  s.fade = fade;
+  return s;
+}
+
 // How one kind of text looks. `size` is the height of a capital letter in units, so the game's font
 // and the plain one come out equally big.
 struct TextLook {
@@ -207,6 +251,9 @@ struct PauseMenuStyle {
     float title_top = 96.0f;
     float title_height = 72.0f;
     float title_x = 0.0f;  // from the column's left edge
+    // The title stands over the page, inside its panel, which is always there in its full size and
+    // drawn first.
+    bool title_in_panel = false;
     // The title ends with the column instead of running over the panel's side: for a panel that
     // starts beside the title.
     bool title_in_column = false;
@@ -220,6 +267,7 @@ struct PauseMenuStyle {
     float panel_gap = 56.0f;  // column to panel
     float panel_top = 208.0f;
     float panel_width = 1100.0f;  // at most
+    float panel_right = 0.0f;     // it ends this much before the content does
     float panel_padding = 32.0f;
     float tab_height = 52.0f;
     float tab_gap = 8.0f;

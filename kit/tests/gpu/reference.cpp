@@ -255,7 +255,7 @@ void run_fragment(const State& s, const Quad& q, const Lookup& lookup, Pixels& o
     // which targets are on: 1 and 2 are A or B alone (B then gets the program's first colour), with bit 4 both, with C and D by bits 2 and 3
     for (u32 p = 0; p < 4; p++) o.alpha[p] = o.colour[0][p][3]; u32 on = s(0x220), format = s(0x208) & 31;
     if (s(0x1FEC) & 1 && !full && format != 11 && format != 12 && format != 13) for (auto& t : o.colour) for (auto& p : t) for (u32 c = 0; c < 3; c++) if (p[c].known()) p[c] = Fragment::curved(clamp(p[c], 0, 1)); else p[c] = { 0, 1 };       // linear light is stored with the curve of sRGB
-    if (on == 2) { memcpy(o.colour[1], o.colour[0], sizeof o.colour[0]); o.colour_written[1] = o.colour_written[0]; } u32 mask = on & 16 ? 3 | (on & 12) : on & 3; for (u32 k = 0; k < kTargets; k++) if (!(mask >> k & 1)) o.colour_written[k] = 0;
+    if (on == 2) on = 1;      /* target B alone is bound as the first one: a game that draws everything that way was black before */ u32 mask = on & 16 ? 3 | (on & 12) : on & 3; for (u32 k = 0; k < kTargets; k++) if (!(mask >> k & 1)) o.colour_written[k] = 0;
 }
 u32 fragment_inputs(const State& s) { u32 m = 0; for (const Text& t : fragment_words(s)) if (!(t.words[2] >> 31)) for (u32 j = 1; j < 4; j++) if ((t.words[j] & 3) == 1) m |= 1u << (t.words[0] >> 13 & 15); return m; }
 u32 fragment_units(const State& s) { u32 m = 0; for (const Text& t : fragment_words(s)) { u32 op = t.words[0] >> 24 & 63; if (!(t.words[2] >> 31) && (op == 0x17 || op == 0x18 || op == 0x19 || op == 0x2F || op == 0x31)) m |= 1u << (t.words[0] >> 17 & 15); } return m; }

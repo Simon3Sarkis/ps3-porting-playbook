@@ -6,6 +6,7 @@
 //   A conditional store writes only the 16-byte parts it changes, each at once, and never undoes a plain store that lands meanwhile.
 // - A raw SPU is a SpuThread without a group: the PPU works it by hand, through registers. Its local store is guest memory at E0000000 + number * 100000, see "raw SPUs" below.
 // - A waiting SPU looks for a moment, rests for a while (waits.h), then sleeps on `poke`. Conditional stores and transfers into the line wake it; a plain PPU store is seen within 1 ms.
+#include <array>
 #include <tmx/spu.h>
 #include "game.h"
 #include "rt.h"
@@ -14,6 +15,7 @@
 #include <algorithm>
 #pragma comment(lib, "synchronization.lib")
 
+namespace tmx { extern bool (*spu_recognise)(Spu&, const u8*, u32); }
 namespace tmx::rt {
 enum : u32 { EV_TAG = 1, EV_STALL = 2, EV_MAILBOX = 0x10, EV_DECREMENTER = 0x20, EV_SIGNAL2 = 0x100, EV_SIGNAL1 = 0x200, EV_LOST = 0x400 };
 constexpr u32 LS = 0x40000; constexpr u64 USER_KEY = 0xFFFFFFFF53505501ull, RUN_KEY = 0xFFFFFFFF53505500ull;
@@ -118,6 +120,28 @@ static void map_code(SpuThread& t) {
 static bool touches_code(const SpuProgram& p, u32 bias, u32 at, u32 size, u32& from, u32& to) { for (u32 i = 0; i < p.run_count; i++) { from = std::max(at, p.runs[i][0] + bias); to = std::min(at + size, p.runs[i][1] + bias); if (from < to) return true; } return false; }
 u32 spu_place(const SpuProgram& p) { return game.spu_place ? game.spu_place(p) : p.guest; }
 struct ImageAt { u32 begin, size; }; static std::vector<ImageAt> images;                     // where in guest memory the code of every program stands (as in kSpuList), side by side: they are looked through for every piece of code
+// Programs from files of their own (tools/scan/spu_files.py), which the game reads to a place that nobody knows beforehand: the first transfer whose bytes are in such a file tells it. Until then transfers of 256 bytes and more are compared by one look into a table each
+struct Wanderer { u32 number; std::vector<u8> code; std::map<std::array<u64, 2>, u32> at; }; static std::vector<Wanderer> wanderers; static std::atomic<u32> wandering{ 0 }; static SRWLOCK wander_lock = SRWLOCK_INIT;
+static void look_for_wanderers(u32 ea, u32 size) {
+    if (size < 256 || ea & 15) return; const u8* p = g + ea; std::array<u64, 2> x; memcpy(&x, p + 128, 16); for (Wanderer& w : wanderers) {
+        auto i = w.at.find(x); if (i == w.at.end() || images[w.number].size || i->second < 128) continue; const u32 from = i->second - 128; if (from >= w.code.size() || memcmp(p, &w.code[from], std::min<size_t>(size, w.code.size() - from))) continue;
+        AcquireSRWLockExclusive(&wander_lock); if (ImageAt& a = images[w.number]; !a.size) { a.begin = ea - from; const u32 n = (u32)w.code.size(); for (u32 k = a.begin >> 12; k <= (a.begin + n - 1) >> 12; k++) image_page[k] = image_page[k] || w.number >= 254 ? 255 : (u8)(w.number + 1); image_high = std::max(image_high, a.begin + n); _ReadWriteBarrier(); a.size = n; wandering--; log("SPU program %s stands at %X", kSpuList[w.number]->name, a.begin); } ReleaseSRWLockExclusive(&wander_lock);
+    }
+}
+// A program is known by where its bytes come from. Not seen: what is put back from a copy (a task of SPURS that had to make room), and of a program into whose middle something was written only the larger half stays known. So before the interpreter begins, the code itself is
+// compared with the images: at most once for each time it begins
+static bool recognise(Spu& c, const u8* ls, u32 pc) {
+    for (u32 k = 0; k < c.loaded_count; k++) if (pc >= c.loaded[k].lo && pc < c.loaded[k].hi) return false;      // known, but nobody can enter there
+    if (static const char* folder = getenv("TMX_SPU_STRANGE"); folder) { static std::atomic<u32> had[8]; bool fresh = false; for (auto& h : had) { u32 none = 0; if (h == pc + 1) break; if (h.compare_exchange_strong(none, pc + 1)) { fresh = true; break; } }      // TMX_SPU_STRANGE=folder: the local store at the first eight addresses where code begins that nobody knows
+        if (fresh) spu_keep(ls, c.r, (std::string(folder) + "/strange" + std::to_string(pc)).c_str()); }
+    auto same = [&](const SpuProgram& q, const u8* image, u32 bias) {
+        const u32 lo = q.lo + bias, hi = q.hi + bias; if (pc < lo || pc >= hi || hi > LS || memcmp(ls + pc, image + (pc - lo), 4)) return false; auto equal = [&](u32 a, u32 b) { return !memcmp(ls + a, image + (a - lo), b - a); };
+        u32 from = pc, to = pc + 4; while (from > lo) { const u32 n = std::min(from - lo, 64u); if (!equal(from - n, from)) break; from -= n; } while (to < hi) { const u32 n = std::min(hi - to, 64u); if (!equal(to, to + n)) break; to += n; }
+        if (to - from < 256 && to - from < hi - lo) return false; spu_load(c, &q, bias, from, to); map_code(*(SpuThread*)((u8*)&c - offsetof(SpuThread, c))); return true; };
+    for (u32 i = 0; i < kSpuProgramCount; i++) if (images[i].size && kSpuList[i]->guest && !kSpuList[i]->relocatable && same(*kSpuList[i], g + images[i].begin, 0)) return true;
+    std::array<u64, 2> x; memcpy(&x, ls + (pc & ~15u), 16); for (Wanderer& w : wanderers) if (auto i = w.at.find(x); i != w.at.end()) { const SpuProgram& q = *kSpuList[w.number]; if ((pc & ~15u) >= i->second + (q.lo & 15) && same(q, w.code.data(), (pc & ~15u) - i->second - q.lo)) return true; }
+    return false;
+}
 static u32 image_of(u32 ea, u32 size) {                                // the one program whose code can lie there, ~0: several can, or none does
     u32 r = 0; for (u32 k = (std::max(ea, image_low) - image_low) >> 12, e = (std::min(ea + size, image_high) - 1 - image_low) >> 12; k <= e; k++) if (u32 x = image_page[k]) { if (x == 255 || (r && r != x)) return ~0u; r = x; } return r - 1;
 }
@@ -188,6 +212,7 @@ static void transfer(SpuThread& t, bool put, u32 lsa, u32 eah, u32 ea, u32 n) {
 #ifdef TMX_LOOK_ALWAYS                                                // for the test "spuarrivals": without the maps the same must come out
         code_arrives(t, lsa, ea, n);
 #else
+        if (wandering.load(std::memory_order_relaxed)) look_for_wanderers(ea, n);
         if (maps_code(t, lsa, n) || maps_image(ea, n)) code_arrives(t, lsa, ea, n);
 #endif
         copy(t.ls + lsa, there, n); WATCH(t, "reads", ea, n); }
@@ -295,10 +320,14 @@ static SpuThread* another(u8* ls) {                                   // all_loc
     SpuThread* t = new (_aligned_malloc(sizeof(SpuThread), 64)) SpuThread{}; t->ls = ls; if (!t->ls || made_count == 64) stop("no room for another SPU thread"); InitializeSRWLock(&t->lock); t->sleeps_on = ~0u; made[made_count] = t; made_count++; return t;
 }
 static void find_images() {                                           // all_lock held. Only the programs of the game's program that runs, and those of the console's libraries (spu_is_ours)
-    if (image_low != ~0u) return; images.resize(kSpuProgramCount);
-    for (u32 i = 0; i < kSpuProgramCount; i++) if (spu_is_ours(i)) { images[i].begin = spu_place(*kSpuList[i]) + kSpuList[i]->file; images[i].size = kSpuList[i]->hi - kSpuList[i]->lo; image_low = std::min(image_low, images[i].begin); image_high = std::max(image_high, images[i].begin + images[i].size); }
+    if (image_low != ~0u) return; images.resize(kSpuProgramCount); image_low = ~0u;
+    for (u32 i = 0; i < kSpuProgramCount; i++) if (spu_is_ours(i) && !kSpuList[i]->guest) for (auto& d : game_file().data) {      // guest 0: from a file of its own
+        const SpuProgram& q = *kSpuList[i]; const std::string s = d.file.substr(d.file.rfind('/') + 1); if (s.substr(0, s.rfind('.')) != q.name) continue; FILE* f = fopen(d.file.c_str(), "rb"); if (!f) continue; Wanderer w{ i, std::vector<u8>(q.hi - q.lo), {} }; fseek(f, (long)q.file, SEEK_SET); const bool whole = fread(w.code.data(), 1, w.code.size(), f) == w.code.size(); fclose(f); if (!whole) continue;
+        std::map<std::array<u64, 2>, u32> seen; for (u32 a = 0; a + 16 <= w.code.size(); a += 16) { std::array<u64, 2> x; memcpy(&x, &w.code[a], 16); if (!seen[x]++) w.at[x] = a; else w.at.erase(x); } wanderers.push_back(std::move(w)); wandering++; }
+    for (u32 i = 0; i < kSpuProgramCount; i++) if (spu_is_ours(i) && kSpuList[i]->guest) { images[i].begin = spu_place(*kSpuList[i]) + kSpuList[i]->file; images[i].size = kSpuList[i]->hi - kSpuList[i]->lo; image_low = std::min(image_low, images[i].begin); image_high = std::max(image_high, images[i].begin + images[i].size); }
     for (u32 i = 0; i < kSpuProgramCount; i++) if (spu_is_ours(i)) { const SpuProgram& q = *kSpuList[i]; for (u32 k = 0; k < q.repair_count; k++) if (u32 there = 0; const int r = spu_repair(q, k, g, there)) { if (r < 0) stop("%s: at %X stands %08X, not %08X: the repair does not fit", q.name, q.guest + q.repairs[k].at, there, q.repairs[k].was); log("%s: a mistake of the game at %X is put right", q.name, q.guest + q.repairs[k].at); } }
-    if (image_high > image_low) { image_page.resize(((image_high - 1 - image_low) >> 12) + 1); for (u32 i = 0; i < kSpuProgramCount; i++) if (images[i].size) for (u32 x = (images[i].begin - image_low) >> 12; x <= (images[i].begin + images[i].size - 1 - image_low) >> 12; x++) image_page[x] = image_page[x] || i >= 254 ? 255 : (u8)(i + 1); }
+    spu_recognise = recognise; if (wandering) image_low = 0;      // they may stand anywhere: the table covers all of the console's memory then
+    if (image_high > image_low) { image_page.resize(wandering ? 0x100000 : ((image_high - 1 - image_low) >> 12) + 1); for (u32 i = 0; i < kSpuProgramCount; i++) if (images[i].size) for (u32 x = (images[i].begin - image_low) >> 12; x <= (images[i].begin + images[i].size - 1 - image_low) >> 12; x++) image_page[x] = image_page[x] || i >= 254 ? 255 : (u8)(i + 1); }
 }
 SYS(170, spu_thread_group_create) {  // (id*, threads, priority, { name length, name, type, container })
     u32 n = A(1), a = A(3); s32 p = (s32)A(2); if (!n || n > 8 || p < 0 || p > 255) return EINVAL_; u32 kind = (u32)ld32(m + a + 8); AllLocked l; Group* o = new Group{}; o->id = group_ids; group_ids += 0x100; o->count = n; o->priority = p; o->kind = kind; o->state = Group::EMPTY;
@@ -380,8 +409,8 @@ static void raw_copy(RawSpu& r, u32 x) {
 // Which programs are there is known from the copies. Whatever came another way (stores of the PPU, transfers of other SPUs) was not seen: what is no longer as in the image is forgotten here, and then interpreted
 static void raw_code(SpuThread& t) {
     for (u32 k = t.c.loaded_count; k--;) {
-        auto& l = t.c.loaded[k]; const SpuProgram& p = *l.program; u32 low = ~0u, high = 0;
-        for (u32 i = 0; i < p.run_count; i++) for (u32 a = std::max(l.lo, p.runs[i][0] + l.bias), b = std::min(l.hi, p.runs[i][1] + l.bias); a < b; a += 4) if (memcmp(t.ls + a, g + p.guest + p.file + (a - l.bias - p.lo), 4)) { low = std::min(low, a); high = a + 4; }
+        auto& l = t.c.loaded[k]; const SpuProgram& p = *l.program; u32 low = ~0u, high = 0, place = p.guest + p.file; if (!p.guest) for (u32 i = 0; i < kSpuProgramCount; i++) if (kSpuList[i] == &p) place = images[i].begin;
+        for (u32 i = 0; i < p.run_count; i++) for (u32 a = std::max(l.lo, p.runs[i][0] + l.bias), b = std::min(l.hi, p.runs[i][1] + l.bias); a < b; a += 4) if (memcmp(t.ls + a, g + place + (a - l.bias - p.lo), 4)) { low = std::min(low, a); high = a + 4; }
         if (low < high) { log("%s: %s is not as in its image from %X to %X: interpreted there", t.name, p.name, low, high); spu_overwritten(t.c, k, low, high); }
     }
     map_code(t);

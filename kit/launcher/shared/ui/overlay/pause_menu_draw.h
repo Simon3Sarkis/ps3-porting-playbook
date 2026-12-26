@@ -77,6 +77,14 @@ class Painter : public TextMeasure {
   PlainMetrics normal_, strong_;
 };
 
+// The pictures that shapes of the kind kPicture name by number, of whoever draws on this thread. Size in
+// pixels. They stay the caller's.
+struct PictureRef {
+  ImTextureID id{};
+  float width = 0.0f, height = 0.0f;
+};
+void SetPictures(std::vector<PictureRef> pictures);
+
 // One style part; exposed for the tests.
 void DrawShapes(ImDrawList* list, const Shapes& shapes, const Rect& part, const Rect& window,
                 float scale);

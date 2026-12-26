@@ -2,11 +2,17 @@
 #pragma once
 #include "../src/raster.h"
 #include <algorithm>
+#include <string>
 #include <rex/ui/fonts_inter.h>
 namespace tmx::ui {
 struct World {
-    ImGuiContext* c; ImFont *plain, *strong; Drawer drawer; Picture pic; Box dirty;
-    World() { c = ImGui::CreateContext(); ImGui::SetCurrentContext(c); auto& io = ImGui::GetIO(); io.IniFilename = nullptr; io.LogFilename = nullptr; io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures | ImGuiBackendFlags_RendererHasVtxOffset; ImFontConfig f; f.OversampleH = 2; plain = io.Fonts->AddFontFromMemoryCompressedBase85TTF(rex::ui::GetInterRegularCompressedBase85(), 19, &f); strong = io.Fonts->AddFontFromMemoryCompressedBase85TTF(rex::ui::GetInterBoldCompressedBase85(), 19, &f); }
+    ImGuiContext* c; ImFont *plain, *strong; Drawer drawer; Picture pic; Box dirty; std::string letters;
+    explicit World(const std::string& ttf = {}) { c = ImGui::CreateContext(); ImGui::SetCurrentContext(c); auto& io = ImGui::GetIO(); io.IniFilename = nullptr; io.LogFilename = nullptr; io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures | ImGuiBackendFlags_RendererHasVtxOffset; ImFontConfig f; f.OversampleH = 2; letters = ttf;
+        const auto add = [&](const char* inter) {                     // the game's own letters when there are some (look_pictures.h), and what they do not have from ours
+            ImFontConfig own, rest = f; own.FontDataOwnedByAtlas = false; own.OversampleH = 2; ImFont* mine = letters.empty() ? nullptr : io.Fonts->AddFontFromMemoryTTF(letters.data(), (int)letters.size(), 19, &own); rest.MergeMode = mine != nullptr;
+            ImFont* o = io.Fonts->AddFontFromMemoryCompressedBase85TTF(inter, 19, &rest); return mine ? mine : o; };
+        plain = add(rex::ui::GetInterRegularCompressedBase85()); strong = add(rex::ui::GetInterBoldCompressedBase85());
+    }
     ~World() { ImGui::SetCurrentContext(c); drop_textures(); ImGui::DestroyContext(c); }      // whoever holds textures of it gives them back first
     void begin(int w, int h) { ImGui::SetCurrentContext(c); auto& io = ImGui::GetIO(); io.DisplaySize = { (float)w, (float)h }; io.DeltaTime = 0.016f; ImGui::NewFrame(); }
     Box finish(u32 ground = 0) {                                      // the slow part: needs nobody's data any more. ground: what lies under it

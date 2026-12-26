@@ -1,7 +1,8 @@
 #include "src/resources.h"
 #include "launcher_names.h"
 ID_ICON ICON GAME_ICON
-ID_FONT_TITLE RCDATA "fonts/Anton-Regular.ttf"
+#include "look_font.h"
+ID_FONT_TITLE RCDATA LOOK_FONT
 ID_LICENCES RCDATA "LICENCES.txt"
 1 24 "launcher.manifest"
 1 VERSIONINFO

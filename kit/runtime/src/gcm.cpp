@@ -30,7 +30,11 @@ static std::atomic<u32> vblank_handler{ 0 }, user_handler{ 0 }, flip_mode{ 2 }, 
 static HANDLE vblank_event;
 // A flip is done for the game only when the reader has read on behind it. The console's chip queues a flip and reads on at once, so when the game sees it done, the rest of that picture's commands (a label, the jump to
 // the next buffer) was read long ago, and the game writes the next picture over them. Here the flip is done on the spot and that label can take longer than the game needs: the reader then met zeros or half a command.
-static bool flip_unsaid; static void say_flipped() { if (flip_unsaid) { flip_unsaid = false; flip_status = 0; } }                                      // only the reader's thread
+// The game's functions for events of the chip: "the flip is done" and marks among the commands. The console calls them from an interrupt while the chip reads on, so they have a thread of their own here. On the thread that reads the commands one of them waited for a lock whose owner waited for that reader
+static std::atomic<u32> flip_handler{ 0 }; static std::atomic<u64> last_flip{ 0 }; static SRWLOCK interrupt_lock = SRWLOCK_INIT; static CONDITION_VARIABLE interrupt_news = CONDITION_VARIABLE_INIT; static std::deque<std::pair<u32, u32>> interrupts;      // function, its number
+static void interrupt(u32 f, u32 x) { AcquireSRWLockExclusive(&interrupt_lock); interrupts.push_back({ f, x }); ReleaseSRWLockExclusive(&interrupt_lock); WakeConditionVariable(&interrupt_news); }
+static void run_interrupts(Thread& t) { for (;;) { AcquireSRWLockExclusive(&interrupt_lock); while (interrupts.empty()) SleepConditionVariableSRW(&interrupt_news, &interrupt_lock, INFINITE, 0); auto [f, x] = interrupts.front(); interrupts.pop_front(); ReleaseSRWLockExclusive(&interrupt_lock); guest_call(t.cpu, f, { x }); } }
+static bool flip_unsaid; static void say_flipped() { if (flip_unsaid) { flip_unsaid = false; flip_status = 0; last_flip = micros(); if (u32 f = flip_handler) interrupt(f, 1); } }                                      // only the reader's thread
 
 static u32 io_address(u32 offset) { u32 p = offset >> 20; if (p >= 0x200) return 0; u16 e = *(volatile u16*)&ea_of_io[p]; return e == 0xFFFF ? 0 : (u32)e << 20 | (offset & 0xFFFFF); }
 static u64 map_io(u32 ea, u32 io, u32 size) {
@@ -153,7 +157,7 @@ static void method(Thread& t, u32 at, u32 x) {
     case 0x1800: { const u32 to = chip(0x1A8), o = x & 0xFFFFFF, a = to == 0xBAD68000 ? io_address(0x0E000000 + o) : to == 0xFEED0001 ? io_address(o) : to == 0xFEED0000 ? kLocal + o : reports + (o & 0x7FFF); if (!a) { log("report to %X, which is not mapped", x); break; }      // where to: a window for reports in main memory, main memory itself (an early game waits 0.2 s for each that does not come), graphics memory, the library's own place
         if (drawing && (to == 0xFEED0001 || to == 0xFEED0000)) { if (game.asked) game.asked(a); gpu::chip_ask(x, a); break; } before_label(); u64 samples = 0; gpu::chip_report(chip, x >> 24, samples); write_report(a, samples); break; }
     case 0xE920: case 0xE924: { if (x > 7) stop("flip to screen %u", x); answer_reports(); gpu::Shown s{ gpu::LOCAL, screens[x].offset, screens[x].pitch, screens[x].width, screens[x].height }; { gpu::Ticks t{ spent[2] }; if (auto* p = photo::hooks.load()) { gpu::chip_tell(0x100); p->flip(s); } gpu::show_moment = rate_moment(flips_shown + 1); gpu::hold_picture = rate_hold; gpu::chip_flip(chip, s); } tour(); shots(s); capture_flip(x); while (gpu::window_hooks.held && gpu::window_hooks.held()) { gpu::game_held++; close_when_asked(); Sleep(2); } flip(x); close_when_asked(); break; }
-    case 0xEB00: before_label(); if (u32 f = user_handler) guest_call(t.cpu, f, { x }); break;
+    case 0xEB00: before_label(); if (u32 f = user_handler) interrupt(f, x); break;
     }
 }
 // What the library writes into the chip before the game's first command. Many games never say these again, for instance with which depth they clear. From memory: only registers whose 0 means nothing sensible, or the wrong end
@@ -222,7 +226,7 @@ LIB(_cellGcmInitBody) {
     st32(m + config, kLocal); st32(m + config + 4, io); st32(m + config + 8, kLocalSize); st32(m + config + 12, io_size); st32(m + config + 16, 650000000); st32(m + config + 20, 500000000); for (u32 i = 0; i < 0x1000; i += 4) st32(m + labels + i, 0x1337C0D3); st32(m + labels + 0x10, 0);      // label 1 is the library's own: 0 = no flip is under way, and none is before the first
     for (u32 i = 0; i < 2048 * 16; i += 16) { st64(m + reports + i, ~0ull); st32(m + reports + i + 8, 0); st32(m + reports + i + 12, ~0u); }
     buffer = io; buffer_size = size; segment = 0x8000; static u32 f = native_descriptor(next_segment); st32(m + first_context, io + 0x1000); st32(m + first_context + 4, io + segment - 4); st32(m + first_context + 8, io + 0x1000); st32(m + first_context + 12, f); st32(m + A(0), first_context); st32(m + control, 0x1000); st32(m + control + 4, 0x1000); st32(m + control + 8, 0);
-    thread_start(thread_create("graphics", 0, 0, 0, 0x20000, false, run_queue)); thread_start(thread_create("vertical sync", 0, 0, 0, 0x20000, false, run_vblank)); return OK;
+    thread_start(thread_create("graphics", 0, 0, 0, 0x20000, false, run_queue)); thread_start(thread_create("graphics interrupts", 0, 0, 0, 0x20000, false, run_interrupts)); thread_start(thread_create("vertical sync", 0, 0, 0, 0x20000, false, run_vblank)); return OK;
 }
 LIB(cellGcmGetConfiguration) { memcpy(m + A(0), m + config, 24); return OK; }
 LIB(cellGcmGetControlRegister) { return control; }
@@ -251,9 +255,21 @@ LIB(cellGcmGetFlipStatus) { while (gpu::window_hooks.held && gpu::window_hooks.h
 LIB(cellGcmSetFlipStatus) { flip_status = 0; return OK; }
 LIB(cellGcmResetFlipStatus) { flip_status = 1; return OK; }
 LIB(cellGcmSetVBlankHandler) { vblank_handler = A(0); return OK; }
+LIB(cellGcmSetFlipHandler) { flip_handler = A(0); return OK; }
+LIB(cellGcmGetLastFlipTime) { return last_flip; }                     // microseconds, the system's clock
+LIB(cellGcmSetGraphicsHandler) { if (A(0)) log("a function for errors of the graphics chip at %X: never called, ours has none", A(0)); return OK; }
+LIB(cellGcmSetDebugOutputLevel) { return OK; }
+LIB(cellGcmGetReport) { return ld32(m + reports + (A(1) & 0x7FF) * 16 + 8); }      // (kind, number): the answer as the chip wrote it; the kind only says what was asked
+LIB(cellGcmMapMainMemory) {  // (address, bytes, offset*): the first free piece of the table that is long enough
+    u32 ea = A(0), n = A(1) >> 20; if (ea & 0xFFFFF || A(1) & 0xFFFFF || !n) return GCM_FAILURE;
+    for (u32 p = 0, run = 0; p < 0xE0; p++) { run = ea_of_io[p] == 0xFFFF ? run + 1 : 0; if (run == n) { u32 io = (p + 1 - n) << 20; if (u64 r = map_io(ea, io, A(1))) return r; st32(m + A(2), io); return OK; } } return GCM_FAILURE;
+}
 LIB(cellGcmSetUserHandler) { user_handler = A(0); return OK; }
 LIB(cellGcmSetTileInfo) { return OK; }                                // tiles and zcull only change how fast the console's chip is
 LIB(cellGcmBindTile) { return OK; }
+LIB(cellGcmUnbindTile) { return OK; }
+LIB(cellGcmBindZcull) { return OK; }
+LIB(cellGcmUnbindZcull) { return OK; }
 // (number, place 0 or 1, offset, bytes, bytes of a line, kind of packing, first tag, bank): the two above in one. That there are 15 tiles, that offset and size are multiples of 64 KB, and the error numbers are from memory and not checked
 LIB(cellGcmSetTile) {
     if (A(0) > 14 || A(6) > 0x7FF || A(7) > 3) return 0xFFFFFFFF80210003ull; if (A(1) > 1) return 0xFFFFFFFF80210002ull; if ((A(2) | A(3)) & 0xFFFF) return 0xFFFFFFFF80210004ull;      // invalid value, enum, alignment

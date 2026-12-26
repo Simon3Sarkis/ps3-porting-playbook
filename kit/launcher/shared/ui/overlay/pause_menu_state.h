@@ -240,6 +240,14 @@ class State {
   enum class Box : uint8_t { kNone, kConfirm, kApply };
   Box box() const { return box_; }
   int focused_button() const { return button_; }
+  // What is lit: with keys or a controller the chosen one, with the pointer what it is on, and nothing
+  // when it is beside everything.
+  bool row_lit(size_t i) const { return Lit(HitKind::kRow, i, !in_settings_ && i == row_); }
+  bool setting_lit(size_t i) const {
+    return Lit(HitKind::kSetting, i, in_settings_ && i == setting_);
+  }
+  bool button_lit(int i) const { return Lit(HitKind::kButton, size_t(i), i == button_); }
+  bool tab_lit(size_t i) const { return Lit(HitKind::kTab, i, false); }
   std::string button_text(int button) const;
   std::string box_title() const;
   std::string box_text() const;
@@ -283,6 +291,17 @@ class State {
   };
 
   bool Takes() const { return phase_ == Phase::kOpen; }
+  // Is this one lit? With keys or a controller the chosen one is; with the pointer what it is on, and
+  // beside everything nothing is.
+  bool Lit(HitKind first, size_t index, bool chosen) const {
+    if (!pointing_) {
+      return chosen;
+    }
+    const Hit hit = HitAt(pointer_x_, pointer_y_);
+    const bool parts = first == HitKind::kRow || first == HitKind::kSetting;
+    return hit.index == index && int(hit.kind) >= int(first) &&
+           int(hit.kind) <= int(first) + (parts ? 3 : 0);
+  }
   void Move(int step, bool repeat);
   void Change(int step, bool wrap);
   void ChangeTo(int index);
@@ -309,6 +328,7 @@ class State {
     layout_current_ = false;
   }
   Hit HitAt(float x, float y) const;
+  // What the pointer is on right now, while it was the last thing used.
   void Activate(const Hit& hit, double now);
   void DragTo(float x);
   RowBox MakeRow(const Rect& box, float padding, bool value, float value_part) const;
@@ -355,6 +375,8 @@ class State {
   uint32_t repeat_bit_ = 0;
   double repeat_at_ = 0.0;
   bool pointer_known_ = false;
+  bool pointing_ = false;  // the pointer was used last: only what lies under it is lit
+  Hit pointed_;
   float pointer_x_ = 0.0f, pointer_y_ = 0.0f;
   float anchor_x_ = 0.0f, anchor_y_ = 0.0f;  // where it rested when a controller took over
   Hit press_;

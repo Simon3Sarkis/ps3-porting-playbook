@@ -3,7 +3,7 @@
 # bash tests/spu/real.sh [SEED]        needs build/spu_every/spu.lib (TMX_OUT=build/spu_every TMX_FLAGS=-DTMX_SPU_EVERY_CHANNEL python tools/build_spu.py)
 K="$(realpath --relative-to=. "$(dirname "$0")/../..")"; [ "$K" != . ] || { echo "start this in the folder of the game"; exit 2; }
 CL="$(python -B "$K/tools/where.py" clang-cl | tr -d '\r')"; T=build/tests/spu/real; mkdir -p $T
-MSYS_NO_PATHCONV=1 "$CL" -nologo -std:c++20 -O2 -EHsc -arch:AVX2 -clang:-ffp-contract=off -clang:-frounding-math -D_CRT_SECURE_NO_WARNINGS "-DTMX_SPU_EVERY_CHANNEL "-I$K/runtime/include" "$K/tests/spu/real.cpp" build/spu_every/spu.lib -Fe$T/real.exe -Fo$T/ -link -STACK:33554432 || exit 2
+MSYS_NO_PATHCONV=1 "$CL" -nologo -std:c++20 -O2 -EHsc -arch:AVX2 -clang:-ffp-contract=off -clang:-frounding-math -D_CRT_SECURE_NO_WARNINGS -DTMX_SPU_EVERY_CHANNEL "-I$K/runtime/include" "$K/tests/spu/real.cpp" build/spu_every/spu.lib -Fe$T/real.exe -Fo$T/ -link -STACK:33554432 || exit 2
 N=16; e=0
 for n in 0 1; do
     [ $n = 1 ] && export TMX_SPU_NARROW=1; rm -f $T/[0-9]*.txt $T/[0-9]*.rc; echo "$([ $n = 1 ] && echo AVX2 || echo best):"

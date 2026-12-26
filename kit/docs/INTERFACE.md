@@ -99,7 +99,7 @@ A library of the system that is translated like the game. All others are the kit
 
 #### [data NAME], any number
 
-An encrypted data file of the game.
+An encrypted data file of the game. Or a file of the system software that the game opens by itself: with `from = system PATH` the game finds it as `/dev_flash/PATH` (nothing else of `/dev_flash` is there). If it is a program for SPUs (the MP3 and ATRAC decoders of the console are), it is translated with the others; where the game puts it is found out while it runs.
 
 | Name | How often | What it is for |
 |---|---|---|

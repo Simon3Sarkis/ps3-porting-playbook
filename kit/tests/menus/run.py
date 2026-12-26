@@ -24,6 +24,7 @@ def run(kind, exe):                                                   # (ok, wha
         except subprocess.TimeoutExpired: return 99, 'does not end'
     q = [one([str(f)]) for f in MOVIES] if kind == 'movie' else [one([str(exe.parent)])]; return all(not c for c, _ in q), '\n'.join(f'{s.strip()} (exit {c})' for c, s in q)
 MUTANTS = {'book': [                                                  # what is in menu_book.cpp, what it becomes
+    ('if (!out.exit_line.empty() && out.quit) line(QUIT, {}, out.exit_line);', ''), ('out.exit_lost.empty() ?', 'true ?'),
     ('if (r.page == "Colour") return "COLOUR";', ''), ('away_is(seen.away ? p.page : string());', ''), ('return d == Did::WENT_BACK ? back() : d; }', 'return d; }'), ('v.away = x.away;', ''), ('if (page == away_now) return;', ''), ('void Book::let_go() { away_is({});', 'void Book::let_go() {'),
     ('if (r.page == "Audio") return "SOUND";', ''), ('if (r.key == "overlay" ||', 'if (r.key == "overlay") return ""; if ('), ('until = now + SECONDS', 'until = now + 99'),
     ('if (!yes) for (auto& [k, v] : before) pc::keep(k, v); before.clear(); if (!out.check_file', 'before.clear(); if (!out.check_file'), ('if (!any) { remove(out.check_file.c_str()); return; }', ''), ('return top == 100 ? now : -1;', 'return now;'),

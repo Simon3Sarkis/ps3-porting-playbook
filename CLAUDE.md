@@ -19,6 +19,12 @@ This repository holds a toolkit and a guide for making a native PC port of a PS3
 - When a file is in both `kit/` and `features/` (only the setup, `launcher/`, and its menu pages), neither contains the other: `features/` has the one-folder installation, `kit/` the older setup window with the second game's changes. Never replace a file of `kit/`; carry over single changes with a test.
 - What every game can use goes into `kit/`, with a test and without the game's name. What belongs to one game stays in its folder. If you aren't sure: the game's folder.
 
+## The player standard is strict
+- At the start of a game: `python kit/tools/standard.py new GAME_FOLDER`. It makes `STANDARD.txt` there, one line for each rule of `PLAYER_STANDARD.md`.
+- "What is missing?" is always answered with `standard.py missing GAME_FOLDER`, never from memory. A line is `shown` only with the test that shows it.
+- Never leave a rule out by yourself: say what you tried and ask the user. Their words and the date go into the line.
+- Before each test version: `own_look.py GAME_FOLDER`, and `FAULTS_TO_LOOK_FOR.md` from top to bottom. What the user finds is added there.
+
 ## Rules
 1. The user's originals are read only. Work on copies.
 2. **No game files, keys, system software, or code made from a game** in version control, a release or a message. `exe/`, `generated/` and `build/` never leave the PC.

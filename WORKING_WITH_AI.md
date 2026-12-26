@@ -25,7 +25,13 @@ The graphics card is the narrow place, not the number of agents. At the worst mo
 - Any number of readers beside them. Three agents read all 553 changed lines of one night in about an hour, and found 8 wrong ones.
 - Give out work that needs no card first.
 
-More agents also use up a plan's limits quickly. Eight at once nearly emptied ours in one night. We now run **two at most**, let long tests run as plain scripts (they cost nothing), and start no agent that only waits.
+More agents also use up a plan's limits quickly. Eight at once nearly emptied ours in one night. What works for us now is **one agent for each game**, with no helpers of its own, long tests as plain scripts (they cost nothing), and no agent that only waits.
+
+**Several games, one toolkit.** For one evening three agents changed the same toolkit folder at once, and a test version was built with another agent's half-finished work in it. Since then:
+- Each agent has its own copy (`git worktree`), records there as often as it likes, and hands over only finished, tested work in one piece, after taking in what the others have finished.
+- What a person gets to play is built from a recorded version, never from a folder somebody is working in.
+- A released game stays on the version it was proven with until it gets an update.
+- Every night a plain script saves everything that can't be made again to another drive, builds every game with the newest toolkit and plays a short hidden piece of each. If one is wrong, it names the changes since the last good night.
 
 ## The brief of an agent
 An agent doesn't see your conversation. Its first message holds:

@@ -19,7 +19,8 @@ If you use another toolkit, most of the guides still apply: the hard parts are w
 | [INSTALL_AND_SETTINGS.md](INSTALL_AND_SETTINGS.md) | How players install the game (one folder, one button), the settings program outside the game, why both are simple, and how to give your game the same |
 | [UPSCALING.md](UPSCALING.md) | How DLSS, FSR and XeSS get into a port, and what their licences allow |
 | [LESSONS.md](LESSONS.md) | What happened, why, and the rule we took from it |
-| [PLAYER_STANDARD.md](PLAYER_STANDARD.md) | What a player should get from a finished port, with a checklist |
+| [PLAYER_STANDARD.md](PLAYER_STANDARD.md) | **The full list of what a player should get,** 68 strict rules. `kit/tools/standard.py` turns it into your game's checklist and refuses a release while something is open |
+| [FAULTS_TO_LOOK_FOR.md](FAULTS_TO_LOOK_FOR.md) | What players found in our ports and our tests didn't |
 | [WORKING_WITH_AI.md](WORKING_WITH_AI.md) | How we worked with several AI agents on one PC, and which rules that needed |
 | [CLAUDE.md](CLAUDE.md), `.claude/` | What Claude Code reads by itself when you open this folder: rules, a skill that starts a new port, one that lets a program play the game, and an independent reviewer. In Claude Code, just type `/new-ps3-port` |
 

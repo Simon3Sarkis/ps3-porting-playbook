@@ -15,7 +15,8 @@ Read it and `PLAN.md`, say in a few sentences where things are and what comes ne
 2. **Check the PC:** Python with `numpy`, `capstone` and `Pillow`; then `python kit/tools/where.py clang-cl`, `vcvars`, `shader-tools`. Name what is missing and ask before installing.
 3. **Step 0 of `PLAYBOOK.md`:** the survey. Read `kit/docs/STILL_OF_TM.md` beside it. Give the user one page: size, engine, what the toolkit lacks for this game, how it counts time, the three greatest risks, an honest yes or no. **Read only, build nothing, and stop there.**
 4. **After the user's yes, prove the toolkit on this PC:** copy `kit/template` to the port's folder (outside this repository), write the way to the kit into `kit.txt`, and run the tests that need no game (`kit/README.md`, last section).
-5. Write `PLAN.md` and `STATE.md`, put the port's folder under version control with a `.gitignore` for `exe/`, `generated/`, `build/` and all game files, then follow steps 1 to 15.
+5. Make the checklist: `python kit/tools/standard.py new GAME_FOLDER` (the 68 rules of `PLAYER_STANDARD.md`; only the user can leave one out).
+6. Write `PLAN.md` and `STATE.md`, put the port's folder under version control with a `.gitignore` for `exe/`, `generated/`, `build/` and all game files, then follow steps 1 to 15.
 
 ## Which features when
 | Feature | After step | Read |
@@ -32,4 +33,5 @@ Read it and `PLAN.md`, say in a few sentences where things are and what comes ne
 - When a file is in both `kit/` and `features/` (the setup), neither contains the other. Carry over single changes with a test; never replace the file.
 - Install the first good version at once, and let the user play early: at the first scene that draws, when the frame rate is unlocked, when the setup exists.
 - Before "fixed", "finished" or a release: the agent `reviewer`.
+- Before every test version: `standard.py missing`, `own_look.py`, and `FAULTS_TO_LOOK_FOR.md` from top to bottom.
 - What this game teaches goes back into the toolkit, with a test and without the game's name.

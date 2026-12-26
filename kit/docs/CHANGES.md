@@ -1,5 +1,65 @@
 # What changed in the kit
 
+## 26 December 2026, morning: another picture in the place of a texture
+For signs that show the buttons of the player's controller, larger than the game's own (player standard 4.4). Checked: `tests/gpu`, a new part `stand_ins` in `surfaces`.
+- **`gpu::stand_in`** (gpu.h): the game is asked for a texture that was looked at anew, by its content; it answers with a picture of any size or with null. `stand_in_news` counts up when the answer has changed. Nothing in the game's memory is touched. Example: second game, `src/letters.cpp`: all button signs are letters of one picture of its font.
+- A part of a game that chains itself to `game.code_ready` at the start has to come after the file that sets it: in the order of the names. `button_letters.cpp` came before `game.cpp` and was never called.
+
+## 26 December 2026, 02:30: the pointer points
+Player standard 4.1. Checked: `menu_test` 62810 checks (it was not in the list of `build.py tests` and is now), `input_test`, the Configuration program in seven pictures.
+- **The Configuration program** lights only what lies under the pointer, rows, tabs and buttons alike; with keys or a controller the chosen one, as before (`State::row_lit` and the others). Enter in a question that has no answer lit first lights one.
+- **`input::pointing(true)`** for a menu of the game that knows what lies under the pointer: no steps by swipes, the left button is no key there, `clicks_seen()` counts it. Example with a game whose menus are lists in Lua: second game, `menus/ScrollableList.lua`.
+- `--script "point X,Y"` in the Configuration program for tests.
+
+## 26 December 2026: what the fourth game needed for its first pictures
+Checked: nine recorded frames of the two older games come out the same, pixel for pixel; the first game's SPU code is the same bytes; of the third game's only the job manager changes (its three `entry` lines are taken now); new tests `film`, `chipevents`, `addsound` with planted mistakes.
+- **cellSail** (`sail.cpp`): the system's film player. AVI with MPEG-4 part 2 (DivX, Xvid) and MP3, several sound tracks, films made of several pieces; pictures and sound by Windows' own decoders. MP4 and PAMF stop with their name. Not on Linux yet.
+- **Target B alone (register 0x220 = 2)**: the shader wrote to output 1, but that target is bound as the first one: everything was black in a game that draws all of its pictures that way. `steps` expected the mistake.
+- **The game's functions for events of the graphics chip** (user commands, `cellGcmSetFlipHandler`) run on a thread of their own, as an interrupt does. On the reader's thread one waited for a lock whose owner waited for the reader: standstill while the first level was loaded.
+- **SPU programs in files of their own** (`[data]`, `tools/scan/spu_files.py`): the console's MP3 decoder, which a sound engine loads by itself. A game whose sound engine says "failed to load MP3 codec" needs it.
+- **SPU code that came unseen is recognised** (`recognise` in `spu_threads.cpp`): what a SPURS task puts back from its copy, or the smaller half of a program into whose middle something was written, was interpreted for good. Here: 486 million instructions in 30 s, sound with 240 late blocks of 10,000; now 1 of 14,000.
+- **`entry` in natives.txt** also takes a place that the translator had never reached (that was the usual reason to name it).
+- `TMX_SPU_STRANGE=FOLDER`: keeps the local store where unknown SPU code begins, eight at most.
+- Small: sound outputs, `cellAudioAdd...Data`, `cellAudioCreateNotifyEventQueue`, `cellGcmMapMainMemory`, `cellGcmGetReport`, tiles and zcull taken back, day of the week, trophies as bits, names of cellSail, cellResc, cellPamf.
+
+## 26 December 2026, last: no part of the look is another game's, and a way to the desktop
+- **`tools/own_look.py GAME_FOLDER`** says which parts of the look a game still borrows (player standard 3.10); `own_look.py test`. `launcher/build.py` prints them at every build and **refuses `program` (a release)** until there are none. The game whose look the kit's is writes the person the port is for's word into `launcher/look/owner_said_yes.txt`.
+- **The pointer** is `launcher/look/cursor.h` of the game (`make_menu_cursor`, `TMX_OWN_CURSOR`), in the Configuration program too. Without it: Windows' arrow, no longer the first game's.
+- **EXIT TO DESKTOP** (player standard 3.11): `menus::Outside::exit_line` puts it as the last line on the list of pages, `exit_lost` is the question in a running game; `open_exit` for a line of its own in the game's menu. Tested in `tests/menus`.
+
+## 26 December 2026: a clock that begins with the program
+- **`time_from_start`** (`game.h`, `threads.cpp`), off unless a game sets it at its start: the console's time base begins at 60 s with the program, not with this PC. A game that keeps its time as a float gets steps of 1/32 s from it after three days of the PC running, longer than a picture at 60. The third game does (its time stood at 296,002 s). Look for it in every game that is to run faster than 30.
+
+## 26 December 2026, later: a look may use the pictures of the player's own copy
+The person the port is for wanted the second game's settings program and its question to look like the game itself. Checked: the first game's look in five pictures, 0 pixels different.
+- **`launcher/look/pictures.cpp` in the game** (`launcher/overlay/look_pictures.h` says what it has to offer; `launcher/build.py` sees the file and says `TMX_LOOK_PICTURES`): reads pictures and lettering of the game's menus from the player's copy and keeps what it read, as it stands on the disc, in `user`. **Nothing of a game may be in the port or in the kit**, and `look.h` has to draw the same without them: `TMX_LOOK_DRAWN=1` shows that way.
+- **Shapes** `Pictured`, `Framed` (borders keep their shape) and `Cropped` in `pause_menu_style.h`; without pictures they draw nothing. Layout: `title_in_panel`, `panel_right`.
+- **A window of its own shape:** `look.h` says `#define TMX_LOOK_WINDOW` and brings `make_window_style`, `kWindowWidth`, `kWindowHeight`, `kNoteGap`, `kNoteSize`.
+- The messages over the game take frame, buttons and letters from the same place (`look::messages()`).
+- **`launcher/config/config.rc` and the file for `config/game.h` belong to the game now** (`GAME/launcher/config`, with `src/resources.h` and `config/game.h` in their includes). The two in the kit are only taken when a game has none.
+
+## 26 December 2026: every game brings its own look
+PLAYER_STANDARD.md, 3.10. Checked: the look of the first game in five pictures of the Configuration program, 0 pixels different; its runtime builds. The second game has a look of its own.
+- **A folder `launcher/look` in the game:** `look.h` (the same names as in `launcher/overlay/style.h`, which shows how: `make_pause_style`, `make_perf_theme`, `kGround`, `kNote`), `colours.h` (`namespace look`: PAPER, INK, DIM, MARK, ON_MARK, KEY and FACE for the messages), `title.ttf` (the lettering) and its licence. `launcher/build.py` sees the folder and says `TMX_OWN_LOOK`. Without it: the look of before.
+- It goes to the Configuration program, the messages over the game, the performance display and the lettering of the progress screen. **Not yet:** the setup's pictures (`art.cpp`, which a game brings already) and the cards of trophies (`trophy_card.h`).
+- FACE has to be the name inside the font file (Windows finds it by that), and a new look is only seen after a build with `config` and one of the game.
+- Draw it as a trial first: `Configuration.exe --hidden --data FOLDER --snap FOLDER --script "row KEY focus; snap NAME"` gives the pictures for the person the port is for. The Configuration program sets some places itself (`look_of_window` in `config.cpp`): rows 30 below the panel's top, so a plate around the rows stands out by 30.
+
+## 25 December 2026, night: three faults of the picture that the third game showed
+Checked: decode, rsx, surfaces, holes, steps, mirror, relay and shader tests right; ten recorded frames of the two older games come out the same, pixel for pixel.
+- **Textures with depth and coordinates in whole texels** (`shaders.cpp`, `rsx.cpp`): the third coordinate was not scaled. The shader test looks at it now.
+- **Format 95, two numbers of 16 bits** (`decode.cpp`): red is the high half, the first in memory. A game reads its own depth that way; with the halves exchanged its water was full of dots and lines. Format 9F, the same with floating point, stays as the first game proved it.
+- **Border colours that are neither black nor white** (`VK_EXT_custom_border_color`, `sampler_info` hands the colour on in `pNext`): films ask for 80808080 around their colour planes, and had a purple line around them. A card without the extension takes the nearest fixed colour, as before. In a texture that holds its numbers with a sign, 80 is zero there too: slopes of waves have none where there is no wave (else every edge of the wave tiles is seen in the water).
+- `tests/gpu/replay.cpp`: `--program N` also prints the constants, and with `--out` it writes the textures that the draw reads. `tests/spu/real.sh` had a quote too many.
+
+## 25 December 2026, late: HDR and colours for games that draw their scene in 8 bits
+Checked: every test of the renderer (0 failed), Vulkan's validation in a running game with HDR, colours and DLSS (0 messages), one short run of the first two games. Nothing of it runs while HDR is off and all colours are at 0.
+- **`light_scene.inc`, `shaders/light_look.frag`**: a game of the early years works out light brighter than white and cuts it off, because its scene has 8 bits. For a scene of two samples a pixel (`scene_two_samples`) the scene is drawn into a picture with floats beside the game's own; the game's own gets the same with the light cut off, so all it does with it stays as it was. The draws that take the scene on (two samples become one, the glow laid over it) are made a second time from light to light, by the game's own programs, also behind an upscaler. Then come the player's colours, and `hdr_scene_here()`.
+- **Is it worth it? Measure first:** let the programs of the scene write a quarter of their colours. What is still brighter than a quarter in a picture is real light above white (the second game: 1.85 times white as the display counts, about four times as much light).
+- What blends must not leave its range in a target with floats: `into_light` in `shaders.cpp` keeps alpha in 0 to 1 and colours above 0 there.
+- **Repair:** `up_scene.inc` at native size read the picture it was drawing upon. No fault was seen on the card here; others may show one.
+- Configuration program: the row "Sound output" gets its list there too (`config.cpp`), HDR says when Windows has it switched off (`example.cpp`).
+
 ## 25 December 2026, night: upscalers with a memory for games that draw their scene themselves
 Checked: every test of the renderer (0 failed), Twisted Metal played beside the version before (60 pictures a second in both, also with DLSS), the second game at its heaviest place (the same speed with DLSS). Twisted Metal's SPU code comes out the same.
 - **The movement of every pixel** (`moves.h`, `moves.cpp`, `up_scene.inc`, `shaders/up_in.comp`, `up_out.frag`, `moves.frag`): DLSS and FSR 3 need to know where each pixel was in the last picture. The still world follows from the depth and the two cameras; draws whose constants changed since the last picture (figures, doors, weapons) are drawn once more into a picture of movement. `vertex_place` (`shaders.cpp`) finds by itself which constants the position of a vertex program depends on.

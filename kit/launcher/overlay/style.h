@@ -1,6 +1,10 @@
 // The look of the Configuration program (config/) and of the performance overlay: black going into dried blood, sheet metal with torn edges, off-white block capitals, the focus a torn
 // strip of red paint. Everything is made from polygons in this file; nothing of the game is in it. Same form as the style files of our other ports.
 #pragma once
+// A game brings a look of its own with the folder launcher/look (PLAYER_STANDARD.md, 3.10): look.h with the same names as below, colours.h for the messages (runtime/src/player.cpp), title.ttf for the lettering and its licence
+#ifdef TMX_OWN_LOOK                                                  // launcher/build.py, when the folder is there
+#include <launcher/look/look.h>
+#else
 #include <rex/ui/overlay/pause_menu_style.h>
 #include <rex/ui/overlay/perf_overlay.h>
 #include <cstdint>
@@ -21,6 +25,7 @@ inline std::vector<rex::ui::pause_menu::Point> sheet(uint32_t seed, float out, f
     using namespace rex::ui::pause_menu; Chance r{ seed * 104729u + 11u }; std::vector<Point> p{ { Near(cut - out), Near(-out) } }; auto side = [&](int which, int n) { for (int i = 1; i < n; i++) { float at = (i + 0.6f * (r() - 0.5f)) / n, in = (r() < 0.25f ? 5.0f * r() : 1.2f * r()) - out; if (which >= 2) at = 1 - at; p.push_back(which == 0 ? Point{ At(at), Near(in) } : which == 1 ? Point{ Far(-in), At(at) } : which == 2 ? Point{ At(at), Far(-in) } : Point{ Near(in), At(at) }); } };
     side(0, 9); p.push_back({ Far(out), Near(-out) }); side(1, 7); p.push_back({ Far(out), Far(out - cut) }); p.push_back({ Far(out - cut), Far(out) }); side(2, 9); p.push_back({ Near(-out), Far(out) }); side(3, 7); p.push_back({ Near(-out), Near(cut - out) }); return p;
 }
+inline constexpr uint32_t kGround = 0xFF120C0B, kNote = 0xFFE2ECF2;       // behind the window of the Configuration program; its line about unsaved changes (0xAABBGGRR)
 inline rex::ui::PauseMenuStyle make_pause_style() {
     using namespace rex::ui::pause_menu; PauseMenuStyle s; s.uppercase = true; auto& l = s.layout; l.row_height = 62; l.row_gap = 5; l.row_padding = 34; l.title_top = 78; l.title_height = 86; l.rows_top = 226; l.panel_top = 196; l.panel_gap = 66; l.panel_padding = 40; l.setting_gap = 4; l.footer_bottom = 34; l.focused_shift = 10;
     constexpr Color bone = 0xF2ECE2FF, dim = 0xB9B0A6FF, black = 0x000000E0, hot = 0xFF4A2CFF;
@@ -42,3 +47,4 @@ inline rex::ui::perf_overlay::Theme make_perf_theme() {
     rex::ui::perf_overlay::Theme t; t.box = 0x0E0B0AD0; t.border = 0xB41C1AFF; t.text = 0xF2ECE2FF; t.label = 0xC0B4A8FF; t.graph_line = 0xF2ECE2FF; t.graph_fill = 0xB41C1A60; t.graph_target = 0xF2ECE250; t.graph_spike = 0xFF6A30FF; t.text_size = 24; t.small_text_size = 18; t.border_width = 1.5f; t.uppercase = true; t.corner = 0; return t;
 }
 }
+#endif

@@ -532,6 +532,35 @@ void CheckKeys(Host& host) {
   CHECK(text() == "LMB");
 }
 
+// Only what lies under the pointer is lit; with keys it is the chosen one again.
+void CheckLight(Host& host) {
+  g_part = "light";
+  Menu m(host);
+  const auto lit = [&] {
+    int n = 0;
+    for (size_t i = 0; i < m.state.rows().size(); ++i) {
+      n += m.state.row_lit(i) ? int(i) + 1 : 0;
+    }
+    return n;
+  };
+  const size_t first = m.state.focused_row();
+  CHECK(lit() == int(first) + 1);
+  m.MoveTo(m.state.layout().rows[3].box);
+  CHECK(lit() == 4 && m.focus() == "settings");
+  CHECK(m.state.PointerMove(3.0f, 3.0f));  // beside everything: drawn anew, chosen as before
+  CHECK(lit() == 0 && m.focus() == "settings");
+  CHECK(!m.state.PointerMove(4.0f, 3.0f));
+  m.Key(VirtualKey::kDown);
+  CHECK(lit() == 5 && m.focus() == "leave");
+  m.Key(VirtualKey::kUp);
+  m.Key(VirtualKey::kReturn);  // into the settings: their first row is lit, no row of the menu
+  CHECK(lit() == 0 && m.state.setting_lit(m.state.focused_setting()));
+  m.MoveTo(m.state.layout().rows[0].box);  // from there a row can be clicked, so it is lit
+  CHECK(lit() == 1 && !m.state.setting_lit(m.state.focused_setting()) && m.state.in_settings());
+  m.MoveTo(m.state.layout().tabs[1]);
+  CHECK(lit() == 0 && m.state.tab_lit(1) && !m.state.tab_lit(0));
+}
+
 void CheckPointer(Host& host) {
   g_part = "pointer";
   Menu m(host);
@@ -967,6 +996,7 @@ int RunChecks(Host& host) {
   CheckSettings(host);
   CheckKeys(host);
   CheckPointer(host);
+  CheckLight(host);
   CheckScrolling(host);
   CheckFade(host);
   CheckLayouts(host);

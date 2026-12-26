@@ -8,13 +8,18 @@
 #include "menu_texts.h"
 #include "trophy_card.h"
 #include "trophies_page.h"
+#include "../../launcher/overlay/look_pictures.h"
 #include "../../launcher/src/resources.h"
 #include "button_pictures.h"
 #include "skip.h"
 #include <windowsx.h>
 #include <algorithm>
 #include <cmath>
+#include <thread>
 
+#ifndef TMX_LOOK_PICTURES
+namespace tmx::look { const Messages& messages() { static const Messages none{}; return none; } }      // a game without launcher/look/pictures.cpp: from_game stays null and this is never asked
+#endif
 namespace tmx::rt {
 // ---- keys and focus, from the window's messages: they do not see what is typed into other programs, and Alt+Enter is no Enter
 static std::atomic<u8> keys[256]; static std::atomic<bool> front, pointer_seen{ true }; static constexpr UINT kPointer = WM_APP + 78;        // kPointer: the input layer says that the mouse or a controller leads now
@@ -108,11 +113,21 @@ static bool message(HWND h, UINT m, WPARAM a, LPARAM b, LRESULT& out) {
 }
 
 // ---- painting
+#ifdef TMX_OWN_LOOK
+#include <launcher/look/colours.h>
+#else
+namespace look { constexpr u32 PAPER = 0x16181C, INK = 0xF2F2F0, DIM = 0xA8ABB0, MARK = 0xC8281C, ON_MARK = INK, KEY = 0x33373E; constexpr wchar_t FACE[] = L"Anton"; }      // a game may bring its own (launcher/overlay/style.h). ON_MARK: letters on MARK. FACE: the name in title.ttf
+#endif
+static std::atomic<const tmx::look::FromGame*> from_game;                // pictures and letters of the game's own menus from the player's copy, for a look that wants them (launcher/overlay/look_pictures.h); null: drawn by us
+static bool has_letters(const std::wstring& t) {                      // can the game's lettering write this?
+    const auto* g = from_game.load(); if (!g || g->face.empty()) return false; static HDC dc; static bool seen[0x3000], good[0x3000]; if (!dc) { dc = CreateCompatibleDC(nullptr); SelectObject(dc, CreateFontW(-32, 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, std::wstring(g->face.begin(), g->face.end()).c_str())); }
+    for (wchar_t c : t) { if (c < 32) continue; if (c >= 0x3000) return false; if (!seen[c]) { WORD i = 0xFFFF; good[c] = GetGlyphIndicesW(dc, &c, 1, &i, GGI_MARK_NONEXISTING_GLYPHS) == 1 && i != 0xFFFF; seen[c] = true; } if (!good[c]) return false; } return true;
+}
 static const wchar_t* title_face() {                                  // the port's own capitals, when the program has them with it (tests have not)
-    static const wchar_t* face = [] { HMODULE m = GetModuleHandleW(nullptr); HRSRC r = FindResourceW(m, MAKEINTRESOURCEW(ID_FONT_TITLE), (LPCWSTR)RT_RCDATA); HGLOBAL h = r ? LoadResource(m, r) : nullptr; DWORD n = 0; return h && AddFontMemResourceEx(LockResource(h), SizeofResource(m, r), nullptr, &n) && n ? L"Anton" : L"Segoe UI"; }(); return face;
+    static const wchar_t* face = [] { HMODULE m = GetModuleHandleW(nullptr); HRSRC r = FindResourceW(m, MAKEINTRESOURCEW(ID_FONT_TITLE), (LPCWSTR)RT_RCDATA); HGLOBAL h = r ? LoadResource(m, r) : nullptr; DWORD n = 0; return h && AddFontMemResourceEx(LockResource(h), SizeofResource(m, r), nullptr, &n) && n ? look::FACE : L"Segoe UI"; }(); return face;
 }
 struct Canvas {
-    u32 w = 0, h = 0; std::vector<u32> px; HDC dc = nullptr; HBITMAP map = nullptr; u32* ink = nullptr; std::map<std::pair<int, int>, HFONT> fonts;   // ink: white text on black, from which only the brightness is taken
+    u32 w = 0, h = 0; std::vector<u32> px; HDC dc = nullptr; HBITMAP map = nullptr; u32* ink = nullptr; std::map<std::pair<int, int>, HFONT> fonts, own_fonts;   // ink: white text on black, from which only the brightness is taken
     void size(u32 a, u32 b) {
         if (a == w && b == h) { std::fill(px.begin(), px.end(), 0); return; } w = a; h = b; px.assign((size_t)w * h, 0); if (!dc) dc = CreateCompatibleDC(nullptr); if (!dc) stop("Windows gives no drawing context for text"); BITMAPINFO i{}; i.bmiHeader = { sizeof(BITMAPINFOHEADER), (LONG)w, -(LONG)h, 1, 32, BI_RGB, 0, 0, 0, 0, 0 };
         HBITMAP fresh = CreateDIBSection(dc, &i, DIB_RGB_COLORS, (void**)&ink, nullptr, 0); if (!fresh) stop("Windows gives no bitmap of %ux%u for text", w, h); SelectObject(dc, fresh); if (map) DeleteObject(map); map = fresh; SetBkMode(dc, TRANSPARENT); SetTextColor(dc, 0xFFFFFF);
@@ -131,11 +146,28 @@ struct Canvas {
     void blend(int x, int y, const Png& p) {                          // colours already multiplied by alpha
         const RECT r = inside({ x, y, x + (int)p.width, y + (int)p.height }); for (LONG j = r.top; j < r.bottom; j++) for (LONG i = r.left; i < r.right; i++) { const u32 a = p.px[(size_t)(j - y) * p.width + (size_t)(i - x)]; u32& d = px[(size_t)j * w + i]; u32 o = 0; for (int b = 0; b < 32; b += 8) o |= std::min(255u, (a >> b & 255) + ((d >> b & 255) * (255 - (a >> 24)) + 127) / 255) << b; d = o; }
     }
+    void frame(const tmx::look::Image& p, const tmx::look::Frame& f, RECT r, float s) {       // round r, or on it: nine pieces, the borders in their own shape
+        const float k = std::min({ f.grain * s, (float)(r.right - r.left) / (float)std::max(1, f.keep[0] + f.keep[2]), (float)(r.bottom - r.top) / (float)std::max(1, f.keep[1] + f.keep[3]) }); const int x0 = r.left - (int)lroundf((float)f.out[0] * k), y0 = r.top - (int)lroundf((float)f.out[1] * k), x1 = r.right + (int)lroundf((float)f.out[2] * k), y1 = r.bottom + (int)lroundf((float)f.out[3] * k);
+        const auto from = [k](int at, int size, int a, int b, int near_, int far_) { const float t = (float)at + 0.5f, n = (float)near_ * k, m = (float)size - (float)far_ * k; return (t < n ? (float)a + t / k : t >= m ? (float)b - ((float)size - t) / k : (float)(a + near_) + (t - n) / std::max(m - n, 1e-3f) * (float)(b - far_ - a - near_)) - 0.5f; };
+        for (int y = std::max(y0, 0); y < std::min(y1, (int)h); y++) {
+            const float v = std::clamp(from(y - y0, y1 - y0, f.y0, f.y1, f.keep[1], f.keep[3]), 0.0f, (float)(p.height - 1)); const int v0 = (int)v, v1 = std::min(v0 + 1, p.height - 1); const u32 fv = (u32)((v - (float)v0) * 256), *a = &p.px[(size_t)v0 * p.width], *b = &p.px[(size_t)v1 * p.width];
+            for (int x = std::max(x0, 0); x < std::min(x1, (int)w); x++) {
+                const float u = std::clamp(from(x - x0, x1 - x0, f.x0, f.x1, f.keep[0], f.keep[2]), 0.0f, (float)(p.width - 1)); const int u0 = (int)u, u1 = std::min(u0 + 1, p.width - 1); const u32 fu = (u32)((u - (float)u0) * 256); u32 q = 0;
+                for (int c = 0; c < 32; c += 8) q |= (((a[u0] >> c & 255) * (256 - fu) + (a[u1] >> c & 255) * fu) * (256 - fv) + ((b[u0] >> c & 255) * (256 - fu) + (b[u1] >> c & 255) * fu) * fv) >> 16 << c; if (!q) continue;
+                u32& d = px[(size_t)y * w + x]; const u32 n = 255 - (q >> 24); u32 o = 0; for (int c = 0; c < 32; c += 8) o |= std::min(255u, (q >> c & 255) + ((d >> c & 255) * n + 127) / 255) << c; d = o; }
+        }
+    }
+    void glow(RECT r, u32 colour, u32 alpha) {                        // strongest in the middle, nothing at the edge
+        const float cx = (float)(r.left + r.right) / 2, cy = (float)(r.top + r.bottom) / 2, rx = std::max(1.0f, cx - (float)r.left), ry = std::max(1.0f, cy - (float)r.top); r = inside(r);
+        for (LONG y = r.top; y < r.bottom; y++) for (LONG x = r.left; x < r.right; x++) { const float dx = ((float)x + 0.5f - cx) / rx, dy = ((float)y + 0.5f - cy) / ry, d = 1 - dx * dx - dy * dy; if (d > 0) { u32& p = px[(size_t)y * w + x]; p = over(p, colour, (u32)((float)alpha * d + 0.5f)); } }
+    }
+    HFONT font(int size, int weight, const std::wstring& t) {
+        if (!has_letters(t)) return font(size, weight); size = size * 9 / 10; HFONT& f = own_fonts[{ size, weight >= 600 }]; if (!f) { const std::string& n = from_game.load()->face; f = CreateFontW(-size, 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_SWISS, std::wstring(n.begin(), n.end()).c_str()); if (!f) return font(size, weight); } return f; }
     HFONT font(int size, int weight) { HFONT& f = fonts[{ size, weight }]; if (!f) { f = CreateFontW(-size, 0, 0, 0, weight == trophies::TITLE_FACE ? 400 : weight, 0, 0, 0, DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_SWISS, weight == trophies::TITLE_FACE ? title_face() : L"Segoe UI"); if (!f) stop("Windows has no font for the messages"); } return f; }
-    int height(const std::wstring& t, int width, int size, int weight) { SelectObject(dc, font(size, weight)); RECT r{ 0, 0, width, 0 }; DrawTextW(dc, t.c_str(), (int)t.size(), &r, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX | DT_EDITCONTROL); return r.bottom; }
-    int width(const std::wstring& t, int size, int weight) { SelectObject(dc, font(size, weight)); SIZE s{}; GetTextExtentPoint32W(dc, t.c_str(), (int)t.size(), &s); return s.cx; }
+    int height(const std::wstring& t, int width, int size, int weight) { SelectObject(dc, font(size, weight, t)); RECT r{ 0, 0, width, 0 }; DrawTextW(dc, t.c_str(), (int)t.size(), &r, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX | DT_EDITCONTROL); return r.bottom; }
+    int width(const std::wstring& t, int size, int weight) { SelectObject(dc, font(size, weight, t)); SIZE s{}; GetTextExtentPoint32W(dc, t.c_str(), (int)t.size(), &s); return s.cx; }
     void text(RECT r, const std::wstring& t, int size, int weight, u32 colour, UINT how) {
-        SelectObject(dc, font(size, weight)); RECT q = r; DrawTextW(dc, t.c_str(), (int)t.size(), &q, how | DT_NOPREFIX); GdiFlush(); r = inside(r);
+        SelectObject(dc, font(size, weight, t)); RECT q = r; DrawTextW(dc, t.c_str(), (int)t.size(), &q, how | DT_NOPREFIX); GdiFlush(); r = inside(r);
         for (LONG y = r.top; y < r.bottom; y++) for (LONG x = r.left; x < r.right; x++) { u32& i = ink[(size_t)y * w + x]; if (u32 a = i >> 8 & 255) { u32& p = px[(size_t)y * w + x]; p = over(p, colour, a); } i = 0; }
     }
 };
@@ -144,7 +176,7 @@ static std::wstring word(const std::string& s) { return wide(menus::tr(s)); }
 static std::wstring sign(input::Input i, const char* key) {           // the name of a button on the device used last
     const auto p = input::pictures(); return p == input::KEYBOARD ? word(key) : word(input::label(p, i));
 }
-static constexpr u32 PAPER = 0x16181C, INK = 0xF2F2F0, DIM = 0xA8ABB0, MARK = 0xC8281C, KEY = 0x33373E;
+using namespace look;                                                 // PAPER, INK, DIM, MARK, KEY
 static Canvas canvas; static bool closing;
 static RECT skip_sign(const skip::Sign& k, u32 w, u32 h, float s) {   // at the bottom right, over a logo or a film: the button of the device used last, and for a film how much of the time it is held already
     auto z = [&](float x) { return (int)lroundf(x * s); }; const bool holds = k.how == skip::How::HOLD; const std::wstring t = word(holds ? "HOLD TO SKIP" : "SKIP"); static std::vector<u32> px; static int pw, made; static u32 of; const int size = z(30); const u32 set = (u32)buttons_shown() + 1;
@@ -152,17 +184,21 @@ static RECT skip_sign(const skip::Sign& k, u32 w, u32 h, float s) {   // at the 
     RECT r{ (LONG)w - z(28) - 3 * in + z(4) - bw - tw, (LONG)h - z(28) - bh, (LONG)w - z(28), (LONG)h - z(28) }; canvas.box(r, PAPER, 200, z(10)); if (made) canvas.image(px, pw, size, r.left + in, r.top + (bh - size) / 2); else canvas.text({ r.left + in, r.top, r.left + in + bw + z(2), r.bottom }, name, z(18), 600, INK, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
     canvas.text({ r.left + 2 * in - z(4) + bw, r.top, r.right, r.bottom }, t, z(18), 600, INK, DT_LEFT | DT_VCENTER | DT_SINGLELINE); if (holds) { RECT b{ r.left + z(10), r.bottom - z(6), r.right - z(10), r.bottom - z(3) }; canvas.box(b, KEY, 255); b.right = b.left + (b.right - b.left) * k.filled / skip::STEPS; if (b.right > b.left) canvas.box(b, MARK, 255); } return r;
 }
-static void button(RECT r, const std::wstring& t, bool on, float s, int size) { canvas.box(r, on ? MARK : KEY, 255, (int)(6 * s)); canvas.text(r, t, size, on ? 600 : 400, INK, DT_CENTER | DT_VCENTER | DT_SINGLELINE); }
+static void button(RECT r, const std::wstring& t, bool on, float s, int size) {
+    if (const auto* g = from_game.load()) { const auto& m = tmx::look::messages(); const auto& f = on ? m.button_on : m.button; canvas.frame(g->images[(size_t)f.picture], f, r, s); if (on) { RECT i = r; InflateRect(&i, -(int)(4 * s), -(int)(4 * s)); canvas.box(i, m.lit, 72, (int)(10 * s)); } canvas.text(r, t, size, 400, on ? ON_MARK : INK, DT_CENTER | DT_VCENTER | DT_SINGLELINE); return; }
+    canvas.box(r, on ? MARK : KEY, 255, (int)(6 * s)); canvas.text(r, t, size, on ? 600 : 400, on ? ON_MARK : INK, DT_CENTER | DT_VCENTER | DT_SINGLELINE); }
 // Paints everything that is to be seen into the canvas, which is as large as the window. Only what was painted goes to the graphics card: `used`
 static skip::Sign skipping;                                          // what is to be seen of skip.h
 static RECT paint(u32 w, u32 h, const std::vector<Notice>& notes, const trophies::Card* beside) {   // ui held
     float s = std::max(0.4f, std::min((float)w / 1280, (float)h / 720)); auto z = [&](float x) { return (int)lroundf(x * s); }; canvas.size(w, h); spots.clear(); RECT used{};
     if (beside) { const float f = std::min((float)w / 1280, (float)h / 720); const RECT r = trophies::beside_place(((float)w - 1280 * f) / 2, ((float)h - 720 * f) / 2, f, beside->narrow); trophies::draw_beside(canvas, *beside, wide(menus::upper(beside->name)), wide(beside->head), r, f, INK); used = r; }
     if (shown) {
-        const std::wstring t = wide(dialog.text); int pw = std::min(z(dialog.typing ? 780.0f : 740.0f), (int)w - z(20)), in = z(32), tw = pw - 2 * in, big = z(24), small_ = z(16), th = t.empty() ? 0 : canvas.height(t, tw, big, 400), y, ph = in + th + in; const int bh = z(44), kh = z(46);
+        const auto* game_look = from_game.load(); const auto caps = [&](std::wstring v) { if (game_look && !v.empty()) CharUpperBuffW(v.data(), (DWORD)v.size()); return v; }; const std::wstring t = caps(wide(dialog.text)); int pw = std::min(z(dialog.typing ? 780.0f : 740.0f), (int)w - z(20)), in = z(32), tw = pw - 2 * in, big = z(24), small_ = z(16), th = t.empty() ? 0 : canvas.height(t, tw, big, 400), y, ph = in + th + in; const int bh = z(44), kh = z(46);
         std::wstring hint = dialog.buttons == Buttons::NONE ? dialog.can_cancel ? sign(input::CIRCLE, "Esc") + L": " + word("cancel") : L"" : dialog.typing ? word("Type, or choose letters with the controller.") + L"  " + sign(input::START, "Enter") + L": " + word("done") + L"   " + sign(input::CIRCLE, "Esc") + L": " + word("cancel") : dialog.buttons == Buttons::YES_NO ? sign(input::CROSS, "Enter") + L": " + word("choose") + L"   " + sign(input::CIRCLE, "Esc") + L": " + word("back") : sign(input::CROSS, "Enter") + L": OK";
         if (dialog.typing) ph += z(46) + z(14) + 5 * kh + z(10); else if (dialog.buttons != Buttons::NONE) ph += bh + z(8); ph += (int)dialog.bars.size() * z(54); if (!hint.empty()) ph += z(26);
-        RECT p{ ((int)w - pw) / 2, std::max(0, ((int)h - ph) / 2), 0, 0 }; p.right = p.left + pw; p.bottom = std::min((int)h, (int)p.top + ph); used = p; canvas.box(p, 0, 255, z(12)); InflateRect(&p, -std::max(1, z(1)), -std::max(1, z(1))); canvas.box(p, PAPER, 255, z(11)); RECT stripe{ p.left, p.top + z(12), p.left + z(5), p.bottom - z(12) }; canvas.box(stripe, dialog.error ? 0xE0A020 : MARK, 255);
+        RECT p{ ((int)w - pw) / 2, std::max(0, ((int)h - ph) / 2), 0, 0 }; p.right = p.left + pw; p.bottom = std::min((int)h, (int)p.top + ph); used = p; RECT whole = p;
+        if (game_look) { const auto& m = tmx::look::messages(); canvas.box(p, m.inside, 255, z(4)); canvas.glow(p, m.glow, 130); canvas.frame(game_look->images[(size_t)m.box.picture], m.box, p, s); const float k = m.box.grain * s; whole = canvas.inside({ p.left - (LONG)ceilf((float)m.box.out[0] * k) - 1, p.top - (LONG)ceilf((float)m.box.out[1] * k) - 1, p.right + (LONG)ceilf((float)m.box.out[2] * k) + 1, p.bottom + (LONG)ceilf((float)m.box.out[3] * k) + 1 }); }
+        else { canvas.box(p, 0, 255, z(12)); InflateRect(&p, -std::max(1, z(1)), -std::max(1, z(1))); canvas.box(p, PAPER, 255, z(11)); RECT stripe{ p.left, p.top + z(12), p.left + z(5), p.bottom - z(12) }; canvas.box(stripe, dialog.error ? 0xE0A020 : MARK, 255); }
         const int x = used.left + in; y = used.top + in; if (th) canvas.text({ x, y, x + tw, y + th }, t, big, 400, INK, DT_WORDBREAK | DT_EDITCONTROL | (dialog.typing ? DT_LEFT : DT_CENTER)); y += th + in;
         if (dialog.typing) {
             RECT f{ x, y, x + tw, y + z(46) }; canvas.box(f, 0x050608, 255, z(6)); std::wstring v(typed.begin(), typed.end()); int size = z(24), room = tw - z(28); while (!v.empty() && canvas.width(v, size, 400) > room) v.erase(v.begin()); RECT q{ x + z(12), y, x + tw - z(8), y + z(46) }; canvas.text(q, v, size, 400, INK, DT_LEFT | DT_VCENTER | DT_SINGLELINE); int cx = q.left + canvas.width(v, size, 400) + z(2);
@@ -170,11 +206,11 @@ static RECT paint(u32 w, u32 h, const std::vector<Notice>& notes, const trophies
             for (int r = 0; r < 4; r++) for (int c = 0; c < 10; c++) { RECT k{ x + tw * c / 10 + gap, y + r * kh + gap, x + tw * (c + 1) / 10 - gap, y + (r + 1) * kh - gap }; button(k, std::wstring(1, (wchar_t)kRows[shift][r][c]), row == r && column == c, s, z(20)); spots.push_back({ k, (Act)(LETTER + r * 10 + c) }); }
             const std::wstring kNames[4] = { L"Shift", word("Space"), word("Delete"), word("Done") }; for (int c = 0; c < 4; c++) { RECT k{ x + tw * c / 4 + gap, y + 4 * kh + gap, x + tw * (c + 1) / 4 - gap, y + 5 * kh - gap }; button(k, kNames[c], row == 4 && column * 4 / 10 == c, s, z(18)); spots.push_back({ k, kLast[c] }); } y += 5 * kh + z(10);
         } else if (dialog.buttons != Buttons::NONE) {
-            bool two = dialog.buttons == Buttons::YES_NO; int bw = z(150), gap = z(20), bx = used.left + (pw - (two ? 2 * bw + gap : bw)) / 2; RECT k{ bx, y, bx + bw, y + bh }; button(k, two ? word("Yes") : L"OK", !column, s, z(20)); spots.push_back({ k, YES }); if (two) { OffsetRect(&k, bw + gap, 0); button(k, word("No"), column != 0, s, z(20)); spots.push_back({ k, NO }); } y += bh + z(8);
+            bool two = dialog.buttons == Buttons::YES_NO; int bw = z(150), gap = z(20), bx = used.left + (pw - (two ? 2 * bw + gap : bw)) / 2; RECT k{ bx, y, bx + bw, y + bh }; button(k, caps(two ? word("Yes") : L"OK"), !column, s, z(20)); spots.push_back({ k, YES }); if (two) { OffsetRect(&k, bw + gap, 0); button(k, caps(word("No")), column != 0, s, z(20)); spots.push_back({ k, NO }); } y += bh + z(8);
         }
         for (size_t i = 0; i < dialog.bars.size(); i++, y += z(54)) { u32 n = i < dialog.percent.size() ? dialog.percent[i] : 0; canvas.text({ x, y, x + tw, y + z(24) }, wide(dialog.bars[i]), small_, 400, DIM, DT_LEFT | DT_SINGLELINE); canvas.text({ x, y, x + tw, y + z(24) }, std::to_wstring(n) + L" %", small_, 400, DIM, DT_RIGHT | DT_SINGLELINE); RECT k{ x, y + z(28), x + tw, y + z(38) }; canvas.box(k, KEY, 255, z(5)); k.right = k.left + (int)((s64)tw * n / 100); if (k.right > k.left) canvas.box(k, MARK, 255, z(5)); }
-        if (!hint.empty()) canvas.text({ x - z(20), y, x + tw + z(20), y + z(22) }, hint, z(14), 400, DIM, DT_CENTER | DT_SINGLELINE);
-        canvas.px[0] = 0x78000000;                                    // the game's picture goes darker
+        if (!hint.empty()) canvas.text({ x - z(20), y, x + tw + z(20), y + z(22) }, caps(hint), z(14), 400, DIM, DT_CENTER | DT_SINGLELINE);
+        canvas.px[0] = 0x78000000; used = whole;                      // the game's picture goes darker
     }
     int y = z(20); auto note = [&](const std::string& text, u32 colour) {
         std::wstring t = wide(text); int size = z(20), bh = z(48), dot = colour ? z(30) : 0, bw = std::min(canvas.width(t, size, 400) + z(36) + dot, (int)w - z(20)); RECT r{ (int)w - bw - z(20), y, (int)w - z(20), y + bh }; r.left = std::max<LONG>(r.left, 0); canvas.box(r, PAPER, 225, z(10)); if (dot) canvas.box({ r.left + z(16), y + z(15), r.left + z(34), y + z(33) }, colour, 255, z(9));
@@ -203,6 +239,11 @@ static bool may_close() {
 void settings_wrong(const std::string& what) { notice("settings.ini, " + what); }
 void player_start(bool window) {
     if (!window) return;
+#ifdef TMX_LOOK_PICTURES
+    if (!getenv("TMX_LOOK_DRAWN")) std::thread([] {                   // a moment of its own thread at the start; the messages are drawn by us until it is there. TMX_LOOK_DRAWN: for tests, as if the copy were not there
+        auto* g = new tmx::look::FromGame(tmx::look::from_game({}, wide(paths.user), wide(paths.disc))); DWORD n = 0; if (!g->there()) { log("the look of the messages: drawn, the pictures of the player's copy cannot be read"); delete g; return; }
+        if (g->font.empty() || !AddFontMemResourceEx(g->font.data(), (DWORD)g->font.size(), nullptr, &n) || !n) g->face.clear(); log("the look of the messages: %u pictures from the player's copy, %s letters", (unsigned)g->images.size(), g->face.empty() ? "our" : "the game's"); Lock l(ui); from_game = g; own_changes++; }).detach();
+#endif
     since = 0; closing = false; gpu::window_hooks = { message, cover, may_close }; pad_host.key = key_state; pad_host.in_front = in_front; input::host.leads = [](bool) { if (HWND h = gpu::window()) PostMessageW(h, kPointer, 0, 0); }; player_decides = !getenv("TMX_YES");
 }
 }

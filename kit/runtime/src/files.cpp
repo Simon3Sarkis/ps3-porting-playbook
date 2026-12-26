@@ -32,7 +32,9 @@ static bool attributes(const std::wstring& w, WIN32_FILE_ATTRIBUTE_DATA& a) {   
 struct Places { std::string own, original; };                         // where it may be: written by the game, and in the copy of the disc or update
 static bool places(const std::string& guest, Places& p) {
     std::string s; if (!clean(guest, s)) return false; p = {};
-    if (starts(s, "/dev_bdvd")) p.original = paths.disc + s.substr(9); else if (starts(s, "/dev_hdd0") || starts(s, "/dev_hdd1")) { p.own = paths.user + s; if (game_file().has_update && starts(s, game_folder())) p.original = paths.update + s.substr(game_folder().size()); } else return false; return true;
+    if (starts(s, "/dev_bdvd")) p.original = paths.disc + s.substr(9); else if (starts(s, "/dev_hdd0") || starts(s, "/dev_hdd1")) { p.own = paths.user + s; if (game_file().has_update && starts(s, game_folder())) p.original = paths.update + s.substr(game_folder().size()); }
+    else if (starts(s, "/dev_flash") && s.size() > 11) { for (auto& d : game_file().data) if (d.place_of == "system" && s.substr(11) == d.from) { p.original = d.file; return true; } return false; }      // of the console's system software only what game.txt names as [data]
+    else return false; return true;
 }
 static void make_parents(const std::wstring& w) { for (size_t i = w.find(L'/'); i != std::wstring::npos; i = w.find(L'/', i + 1)) if (i) CreateDirectoryW(w.substr(0, i).c_str(), nullptr); }
 u64 host_path(const std::string& guest, bool to_write, std::wstring& out) {

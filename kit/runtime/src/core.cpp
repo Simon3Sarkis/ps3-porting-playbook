@@ -123,7 +123,7 @@ void stop(const char* format, ...) {
     pads_quiet(false);                                                 // before the reports and the window with the reason: that one may stand there for minutes. The controllers can still answer it
     if (char* w = strstr(b, "; came from ")) *w = 0;                   // failure.cpp: the way there is for the log. The player gets the first half
     fflush(stdout); report_threads(stdout); report_spus(stdout); if (file) report_threads(file), report_spus(file); if (gpu::window_asked()) { for (int i = 0; i < 40 && saves_running(); i++) Sleep(100); finish(0, "the game failed while it was ending"); }      // closed while it loads, the game takes down what its other threads still use, and reads from address 0. Nobody has to be told: the player has left
-    if (!(program_stopped && program_stopped(b)) && tell_player) { std::string t = std::string(b) + "\n\nThe game has to end."; if (const char* l = getenv("TMX_LOG")) t += std::string(" More is in ") + l; MessageBoxA(nullptr, t.c_str(), game_file().title.c_str(), MB_ICONERROR | MB_SETFOREGROUND); }
+    if (!(program_stopped && program_stopped(b)) && tell_player && !getenv("TMX_NO_BOX")) { std::string t = std::string(b) + "\n\nThe game has to end."; if (const char* l = getenv("TMX_LOG")) t += std::string(" More is in ") + l; MessageBoxA(nullptr, t.c_str(), game_file().title.c_str(), MB_ICONERROR | MB_SETFOREGROUND); }
     finish(3, "stopped");
 }
 }

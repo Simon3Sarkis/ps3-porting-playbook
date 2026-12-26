@@ -369,6 +369,7 @@ struct ProgramText {                                                  // the pro
 u32 farthest(const FragmentWords& i) { switch (i.op()) { case F_CAL: return i.else_slot(); case F_IF: return std::max(i.else_slot(), i.end_slot()); case F_LOOP: case F_REP: return i.end_slot(); default: return 0; } }
 
 // Register 0x1FEC, bit 0: colours leave the program as linear light and are stored with the curve of sRGB, before blending. Only for half results (so in public descriptions) and targets without floats.
+bool into_light(const State& s) { return light_target || s(0x1FEC) & 0x10000; }      // the second: a pipeline that is prepared from the list of an earlier start (curve_of)
 bool stores_curve(const State& s) { u32 format = s(0x208) & 31; return s(0x1FEC) & 1 && !(s(0x1D60) & 0x40) && !(format >= 11 && format <= 13); }
 constexpr TextureKind kGeneralKinds[5] = { { VK_IMAGE_VIEW_TYPE_2D, false, false, false }, { VK_IMAGE_VIEW_TYPE_1D, false, false, false }, { VK_IMAGE_VIEW_TYPE_3D, false, false, false }, { VK_IMAGE_VIEW_TYPE_CUBE, false, false, false }, { VK_IMAGE_VIEW_TYPE_2D, true, false, false } };      // what general shaders can look at; the place in this list is told in texture_scale.w
 int general_kind(const TextureKind& t) { for (int k = 0; k < 5; k++) if (kGeneralKinds[k].type == t.type && kGeneralKinds[k].compare == t.compare) return k; return -1; }
@@ -450,9 +451,9 @@ struct FragmentTranslator {
         u32 u = i.unit(), o = i.op(); textures |= 1u << u; char which[8]; Source c = operand(i, 0); string name = "texture" + n(u) + (general ? kind_name(t) : ""), scale = "texture_scale[" + n(u) + "].", divide = o == F_TXP ? " / away(" + c.take("w") + ")" : "";
         bool cube = t.type == VK_IMAGE_VIEW_TYPE_CUBE, deep = t.type == VK_IMAGE_VIEW_TYPE_3D, line = t.type == VK_IMAGE_VIEW_TYPE_1D; string at;
         if (line) at = c.take("x") + divide + " * " + scale + "x"; else if (cube) at = c.take("xyz"); else at = c.take("xy") + divide + " * " + scale + "xy";
-        if (t.compare && !deep) { string depth = c.take("z") + (cube ? "" : divide); at = cube ? "vec4(" + at + ", 1.0)" : line ? "vec3(" + at + ", 0.0, " + depth + ")" : "vec3(" + at + ", " + depth + ")"; } else if (deep) at = "vec3(" + at + ", " + c.take("z") + divide + ")";     // a cube has no room for the depth: never compared by this game
+        if (t.compare && !deep) { string depth = c.take("z") + (cube ? "" : divide); at = cube ? "vec4(" + at + ", 1.0)" : line ? "vec3(" + at + ", 0.0, " + depth + ")" : "vec3(" + at + ", " + depth + ")"; } else if (deep) at = "vec3(" + at + ", " + c.take("z") + divide + " * " + scale + "z)";     // a cube has no room for the depth: never compared by this game
         string r; if (o == F_TXB) r = "texture(" + name + ", " + at + ", " + operand(i, 1).take("x") + ")"; else if (o == F_TXL && !(t.compare && cube)) r = "textureLod(" + name + ", " + at + ", " + operand(i, 1).take("x") + ")";
-        else if (o == F_TXD) { strcpy(which, cube || deep ? "xyz" : line ? "x" : "xy"); string dx = operand(i, 1).take(which), dy = operand(i, 2).take(which); if (line) { dx += " * " + scale + "x"; dy += " * " + scale + "x"; } else if (!cube && !deep) { dx += " * " + scale + "xy"; dy += " * " + scale + "xy"; } r = "textureGrad(" + name + ", " + at + ", " + dx + ", " + dy + ")"; }
+        else if (o == F_TXD) { strcpy(which, cube || deep ? "xyz" : line ? "x" : "xy"); string dx = operand(i, 1).take(which), dy = operand(i, 2).take(which); if (line) { dx += " * " + scale + "x"; dy += " * " + scale + "x"; } else if (!cube) { dx += " * " + scale + which; dy += " * " + scale + which; } r = "textureGrad(" + name + ", " + at + ", " + dx + ", " + dy + ")"; }
         else r = "texture(" + name + ", " + at + ")";
         if (t.compare && !deep) return mask[1] ? "vec" + n((int)strlen(mask)) + "(" + r + ")" : r;               // 1 = the comparison is true, in every component
         if (general) return "converted(" + r + ", int(texture_scale[" + n(u) + "].w))." + mask; if (t.is_signed) r = "(" + r + " * 2.0 - 1.0)"; if (t.gamma) r = "from_srgb(" + r + ")"; return r + "." + mask;
@@ -518,7 +519,8 @@ struct FragmentTranslator {
         if (!error.empty()) { r.glsl = "#error " + error + "\n"; return r; }
         u32 control = s(0x1D60), used = results_used(); bool exact = control & 0x40; string end, declared; auto& regs = exact ? full : half; const char letter = exact ? 'r' : 'h';
         if (alpha_test()) { u32 f = s(0x308) & 7; static const char* const pass[] = { "", "<", "==", "<=", ">", "!=", ">=" }; regs[0] = true; if (general) end += string("if (!alpha_passes(") + letter + "0.w)) discard;\n"; else if (f == 2 || f == 5) end += string("if (") + (f == 2 ? "!" : "") + "alpha_equal(" + letter + "0.w)) discard;\n"; else end += f ? string("if (!(") + letter + "0.w " + pass[f] + " alpha_reference)) discard;\n" : "discard;\n"; r.discards = true; }
-        for (u32 t = 0; t < 4; t++) if (used >> t & 1) { u32 to = !general && s(0x220) == 2 ? 1 : t, reg = result_register(t); r.colours |= 1u << to; regs[reg] = true; declared += "layout(location = " + n(to) + ") out vec4 target" + n(to) + ";\n"; const char* curve = general && !exact ? "stored(" : !general && stores_curve(s) ? "to_srgb(" : ""; end += "target" + n(to) + " = " + curve + letter + n(reg) + (*curve ? ");\n" : ";\n"); }
+        for (u32 t = 0; t < 4; t++) if (used >> t & 1) { const u32 to = t, reg = result_register(t);      /* target B alone is bound as the first one (bind in rsx.cpp) */ r.colours |= 1u << to; regs[reg] = true; declared += "layout(location = " + n(to) + ") out vec4 target" + n(to) + ";\n"; const char* curve = general && !exact ? "stored(" : !general && stores_curve(s) ? "to_srgb(" : ""; end += "target" + n(to) + " = " + curve + letter + n(reg) + (*curve ? ");\n" : ";\n"); }
+        if (r.colours & 1 && (general ? scene_two_samples : into_light(s))) end += string(general ? "if ((modes & 0x10000u) != 0u) " : "") + "target0 = vec4(max(target0.rgb, vec3(0.0)), clamp(target0.a, 0.0, 1.0));\n";      // light_scene.inc: a target with floats in place of 8 bits. Colours may be brighter than white in it, but what blends must not leave its range
         if (control & 0xE) { r.writes_depth = true; full[1] = true; end += "gl_FragDepth = r1.z;\n"; }
         if (end.empty() && !kills) { r.glsl = "#version 450\n// a fragment program without any result\nvoid main() {}\n"; return r; }        // depth only passes: one shader for all of them
         string g = "#version 450\n"; if (kills) g += "#extension GL_EXT_demote_to_helper_invocation : require\n"; g += "// fragment program, constants at"; for (u16 p : places) g += " " + n(p); g += "\n";                        // in the text, so that programs with constants at other places do not count as equal
@@ -537,7 +539,7 @@ struct FragmentTranslator {
 u64 fragment_raw(const State& s, std::span<const TextureKind, kTextures> kinds) {
     ProgramText t(s); Hash h(2); u32 far_end = 0, units = 0, inputs = 0; bool relative = false;
     for (u32 slot = 0; slot < kLongest - 1;) { FragmentWords i; t.get(slot++, i.w); h.words(i.w); if (i.has_constant()) slot++; if (i.lookup()) units |= 1u << i.unit(); if (i.reads_input()) { inputs |= 1u << i.input(); relative |= i.w[3] >> 30 & 1; } far_end = std::max(far_end, farthest(i)); if ((i.end() || (i.op() == F_RET && i.bits(1, 18, 3) == 7)) && slot > far_end) break; }
-    h.add((u64)(s(0x1D60) & 0x4E) << 32 | (u64)stores_curve(s) << 63 | s(0x220), s(0x304) ? s(0x308) | 0x100000000 : 0); if (relative) inputs |= 0x3FF0;
+    h.add((u64)(s(0x1D60) & 0x4E) << 32 | (u64)stores_curve(s) << 63 | (u64)into_light(s) << 62 | s(0x220), s(0x304) ? s(0x308) | 0x100000000 : 0); if (relative) inputs |= 0x3FF0;
     if (inputs & 6) h.add(s(0x142C) != 0, s(0x368) == 0x1D00); if (inputs & 8) h.add(s(0x8CC)); if (inputs & 0x3FF0) { u64 control = 0; for (u32 a = 4; a < 14; a++) if (inputs >> a & 1) { u64 c = s(0xB40 + (a - 4) * 4); control |= ((c & 1) | (c & 0x10) << 12) << (a - 4); } h.add(control, s(0x1808) == 1 ? s(0x1EE8) : 0); }
     for (u32 u = 0; u < 16; u++) if (units >> u & 1) { const TextureKind& k = kinds[u]; h.add((u64)u << 32 | (u32)k.type << 8 | (u32)k.compare << 2 | (u32)k.is_signed << 1 | (u32)k.gamma); } return h.done();
 }
@@ -601,11 +603,12 @@ bool store_write(const string& name, const u64 key[2], const std::vector<u32>& w
 u64 vertex_key(const State& s) { return known_vertex.key(vertex_raw(s), 11, [&] { return VertexTranslator(s).run(); }); }
 u64 fragment_key(const State& s, std::span<const TextureKind, kTextures> k) { return known_fragment.key(fragment_raw(s, k), 12, [&] { return FragmentTranslator(s, k).run(); }); }
 // ---- general shaders, and programs without what their shaders depend on (gpu.h)
-bool curve_of(const State& s) { return stores_curve(s); }
+bool scene_two_samples = false, light_target = false;                 // the first: the game says so (game.cpp)
+u32 curve_of(const State& s) { return (u32)stores_curve(s) | (u32)into_light(s) << 16; }
 VertexShader general_vertex(const State& s) { return VertexTranslator(s, true).run(); }
 FragmentShader general_fragment(const State& s) { static const TextureKind none[kTextures]{}; return FragmentTranslator(s, none, true).run(); }
 void general_values(const State& s, std::span<const TextureKind, kTextures> k, VertexBlock& v, FragmentBlock& f) {
-    for (u32 i = 0; i < kAttributes; i++) v.attribute[i][3] = s(0x1740 + i * 4) & 0xFF; v.outputs_on = s(0x1FF4); f.alpha_function = s(0x304) ? s(0x308) & 7 : 7; f.modes = stores_curve(s) | ((s(0x208) & 31) < 11 || (s(0x208) & 31) > 13) << 1;
+    for (u32 i = 0; i < kAttributes; i++) v.attribute[i][3] = s(0x1740 + i * 4) & 0xFF; v.outputs_on = s(0x1FF4); f.alpha_function = s(0x304) ? s(0x308) & 7 : 7; f.modes = (into_light(s) ? 0x10000u : 0u) | stores_curve(s) | ((s(0x208) & 31) < 11 || (s(0x208) & 31) > 13) << 1;
     for (u32 a = 4; a < 14; a++) f.modes |= (s(0xB40 + (a - 4) * 4) & 1) << a; for (u32 i = 0; i < kTextures; i++) f.texture_scale[i][3] = (float)(k[i].gamma | k[i].is_signed << 1 | std::max(0, general_kind(k[i])) << 2);
 }
 bool general_fits(const FragmentShader& g, std::span<const TextureKind, kTextures> k) { for (u32 u = 0; u < kTextures; u++) if (g.textures >> u & 1) { int x = general_kind(k[u]); if (x < 0 || (x > 1 && g.flat_units >> u & 1)) return false; } return true; }

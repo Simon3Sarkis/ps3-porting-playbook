@@ -301,6 +301,59 @@ void DrawSpecks(ImDrawList* list, const Shape& s, const std::vector<ImVec2>& ins
   }
 }
 
+thread_local std::vector<PictureRef> pictures_here;
+
+// A piece of a picture on whole pixels, in white. `a0`, `a1`: how solid it is left and right.
+void Quad(ImDrawList* list, const PictureRef& p, float x0, float y0, float x1, float y1, float u0,
+          float v0, float u1, float v1, float a0 = 1.0f, float a1 = 1.0f) {
+  if (x1 <= x0 || y1 <= y0) {
+    return;
+  }
+  const int first = list->VtxBuffer.Size;
+  list->AddImage(p.id, ImVec2(x0, y0), ImVec2(x1, y1), ImVec2(u0 / p.width, v0 / p.height),
+                 ImVec2(u1 / p.width, v1 / p.height));
+  if (a0 < 1.0f || a1 < 1.0f) {
+    for (int i = first; i < list->VtxBuffer.Size; ++i) {
+      ImDrawVert& v = list->VtxBuffer[i];
+      v.col = IM_COL32(255, 255, 255, int((v.pos.x <= x0 ? a0 : a1) * 255.0f + 0.5f));
+    }
+  }
+}
+
+void DrawPicture(ImDrawList* list, const Shape& s, const Rect& r, float scale) {
+  if (s.picture < 0 || size_t(s.picture) >= pictures_here.size() || r.width() < 1.0f ||
+      r.height() < 1.0f) {
+    return;
+  }
+  const PictureRef& p = pictures_here[size_t(s.picture)];
+  if (s.crop) {
+    const float k = r.height() / (s.from_y1 - s.from_y0);
+    const float middle = (s.from_x0 + s.from_x1) * 0.5f, half = r.width() * 0.5f / k;
+    const float fade = std::min(std::round(s.fade * scale), std::floor(half));
+    const float u0 = middle - half, u1 = middle + half, ul = u0 + fade / k, ur = u1 - fade / k;
+    Quad(list, p, r.x0, r.y0, r.x0 + fade, r.y1, u0, s.from_y0, ul, s.from_y1, 0.0f, 1.0f);
+    Quad(list, p, r.x0 + fade, r.y0, r.x1 - fade, r.y1, ul, s.from_y0, ur, s.from_y1);
+    Quad(list, p, r.x1 - fade, r.y0, r.x1, r.y1, ur, s.from_y0, u1, s.from_y1, 1.0f, 0.0f);
+    return;
+  }
+  // Nine pieces; those without a size are left out by Quad.
+  const float height = s.from_y1 - s.from_y0;
+  float k = s.grain > 0.0f ? s.grain * scale : r.height() / height;
+  k = std::min({k, r.width() / std::max(1.0f, s.keep_left + s.keep_right),
+                r.height() / std::max(1.0f, s.keep_top + s.keep_bottom)});
+  const float x[4] = {r.x0, r.x0 + std::round(s.keep_left * k), r.x1 - std::round(s.keep_right * k),
+                      r.x1};
+  const float y[4] = {r.y0, r.y0 + std::round(s.keep_top * k), r.y1 - std::round(s.keep_bottom * k),
+                      r.y1};
+  const float u[4] = {s.from_x0, s.from_x0 + s.keep_left, s.from_x1 - s.keep_right, s.from_x1};
+  const float v[4] = {s.from_y0, s.from_y0 + s.keep_top, s.from_y1 - s.keep_bottom, s.from_y1};
+  for (int j = 0; j < 3; ++j) {
+    for (int i = 0; i < 3; ++i) {
+      Quad(list, p, x[i], y[j], x[i + 1], y[j + 1], u[i], v[j], u[i + 1], v[j + 1]);
+    }
+  }
+}
+
 void RectFill(ImDrawList* list, float x0, float y0, float x1, float y1) {
   if (x1 > x0 && y1 > y0) {
     list->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y1), IM_COL32_WHITE);
@@ -308,6 +361,10 @@ void RectFill(ImDrawList* list, float x0, float y0, float x1, float y1) {
 }
 
 }  // namespace
+
+void SetPictures(std::vector<PictureRef> pictures) {
+  pictures_here = std::move(pictures);
+}
 
 void DrawShapes(ImDrawList* list, const Shapes& shapes, const Rect& part, const Rect& window,
                 float scale) {
@@ -385,6 +442,9 @@ void DrawShapes(ImDrawList* list, const Shapes& shapes, const Rect& part, const 
         break;
       case Shape::Kind::kSpecks:
         DrawSpecks(list, s, points, scale);
+        break;
+      case Shape::Kind::kPicture:
+        DrawPicture(list, s, r, scale);
         break;
     }
     // Drawn in white: now the colours, keeping what the drawing made of the alpha.
@@ -735,6 +795,9 @@ void Painter::Draw(ImDrawList* list, const State& state, float presence) const {
   shapes(style.back, l.content);
   const int sliding = list->VtxBuffer.Size;
   shapes(style.column, l.column);
+  if (style.layout.title_in_panel) {
+    shapes(l.settings ? style.settings_panel : style.help_panel, l.panel);
+  }
   shapes(style.title_part, l.title);
   Rect title = l.title;
   title.x0 += style.layout.title_x * s;
@@ -753,22 +816,25 @@ void Painter::Draw(ImDrawList* list, const State& state, float presence) const {
     if (!box.visible) {
       return;
     }
-    const bool open = focused && state.in_settings();
+    const bool open = i == state.focused_row() && state.in_settings() && !focused;
     shapes(open ? style.row_open_part : focused ? style.row_focused_part : style.row_part, box.box);
     Row(list, box,
         open      ? style.row_open
         : focused ? style.row_focused
                   : style.row,
-        focused ? style.value_focused : value_look, style.restart, focused ? lit : quiet, false,
+        focused || open ? style.value_focused : value_look, style.restart, focused || open ? lit : quiet, false,
         false, rows[i].index, int(rows[i].choices.size()), style.layout.row_align, s);
   };
-  for (size_t i = 0; i < l.rows.size() && i < rows.size(); ++i) {
-    if (i != state.focused_row()) {
-      draw_row(i, false);
+  for (const bool lit : {false, true}) {
+    for (size_t i = 0; i < l.rows.size() && i < rows.size(); ++i) {
+      if (state.row_lit(i) == lit && (lit || i != state.focused_row() || !state.in_settings())) {
+        draw_row(i, lit);
+      }
     }
-  }
-  if (state.focused_row() < std::min(l.rows.size(), rows.size())) {
-    draw_row(state.focused_row(), true);
+    if (!lit && state.in_settings() && !state.row_lit(state.focused_row()) &&
+        state.focused_row() < std::min(l.rows.size(), rows.size())) {
+      draw_row(state.focused_row(), false);  // the open one: its light lies over its neighbours
+    }
   }
   auto scroll_bar = [&](const Rect& track, const Rect& thumb) {
     if (track.width() > 0.0f) {
@@ -793,12 +859,15 @@ void Painter::Draw(ImDrawList* list, const State& state, float presence) const {
   };
 
   if (l.settings) {
-    shapes(style.settings_panel, l.panel);
+    if (!style.layout.title_in_panel) {
+      shapes(style.settings_panel, l.panel);
+    }
     shapes(style.tabs_part, l.tabs_bar);
     for (size_t i = 0; i < l.tabs.size(); ++i) {
       const bool open = i == state.tab();
       shapes(open ? style.tab_open_part : style.tab_part, l.tabs[i]);
-      Line(list, l.tabs[i], l.tab_texts[i], open ? style.tab_open : style.tab, Align::kCenter, s);
+      Line(list, l.tabs[i], l.tab_texts[i], open || state.tab_lit(i) ? style.tab_open : style.tab,
+           Align::kCenter, s);
     }
     const auto& page = state.pages()[state.tab()].rows;
     auto draw_setting = [&](size_t i, bool focused) {
@@ -821,19 +890,20 @@ void Painter::Draw(ImDrawList* list, const State& state, float presence) const {
           state.Changed(page[i]), page[i].index, grey ? 1 : int(page[i].choices.size()),
           Align::kLeft, s);
     };
-    for (size_t i = 0; i < l.settings_rows.size() && i < page.size(); ++i) {
-      if (!state.in_settings() || i != state.focused_setting()) {
-        draw_setting(i, false);
+    for (const bool lit : {false, true}) {
+      for (size_t i = 0; i < l.settings_rows.size() && i < page.size(); ++i) {
+        if (state.setting_lit(i) == lit) {
+          draw_setting(i, lit);
+        }
       }
-    }
-    if (state.in_settings() && state.focused_setting() < page.size()) {
-      draw_setting(state.focused_setting(), true);
     }
     scroll_bar(l.list_track, l.list_thumb);
     shapes(style.settings_help, l.settings_help);
     paragraph(l.help, l.help_text, style.help, Align::kLeft);
   } else if (l.panel.width() > 0.0f) {
-    shapes(style.help_panel, l.panel);
+    if (!style.layout.title_in_panel) {
+      shapes(style.help_panel, l.panel);
+    }
     Line(list, l.help_title, l.help_title_text, style.panel_title, Align::kLeft, s);
     paragraph(l.help, l.help_text, style.help, Align::kLeft);
   }
@@ -844,7 +914,7 @@ void Painter::Draw(ImDrawList* list, const State& state, float presence) const {
     Line(list, l.box_title, l.box_title_text, style.box_title, Align::kCenter, s);
     paragraph(l.box_text_area, l.box_text, style.box_text, Align::kCenter);
     for (int i = 0; i < 2; ++i) {
-      const bool focused = i == state.focused_button();
+      const bool focused = state.button_lit(i);
       const Rect& r = l.buttons[size_t(i)];
       shapes(focused ? style.button_focused_part : style.button_part, r);
       const TextLook& look = focused ? style.button_focused : style.button;

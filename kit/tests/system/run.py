@@ -4,7 +4,7 @@ import os, re, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools')); import where; K = where.enter(); SRC = where.sources(K); TEST = where.Both(os.environ.get('TMX_TESTS', 'tests/system'), K / 'tests/system');      # the kit's tests and the game's
-O = Path(os.environ.get('TMX_TEST_OUT', 'build/tests/system')); O.mkdir(parents=True, exist_ok=True); os.environ.update({k: '0' for k in ('SDL_JOYSTICK_HIDAPI', 'SDL_XINPUT_ENABLED', 'SDL_JOYSTICK_RAWINPUT', 'SDL_JOYSTICK_DIRECTINPUT', 'SDL_JOYSTICK_WGI', 'SDL_JOYSTICK_GAMEINPUT')}); os.environ['TMX_NULL_GPU'] = '1'   # nothing is drawn here: tests/gpu does that
+O = Path(os.environ.get('TMX_TEST_OUT', 'build/tests/system')); O.mkdir(parents=True, exist_ok=True); isinstance(where.SHADER_TOOLS, Path) and os.environ.setdefault('TMX_SHADERC', str(where.SHADER_TOOLS / 'libshaderc_shared.dll')); os.environ.update({k: '0' for k in ('SDL_JOYSTICK_HIDAPI', 'SDL_XINPUT_ENABLED', 'SDL_JOYSTICK_RAWINPUT', 'SDL_JOYSTICK_DIRECTINPUT', 'SDL_JOYSTICK_WGI', 'SDL_JOYSTICK_GAMEINPUT')}); os.environ['TMX_NULL_GPU'] = '1'   # nothing is drawn here: tests/gpu does that
 SDL = os.environ.get('TMX_SDL', f'{K.as_posix()}/launcher/third_party/sdl3')
 CL = where.CLANG_CL
 FLAGS = '-nologo -std:c++20 -O2 -EHsc -arch:AVX2 -clang:-frounding-math -D_CRT_SECURE_NO_WARNINGS -Wno-unused-lambda-capture -Wno-c++11-narrowing -Wno-deprecated-volatile -Wno-unused-value'.split() + [f'-I{SDL}/include', f'-I{K}/runtime/include', f'-I{K}/third_party', f'-I{K}/third_party/fsr3/made', '-Ibuild/made', '-I.']

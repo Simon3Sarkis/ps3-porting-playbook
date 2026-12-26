@@ -79,7 +79,7 @@ class Program:
         s.closely = hashlib.sha1(b).hexdigest() in CLOSELY and os.environ.get('TMX_SPU_CLOSELY') != '0'
         s.whole = {a: h for (image, sha, a), h in FUNCTIONS.items() if image == p['image'] and hashlib.sha1(b).hexdigest() == sha}
         if s.kind == 0:
-            sh = section_ranges(b) if p['kind'] == 'elf' else None; s.entry = p['entry']; s.pic = p['kind'] == 'module' and p['loads'][0]['at'] < 0x200 and struct.unpack_from('>I', b, 24)[0] < 0x2000      # a module linked for the very beginning is a piece that other SPU code loads wherever it has room; with much empty memory (+18) it is a whole program for an SPU of its own
+            sh = section_ranges(b) if p['kind'] == 'elf' else None; s.entry = p['entry']; s.pic = p.get('anywhere', False) or p['kind'] == 'module' and p['loads'][0]['at'] < 0x200 and struct.unpack_from('>I', b, 24)[0] < 0x2000      # a module linked for the very beginning is a piece that other SPU code loads wherever it has room; with much empty memory (+18) it is a whole program for an SPU of its own
             for l in p['loads']:
                 x = b[l['file']:l['file'] + l['bytes']]; data.append((l['at'], x))
                 for k in range(0, len(x) & ~3, 4):
@@ -96,12 +96,16 @@ class Program:
             s.mem[a] = new; s.repairs.append((next((l['file'] + a - l['at'] for l in p.get('loads', []) if l['at'] <= a < l['at'] + l['bytes']), a - (0xA00 if s.kind == 2 else 0)), old, new))
         s.ins = {a: decode(w) for a, w in s.mem.items()}; s.lo, s.hi = min(s.mem), max(s.mem) + 4; s.data = data
         s.code = set(); s.heads = set(); s.calls = {s.entry}; s.enter = {s.entry}
+        for a in p.get('entries', ()):
+            if a in s.ins: s.calls.add(a); s.enter.add(a); s.follow(a)
         s.follow(s.entry); s.discover()
         for a in s.whole:
             if a not in s.code: sys.exit(f"{p['image']} has no function at {a:X}")
             s.calls.add(a); s.enter.add(a); s.heads.add(a)   # a function that has a native version is never built into another
         for image, sha, a in ALSO:
-            if image == p['image'] and hashlib.sha1(b).hexdigest() == sha: s.enter.add(a); s.heads.add(a)
+            if image == p['image'] and hashlib.sha1(b).hexdigest() == sha:
+                if a in s.ins and a not in s.code: s.follow(a); s.discover()      # nobody was seen going there: that is why it was named
+                s.enter.add(a); s.heads.add(a)
 
     def sound(s, start):  # follows a guess without keeping it: real code never runs into something undecodable
         seen = set(); todo = [start]

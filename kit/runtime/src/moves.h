@@ -18,6 +18,7 @@ struct MoveCamera { float now[4][4], was[4][4]; bool both; };         // both: t
 const std::vector<Moved>& moves_found(MoveCamera&);                    // the scene is over: what moved in it. All that moves_found and the functions below give is good until moves_picture()
 const Again& moves_again(u32); const u16* moves_slots(); const float (*moves_values())[4];
 bool moves_inverse(const float (&)[4][4], double (&to)[4][4]); extern float moves_lens[4][4]; extern bool moves_seen;      // moves_lens: the matrix from the eye's space to the screen, if a program of this picture used one (constants 12 to 15): moves_seen
+void moves_forget();                                                  // before the programs go (pipes_stop): a thread may still be making something of them, and what was made is given back. It was done after them, and a game that had upscaled fell over now and then while it was ending
 void moves_seen_first(VertexPart*);                                     // this program draws something in the scene for the first time (up_scene.inc): what it takes to draw its movement is made beside the game
 void moves_picture();                                                 // a picture is over
 }

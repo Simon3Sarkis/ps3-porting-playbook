@@ -259,7 +259,7 @@ static bool depth_alone(const State& s, bool depth, bool colour) { return depth 
 static bool targets(Chip& c, const State& s, bool depth, bool colour, u32 anew = 0) {   // colour: something of the first target can be written. depth: this draw looks at it. Once it is there it stays until the target changes, so that a pass is not cut into pieces
     const bool alone = depth_alone(s, depth, colour); if (!(c.dirty & TARGETS) && (c.with_depth || !depth) && alone == c.depth_alone) return c.have_targets; c.depth_alone = alone; c.with_depth = depth || (c.with_depth && !(c.dirty & TARGETS)); c.dirty &= ~TARGETS;
     Bound n{}; bool ok = bind_targets(s, n, alone ? 16 : 15 | (c.with_depth ? 16 : 0), anew) && (n.depth || n.colour[0] || n.colour[1] || n.colour[2] || n.colour[3]); if (ok && !n.colour[0] && n.colour[1] && s(0x220) == 2) { n.colour[0] = n.colour[1]; n.colour[1] = nullptr; n.colours = 1; }     // only target B: the program's first output goes there
-    if (!c.have_targets || !ok || !same(n, c.bound)) { leave_pass(c); c.touched = false; c.unit_bound = 0; } c.bound = n; c.dirty |= STATE; c.unit_apart = 0; c.have_targets = ok; if (!ok) { ONCE("rsx: no surface to draw on (target %X, format %X)", s(0x220), s(0x208)); return false; }
+    if (!c.have_targets || !ok || !same(n, c.bound)) { leave_pass(c); c.touched = false; c.unit_bound = 0; } c.bound = n; c.dirty |= STATE; c.unit_apart = 0; c.have_targets = ok; if (const bool l = ok && light_is_side(n.colour[0]); l != light_target) { light_target = l; c.dirty |= FRAGMENT; c.values_old = true; } if (!ok) { ONCE("rsx: no surface to draw on (target %X, format %X)", s(0x220), s(0x208)); return false; }
     render_scale(c.bound, c.scale[0], c.scale[1]); u32 rows = ((s(0x204) >> 16) + (s(0x204) & 0xFFFF)) * (s(0x208) >> 12 & 15 ? 2 : 1), t = s(0x220); static const u32 where[kTargets + 1][3] = { { 0x194, 0x210, 0x20C }, { 0x18C, 0x218, 0x21C }, { 0x1B4, 0x288, 0x280 }, { 0x1B8, 0x28C, 0x284 }, { 0x198, 0x214, 0x22C } };
     for (u32 i = 0; i <= kTargets; i++) { bool on = i == kTargets ? n.depth != nullptr : i == 0 ? t == 1 || t >> 4 : i == 1 ? t == 2 || t >> 4 : t >> 4 && t >> (i - 1) & 1 && (i < 3 || t >> 3 & 1); u32 at = s(where[i][1]); c.range[i] = { space_of(s(where[i][0])), at, on ? at + (s(where[i][2]) & 0xFFFF) * rows : at }; } return true;
 }
@@ -343,7 +343,7 @@ static void fill_vertex(Chip& c, const State& s) {
 static u32 fill_fragment(Chip& c, const State& s) {                   // returns the number of constants
     FragmentBlock& f = c.fblock; u32 n = (u32)std::min<size_t>(c.fs->info.constants.size(), 512); if (n) fragment_constants(s, c.fs->info, f.constants); float sx = c.scale[0], sy = c.scale[1];
     if (c.values_old) {                                               // what depends on units and on the registers behind the programs' numbers only
-        c.values_old = false; for (u32 i = 0; i < kTextures; i++) { const Unit& u = c.unit[i]; bool raw = u.on && u.info.unnormalised; f.texture_scale[i][0] = raw && u.info.width ? 1.0f / u.info.width : 1; f.texture_scale[i][1] = raw && u.info.height ? 1.0f / u.info.height : 1; f.texture_scale[i][2] = u.kind.compare; f.texture_scale[i][3] = 1; }
+        c.values_old = false; for (u32 i = 0; i < kTextures; i++) { const Unit& u = c.unit[i]; bool raw = u.on && u.info.unnormalised; f.texture_scale[i][0] = raw && u.info.width ? 1.0f / u.info.width : 1; f.texture_scale[i][1] = raw && u.info.height ? 1.0f / u.info.height : 1; f.texture_scale[i][2] = u.kind.type != VK_IMAGE_VIEW_TYPE_3D ? (float)u.kind.compare : raw && u.info.depth ? 1.0f / u.info.depth : 1; f.texture_scale[i][3] = 1; }
         general_values(s, std::span<const TextureKind, kTextures>(c.kinds), c.vblock, f); for (u32 a = 0; a < kAttributes; a++) c.formats[a] = c.vblock.attribute[a][3];
     }
     for (u32 a = 0; a < kAttributes; a++) c.vblock.attribute[a][3] = c.formats[a];
@@ -367,6 +367,12 @@ static void light_too(Chip& c, State& s, u32 used) {
     }
     leave_pass(c); hdr_filtered(made); c.new_pictures = true; c.unit_bound = 0; c.dirty |= TARGETS | STATE;
 }
+// The draw has taken the finished scene on (light_scene.inc): the same draw once more, for its light above white. Before after_drawing, which may already hand the scene to an upscaler
+static void scene_light_too(Chip& c, State& s, u32 used) {
+    Image* target = nullptr; VkDescriptorImageInfo light{}; int step = 0; u32 which = 0; for (u32 m = used & 0xFFFF; m && !step; m &= m - 1) { which = (u32)std::countr_zero(m); step = light_step(c.bound, c.unit[which].image.imageView, target, light); } if (!step) return; const bool other = light.imageView != VK_NULL_HANDLE;
+    const VkImageView scene = c.unit[which].image.imageView; const Bound was = c.bound; const u32 what = c.what; leave_pass(c); c.bound.colour[0] = target; if (other) for (u32 m = used & 0xFFFF; m; m &= m - 1) if (VkDescriptorImageInfo& u = c.unit[std::countr_zero(m)].image; u.imageView == scene) { u.imageView = light.imageView; u.imageLayout = light.imageLayout; }
+    c.new_pictures = true; c.dirty |= STATE; const bool made = draw(c, s, true); leave_pass(c); c.bound = was; c.what = what; light_stepped(step, c.bound, made); c.new_pictures = true; c.unit_bound = 0; c.dirty |= TARGETS | STATE;
+}
 static bool draw(Chip& c, State& s, bool again) {
     static const bool test = getenv("TMX_SLOW_DRAW") || getenv("TMX_SKIP_DRAW"); if (test) { bool skip = false; draw_test(skip); if (skip) { chip_stats.draws++; return true; } }
     if (c.parts.empty() && c.inline_data.empty() && c.inline_indices.empty()) return false; chip_stats.draws++; if (c.condition == Chip::NEVER) { chip_stats.skipped++; return false; }
@@ -374,7 +380,7 @@ static bool draw(Chip& c, State& s, bool again) {
     const bool shelf = shelf_begin(); c.geo.find = shelf ? shelf_find : nullptr; c.geo.narrow = !shelf;
     if (!geometry(s, c.primitive, c.indexed, c.parts, c.inline_data, c.inline_indices, c.geo)) { ONCE("rsx: vertices of a draw (primitive %u) cannot be read", c.primitive); chip_stats.lost++; return false; } if (!c.geo.count) { chip_stats.empty++; return false; }
     for (auto& p : c.geo.pieces) if (!s.memory->at(p.space, p.offset, 1) || (p.bytes && !s.memory->at(p.space, p.offset + p.bytes - 1, 1))) ONCE("rsx: vertices (attributes %X) lie at %X (%X bytes) of %s, where not everywhere is memory: what is missing is read as zero", p.attributes, p.offset, p.bytes, p.space ? "main memory" : "graphics memory");
-    u32 used = units_used(c); textures(c, s, used); if (s(0x17CC) & 1) room_for_query(c);
+    u32 used = units_used(c); textures(c, s, used); if (scene_two_samples && !again && light_due(c.bound.colour[0])) { bool glow = false; for (u32 m = used & 0xFFFF; m; m &= m - 1) glow |= light_glow(c.unit[std::countr_zero(m)].image.imageView); if (!glow) { leave_pass(c); light_finish(); c.new_pictures = true; c.unit_bound = 0; c.dirty |= TARGETS | STATE; } } if (s(0x17CC) & 1) room_for_query(c);
     fill_vertex(c, s); u32 n = fill_fragment(c, s); constexpr u32 tail = sizeof(FragmentBlock) - sizeof(FragmentBlock::constants), at_tail = sizeof(FragmentBlock::constants);
 
     // Memory: the vertices, indices and blocks of this draw in one piece. A block that did not change since the last draw stays where it is, unless room() had to begin new commands.
@@ -418,7 +424,7 @@ static bool draw(Chip& c, State& s, bool again) {
     { if (!c.vs->place.known) vertex_place(s, c.vs->place); if (!c.vs->way_asked) moves_seen_first(c.vs); scene_depth = c.bound.depth; for (u32 i = 0; i < 4; i++) { scene_view[i] = c.vblock.clip_scale[i]; scene_view[i + 4] = c.vblock.clip_offset[i]; } scene_view[4] -= shifted(c, 0); scene_view[5] -= shifted(c, 1);
         moves_note(s, c.vs->place, c.vertex_now, c.vs->info.attributes, c.indexed, c.parts, { c.vs, r.buffer, c.sent_index_buffer, c.offsets[0], (u32)c.geo.topology, c.sent.cull, c.sent.front, c.geo.count, (u32)((c.geo.ready ? c.geo.got.at : index_at) / (c.geo.as_shorts ? 2 : 4)), c.geo.as_shorts ? -(s32)c.geo.lowest : 0, (u8)c.geo.as_shorts, c.geo.indexed, c.geo.restart }); }
     if (c.condition == Chip::ASK) c.end_condition(b);
-    if (again) return true; after_drawing(c, c.what, c.sent.scissor); if (chip_watch) chip_watch(0, c.bound); if (hdr::active) light_too(c, s, used); return true;
+    if (again) return true; if (scene_two_samples && !light_target) scene_light_too(c, s, used); after_drawing(c, c.what, c.sent.scissor); if (chip_watch) chip_watch(0, c.bound); if (hdr::active) light_too(c, s, used); return true;
 }
 
 // ---- clears
@@ -518,7 +524,7 @@ static void draw_single(Chip& c, State& s) {
     memcpy(was, format, sizeof was); for (u32 a = 0; a < kAttributes; a++) format[a] = varies >> a & 1 ? 16 << 8 | 4 << 4 | 2 : 2; c.dirty |= VERTEX; c.parts.clear(); c.inline_indices.clear(); c.indexed = false; draw(c, s); memcpy(format, was, sizeof was); c.dirty |= VERTEX;
 }
 static void answers_end(); void chip_stop() {                                                    // before device_stop
-    if (!chip) return; Chip& c = *chip; render_end(); submit(); before_render_end = nullptr; answers_end(); pictures_out(); vkDeviceWaitIdle(device.device); if (game.card_stop) game.card_stop(); pipes_stop(); VkDevice d = device.device;
+    if (!chip) return; Chip& c = *chip; render_end(); submit(); before_render_end = nullptr; answers_end(); pictures_out(); vkDeviceWaitIdle(device.device); if (game.card_stop) game.card_stop(); moves_forget(); pipes_stop(); VkDevice d = device.device;
     vkDestroyQueryPool(d, c.queries, nullptr); for (VkImageView v : c.none_view) vkDestroyImageView(d, v, nullptr); for (VkImage i : c.none_image) vkDestroyImage(d, i, nullptr); for (VkDeviceMemory m : c.none_memory) vkFreeMemory(d, m, nullptr); for (auto& p : c.pools) vkDestroyDescriptorPool(d, p.pool, nullptr); vkDestroySampler(d, c.none_sampler, nullptr); vkDestroyBuffer(d, c.condition_buffer, nullptr); vkFreeMemory(d, c.condition_memory, nullptr); delete chip; chip = nullptr;
 }
 static bool holds(const State& s, u32 method, u32 value) {             // writing it changes nothing. 0x1EFC only says which constants come next

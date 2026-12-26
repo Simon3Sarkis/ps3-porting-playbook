@@ -818,6 +818,12 @@ bool State::KeyDown(VirtualKey key, bool repeat, bool alt, double now) {
   if (!Takes()) {
     return false;
   }
+  // A question with no answer lit, because the pointer is beside both: the first key only lights one.
+  const bool blind = pointing_ && box_ != Box::kNone && !button_lit(0) && !button_lit(1);
+  pointing_ = false;
+  if (blind && key == VirtualKey::kReturn) {
+    return true;
+  }
   if (capturing_) {
     if (repeat) {
       return false;
@@ -942,6 +948,7 @@ bool State::Pad(const PauseMenuPad& pad, double now) {
     }
     return false;
   }
+  pointing_ = false;
   // One thing at a time: what leaves the menu first.
   if ((pressed & kPadStart) && !(bits & kPadRb)) {  // RB + START is the SDK's menu chord
     Start(now);
@@ -1083,6 +1090,9 @@ bool State::PointerMove(float x, float y, bool real) {
     return false;
   }
   const Hit hit = HitAt(x, y);
+  const bool other = !pointing_ || pointed_ != hit;
+  pointing_ = true;
+  pointed_ = hit;
   switch (hit.kind) {
     case HitKind::kRow:
     case HitKind::kRowLeft:
@@ -1090,7 +1100,7 @@ bool State::PointerMove(float x, float y, bool real) {
     case HitKind::kRowRight:
       // With the settings page open a pointer crossing the rows must not leave it.
       if (in_settings_ || row_ == hit.index) {
-        return false;
+        return other;
       }
       row_ = hit.index;
       if (shows_settings() && pages_.empty()) {
@@ -1102,18 +1112,18 @@ bool State::PointerMove(float x, float y, bool real) {
     case HitKind::kSettingValue:
     case HitKind::kSettingRight:
       if (!in_settings_ || setting_ == hit.index) {
-        return false;
+        return other;
       }
       setting_ = hit.index;
       return true;
     case HitKind::kButton:
       if (button_ == int(hit.index)) {
-        return false;
+        return other;
       }
       button_ = int(hit.index);
       return true;
     default:
-      return false;
+      return other;
   }
 }
 
@@ -1476,9 +1486,14 @@ void State::UpdateLayout(float width, float height, const TextMeasure& measure) 
     l.title.x1 = l.column.x1;
   }
   const float panel_x = l.column.x1 + std::min(d.panel_gap, units * 0.035f) * s;
-  l.panel = Rounded(panel_x, d.panel_top * s, std::min(right, panel_x + d.panel_width * s),
+  const float panel_end = right - std::min(d.panel_right, units * 0.035f) * s;
+  l.panel = Rounded(panel_x, d.panel_top * s, std::min(panel_end, panel_x + d.panel_width * s),
                     l.footer.y0 - 24.0f * s);
   l.settings = shows_settings() && !pages_.empty();
+  if (d.title_in_panel) {
+    l.title.x0 = Round(l.panel.x0 + d.panel_padding * s);
+    l.title.x1 = Round(l.panel.x1 - d.panel_padding * s);
+  }
   l.title_text =
       FitLine(measure, Cased(texts_.title), style_.title.size * s, l.title.width() - d.title_x * s);
   LayoutRows(measure);
@@ -1563,7 +1578,9 @@ void State::LayoutHelp(const TextMeasure& measure) {
   const auto& d = style_.layout;
   const float s = l.scale;
   if (row_ >= rows_.size() || rows_[row_].help.empty()) {
-    l.panel = {};
+    if (!d.title_in_panel) {
+      l.panel = {};
+    }
     return;
   }
   const float padding = d.panel_padding * s;
@@ -1576,7 +1593,9 @@ void State::LayoutHelp(const TextMeasure& measure) {
   l.help_text = FitText(measure, help, text, x1 - x0, l.panel.y1 - padding - top);
   l.help = Rounded(x0, top, x1, top + l.help_text.height);
   // Room for two lines, so the panel doesn't jump from row to row.
-  l.panel.y1 = Round(std::max(l.help.y1, top + text * (1.0f + kLineStep)) + padding);
+  if (!d.title_in_panel) {
+    l.panel.y1 = Round(std::max(l.help.y1, top + text * (1.0f + kLineStep)) + padding);
+  }
 }
 
 void State::LayoutSettings(const TextMeasure& measure) {
@@ -1604,7 +1623,7 @@ void State::LayoutSettings(const TextMeasure& measure) {
     const float w = widths[i] * shrink;
     l.tabs.push_back(Rounded(x, l.tabs_bar.y0, x + w + 2.0f * pad, l.tabs_bar.y1));
     // The measured width is the text's own: leave a hair for rounding.
-    l.tab_texts.push_back(FitLine(measure, Cased(pages_[i].title), size, w + 1.0f, 0.7f));
+    l.tab_texts.push_back(FitLine(measure, Cased(pages_[i].title), size, w + 1.0f, 0.6f));
     x += w + 2.0f * pad + gap;
   }
 

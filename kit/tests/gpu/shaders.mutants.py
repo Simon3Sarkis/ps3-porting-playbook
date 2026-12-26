@@ -43,7 +43,7 @@
  ('shaders.cpp', 'pass[] = { "", "<", "==", "<=", ">", "!=", ">=" }; regs', 'pass[] = { "", ">", "==", ">=", "<", "!=", "<=" }; regs', 'steps | keys'),
  ('shaders.cpp', 'target ? target * 2 + 2 : 0', 'target * 2', 'steps | keys'),
  ('shaders.cpp', 'target ? target + 1 : 0', 'target', 'steps | keys'),
- ('shaders.cpp', 'u32 to = !general && s(0x220) == 2 ? 1 : t', 'u32 to = t', 'steps | keys'),
+ ('shaders.cpp', 'const u32 to = t, reg', 'const u32 to = !general && s(0x220) == 2 ? 1 : t, reg', 'steps | keys'),
  ('shaders.cpp', 'gl_FragDepth = r1.z', 'gl_FragDepth = r1.x', 'steps | keys'),
  ('shaders.cpp', '".xy, 0.0, 1.0)" : "from" + n(a + 1)', '"" : "from" + n(a + 1)', 'steps | keys'),
  ('shaders.cpp', 'return control & 1 ? ', 'return control & 2 ? ', 'steps | keys'),

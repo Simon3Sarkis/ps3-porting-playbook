@@ -6,9 +6,10 @@
 //
 //   --data FOLDER      the installation's data folder, else data beside the program
 // For tests: --hidden (no window is shown), --language english|french|spanish, --screen DPI,WIDTH,HEIGHT (a pretended screen and the room on it), --log FILE, --snap FOLDER (alone: a picture of every page and question, then the end), --script "STEP; STEP; ..."
-//   snap NAME | say (what is shown, into the log) | rows (all rows and values, into the log) | page NUMBER | row KEY left/right/value/focus | press ROW (settings save defaults close) | answer 0/1 | prompt NUMBER | key NAME ("Down arrow*3") | wheel N | pad BITS | wait MS | look | size W,H | close
+//   snap NAME | say (what is shown, into the log) | rows (all rows and values, into the log) | page NUMBER | row KEY left/right/value/focus | press ROW (settings save defaults close) | answer 0/1 | prompt NUMBER | key NAME ("Down arrow*3") | wheel N | point X,Y (the pointer, without a click) | pad BITS | wait MS | look | size W,H | close
 //   Clicks go through the window's own mouse messages, to the middle of what was drawn last.
 #include "game.h"
+#include "../overlay/look_pictures.h"
 #include "../overlay/style.h"
 #include "../overlay/world.h"
 #include "../src/options.h"
@@ -18,6 +19,7 @@
 #include "../src/where.h"
 #include "../../runtime/src/input.h"
 #include "../../runtime/src/menu_texts.h"
+#include "../../runtime/src/sound_device.h"
 #include <cstdio>
 #include <windows.h>
 #include <windowsx.h>
@@ -78,6 +80,13 @@ static rex::ui::PauseMenuTexts texts() {
     rex::ui::PauseMenuTexts t; t.title = string(game.name) + " Configuration"; t.apply_title = "Save the changes?"; t.apply_text = "Do you want to save the changes?"; t.apply_yes = "Yes"; t.discard = "No"; t.apply = "Save"; t.resume = "Close"; t.defaults = "Page to default"; for (auto* s : { &t.yes, &t.no, &t.apply_title, &t.apply_text, &t.apply, &t.apply_yes, &t.discard, &t.press_key, &t.no_key, &t.select, &t.back, &t.resume, &t.change, &t.page, &t.defaults, &t.cancel, &t.clear }) *s = tr(*s); return t;
 }
 static HWND window; static bool dirty = true;
+static HCURSOR arrow() {                                              // the game's own pointer, as in its menus
+#ifdef TMX_OWN_CURSOR
+    return ui::menu_cursor((float)MulDiv(30, args.dpi || !window ? std::max(args.dpi, 96) : (int)GetDpiForWindow(window), 96), GetKeyState(VK_LBUTTON) < 0);
+#else
+    return LoadCursorW(nullptr, (LPCWSTR)IDC_ARROW);
+#endif
+}
 static std::vector<PauseMenuRow> column() {
     std::vector<PauseMenuRow> r(4); auto put = [&](size_t i, const char* id, const char* label, const char* help, PauseMenuRow::Place p, std::function<void()> f) { r[i].id = id; r[i].label = tr(label); r[i].help = tr(help); r[i].place = p; r[i].action = std::move(f); }; using P = PauseMenuRow::Place;
     put(1, "save", "Save", "Writes the changes into the settings of the game.", P::kLeave, [] { save(); }); put(2, "defaults", "Restore defaults", "Sets everything on all pages back to what suits this PC, for example when a setting has broken the picture. Nothing is written before you save.", P::kLeave, [] { pc::defaults(); note = "The defaults are set. Save to keep them."; });
@@ -93,18 +102,29 @@ static void act() {                                                   // after e
 }
 
 // ---- drawing
+static look::FromGame theirs;                                         // pictures and letters from the player's copy, for a look that wants them (overlay/look_pictures.h)
+#ifdef TMX_LOOK_WINDOW                                                // the game's look.h has a shape of its own for this window: kWindowWidth, kWindowHeight, kNoteGap, kNoteSize, make_window_style(are the pictures there?)
+constexpr int kWide = ui::kWindowWidth, kHigh = ui::kWindowHeight; constexpr float kGap = ui::kNoteGap, kSize = ui::kNoteSize;
+static rex::ui::PauseMenuStyle look_of_window() { return ui::make_window_style(theirs.there()); }
+#else
+constexpr int kWide = 1240, kHigh = 820; constexpr float kGap = 14, kSize = 25;
 static rex::ui::PauseMenuStyle look_of_window() {                     // the menu's look, with room for the line that says how things stand, on a ground of its own instead of a game
     auto s = ui::make_pause_style(); s.layout.title_top = 40; s.layout.rows_top = 236; s.layout.panel_top = 206; s.layout.margin = std::min(s.layout.margin, 60.0f); s.layout.column_width = 400; s.layout.setting_height = 50; s.layout.help_height = 100; return s;
 }
+#endif
 struct Canvas : ui::World {
-    Painter painter; float font_scale = 0; string title = ui::resource(ID_FONT_TITLE); ~Canvas() { ImGui::SetCurrentContext(c); painter.Release(); }
+    Painter painter; float font_scale = 0; string title = theirs.font.empty() ? ui::resource(ID_FONT_TITLE) : theirs.font; std::vector<std::unique_ptr<ui::Texture>> pictures;
+    Canvas() : World(theirs.font) {
+        std::vector<PictureRef> r; for (auto& i : theirs.images) { ui::Picture p; p.width = i.width; p.height = i.height; p.px = std::move(i.px); pictures.push_back(std::make_unique<ui::Texture>(std::move(p))); r.push_back({ pictures.back()->id(), (float)i.width, (float)i.height }); } SetPictures(std::move(r));
+    }
+    ~Canvas() { ImGui::SetCurrentContext(c); SetPictures({}); painter.Release(); }
     void paint(int w, int h) {
         w = std::max(w, 64); h = std::max(h, 64); begin(w, h); const float scale = ScaleFor((float)w, (float)h); if (scale != font_scale && !title.empty()) { rex::ui::perf_overlay::Font f; f.name = "Anton"; f.ttf.assign(title.begin(), title.end()); painter.SetGameFont(MakeFontSizes(f, menu->style(), scale)); font_scale = scale; }
         painter.SetPlainFonts(plain, strong); painter.Prepare(&drawer); menu->UpdateLayout((float)w, (float)h, painter); auto* list = ImGui::GetBackgroundDrawList(); painter.Draw(list, *menu, 1);
-        if (const string t = status(); !t.empty()) {                  // between the title and the rows; smaller, then in two lines, when it is long
-            const Layout& l = menu->layout(); const float room = l.title.width(), y = l.title.y1 + 14 * scale; float size = 25 * scale; const float wide = strong->CalcTextSizeA(size, FLT_MAX, 0, t.c_str()).x; if (wide > room) size = std::max(size * room / wide * 0.99f, 19 * scale); const ImU32 colour = running || !readable || damaged ? IM_COL32(255, 176, 96, 255) : IM_COL32(242, 236, 226, 255);
+        if (const string t = rex::ui::overlay_text::Upper(status(), menu->style().uppercase_help); !t.empty()) {                  // between the title and the rows; smaller, then in two lines, when it is long
+            const Layout& l = menu->layout(); const float room = l.title.width(), y = l.title.y1 + kGap * scale; float size = kSize * scale; const float wide = strong->CalcTextSizeA(size, FLT_MAX, 0, t.c_str()).x; if (wide > room) size = std::max(size * room / wide * 0.99f, 19 * scale); const ImU32 colour = running || !readable || damaged ? IM_COL32(255, 176, 96, 255) : ui::kNote;
             if (!menu->layout().box_up) list->AddText(strong, size, { l.title.x0, y }, colour, t.c_str(), nullptr, room); }
-        finish(0xFF120C0B);
+        finish(ui::kGround);
     }
 }; static Canvas* canvas;
 static void paint_now() { if (!dirty || !window) return; RECT r; GetClientRect(window, &r); canvas->paint(r.right, r.bottom); dirty = false; }
@@ -115,7 +135,7 @@ static void pads() {                                                  // the con
     if (GetForegroundWindow() != window && !args.hidden) { menu->ReleaseInput(); return; } input::Pad p; input::look(p, false); PauseMenuPad m; static const u16 to[16] = { 0x20, 0x40, 0x80, 0x10, 1, 8, 2, 4, 0, 0, 0x100, 0x200, 0x8000, 0x2000, 0x1000, 0x4000 }; for (int i = 0; i < 16; i++) if (p.press[i] > 64) m.buttons |= to[i]; m.left_x = (int16_t)std::clamp((p.stick[2] - 128) * 256, -32767, 32767); m.left_y = (int16_t)std::clamp((128 - p.stick[3]) * 256, -32767, 32767);
     PromptDevice d = PromptDevice::kKeyboard; switch (input::pictures()) { case input::PLAYSTATION: d = PromptDevice::kPlayStation; break; case input::XBOX: d = PromptDevice::kXbox; break; case input::NINTENDO: d = PromptDevice::kNintendo; break; default: break; }
     bool there = false; for (auto& x : input::devices()) there |= x.kind != input::KEYS; if (!there) d = PromptDevice::kKeyboard;      // without one the layer still says PlayStation, the game's own pictures
-    const bool hide = there && !input::mouse_leads() && d != PromptDevice::kKeyboard; if (hide != pointer_hidden) { pointer_hidden = hide; if (POINT c; GetCursorPos(&c) && WindowFromPoint(c) == window) SetCursor(hide ? nullptr : LoadCursorW(nullptr, (LPCWSTR)IDC_ARROW)); }
+    const bool hide = there && !input::mouse_leads() && d != PromptDevice::kKeyboard; if (hide != pointer_hidden) { pointer_hidden = hide; if (POINT c; GetCursorPos(&c) && WindowFromPoint(c) == window) SetCursor(hide ? nullptr : arrow()); }
     const bool by_label = pc::value("nintendo") == "on"; const double t = seconds(); bool c = menu->SetDevice(d, by_label); c = menu->Pad(m, t) || c; c = menu->Tick(t) || c; if (c) act();
 }
 static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM a, LPARAM b) {
@@ -134,14 +154,14 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM a, LPARAM b) {
     case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: case WM_RBUTTONDOWN: case WM_RBUTTONDBLCLK: case WM_MBUTTONDOWN: case WM_MBUTTONDBLCLK: SetCapture(h); at(false); if (s.PointerDown(m == WM_LBUTTONDOWN || m == WM_LBUTTONDBLCLK ? 0 : m == WM_RBUTTONDOWN || m == WM_RBUTTONDBLCLK ? 1 : 2, t)) act(); return 0;
     case WM_LBUTTONUP: case WM_RBUTTONUP: case WM_MBUTTONUP: if (GetCapture() == h) ReleaseCapture(); paint_now(); if (s.PointerUp(m == WM_LBUTTONUP ? 0 : m == WM_RBUTTONUP ? 1 : 2, t)) act(); return 0;
     case WM_XBUTTONDOWN: { const auto k = (VirtualKey)(HIWORD(a) == XBUTTON1 ? VK_XBUTTON1 : VK_XBUTTON2); if (s.capturing_key()) { const bool c = s.KeyDown(k, false, false, t); s.KeyUp(k); if (c) act(); } return TRUE; }
-    case WM_MOUSEWHEEL: paint_now(); if (s.Wheel((float)GET_WHEEL_DELTA_WPARAM(a) / WHEEL_DELTA)) act(); return 0; case WM_SETCURSOR: if (LOWORD(b) == HTCLIENT) { SetCursor(pointer_hidden ? nullptr : LoadCursorW(nullptr, (LPCWSTR)IDC_ARROW)); return TRUE; } break;
+    case WM_MOUSEWHEEL: paint_now(); if (s.Wheel((float)GET_WHEEL_DELTA_WPARAM(a) / WHEEL_DELTA)) act(); return 0; case WM_SETCURSOR: if (LOWORD(b) == HTCLIENT) { SetCursor(pointer_hidden ? nullptr : arrow()); return TRUE; } break;
     case WM_CLOSE: s.AskToClose(t); act(); return 0; case WM_QUERYENDSESSION: return TRUE; case WM_DESTROY: window = nullptr; PostQuitMessage(0); return 0;
     } return DefWindowProcW(h, m, a, b);
 }
 static bool make_window() {
     WNDCLASSEXW c{ sizeof c }; c.style = CS_DBLCLKS; c.lpfnWndProc = proc; c.hInstance = GetModuleHandleW(nullptr); c.lpszClassName = L"tmx_configuration"; c.hIcon = (HICON)LoadImageW(c.hInstance, MAKEINTRESOURCEW(ID_ICON), IMAGE_ICON, GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), LR_SHARED); c.hIconSm = (HICON)LoadImageW(c.hInstance, MAKEINTRESOURCEW(ID_ICON), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED); RegisterClassExW(&c);
     POINT p{}; GetCursorPos(&p); MONITORINFO i{ sizeof i }; HMONITOR on = MonitorFromPoint(p, MONITOR_DEFAULTTOPRIMARY); GetMonitorInfoW(on, &i); const DWORD style = WS_OVERLAPPEDWINDOW; window = nullptr; HWND h = CreateWindowExW(0, c.lpszClassName, ui::widen(string(game.name) + " Configuration").c_str(), style, i.rcWork.left, i.rcWork.top, 100, 100, nullptr, nullptr, c.hInstance, nullptr); if (!h) return false;
-    const int dpi = args.dpi ? args.dpi : (int)GetDpiForWindow(h), room_w = args.width ? args.width : i.rcWork.right - i.rcWork.left, room_h = args.height ? args.height : i.rcWork.bottom - i.rcWork.top; RECT r{ 0, 0, MulDiv(1240, dpi, 96), MulDiv(820, dpi, 96) }; AdjustWindowRectExForDpi(&r, style, FALSE, 0, (UINT)dpi); const int w = std::min((int)(r.right - r.left), room_w), t = std::min((int)(r.bottom - r.top), room_h);      // no larger than the screen has room
+    const int dpi = args.dpi ? args.dpi : (int)GetDpiForWindow(h), room_w = args.width ? args.width : i.rcWork.right - i.rcWork.left, room_h = args.height ? args.height : i.rcWork.bottom - i.rcWork.top; RECT r{ 0, 0, MulDiv(kWide, dpi, 96), MulDiv(kHigh, dpi, 96) }; AdjustWindowRectExForDpi(&r, style, FALSE, 0, (UINT)dpi); const int w = std::min((int)(r.right - r.left), room_w), t = std::min((int)(r.bottom - r.top), room_h);      // no larger than the screen has room
     SetWindowPos(h, nullptr, i.rcWork.left + std::max(0, (room_w - w) / 2), i.rcWork.top + std::max(0, (room_h - t) / 2), w, t, SWP_NOZORDER | SWP_NOACTIVATE); BOOL dark = TRUE; DwmSetWindowAttribute(h, 20, &dark, sizeof dark); SetPropW(h, ui::installation_name(fs::path(file).parent_path().parent_path()).c_str(), (HANDLE)1); window = h; return true;
 }
 
@@ -159,16 +179,27 @@ static void step(const string& line) {
     else if (what == "row" && w.size() > 2) {                         // on whatever page it is; brought into view by the wheel, as a player does
         for (size_t p = 0; p < s.pages().size(); p++) for (size_t i = 0; i < s.pages()[p].rows.size(); i++) if (s.pages()[p].rows[i].key == x) { if (s.tab() != p || !s.in_settings()) { click(l.tabs[p]); paint_now(); } for (int k = 0; k < 80 && !menu->layout().settings_rows[i].visible; k++) { const Rect& at = menu->layout().settings_help; const LPARAM q = MAKELPARAM((int)at.middle_x(), (int)at.middle_y()); SendMessageW(window, WM_MOUSEMOVE, 0, q); SendMessageW(window, WM_MOUSEWHEEL, (WPARAM)((k < 40 ? -1 : 1) * WHEEL_DELTA) << 16, q); paint_now(); } const RowBox r = menu->layout().settings_rows[i]; click(w[2] == "left" ? r.left : w[2] == "right" ? r.right : w[2] == "value" ? r.value : r.label); return; } say("NO SUCH ROW"); }
     else if (what == "key") { string k = line.substr(line.find(' ') + 1); int times = 1; if (const size_t c = k.find('*'); c != k.npos) { times = atoi(k.c_str() + c + 1); k.resize(c); } const int v = k == "F1" ? VK_F1 : ui::vk_from_key(k); if (!v) say("NO SUCH KEY"); for (int i = 0; i < times && v && window; i++) { SendMessageW(window, WM_KEYDOWN, (WPARAM)v, 1); if (window) SendMessageW(window, WM_KEYUP, (WPARAM)v, (LPARAM)(3u << 30 | 1)); } }
+    else if (what == "point") { int a = 0, b = 0; if (sscanf(x.c_str(), "%d,%d", &a, &b) == 2) { SendMessageW(window, WM_MOUSEMOVE, 0, MAKELPARAM(a + 1, b)); SendMessageW(window, WM_MOUSEMOVE, 0, MAKELPARAM(a, b)); } }
     else if (what == "wheel") click(l.settings ? l.settings_help : l.column, true, n); else if (what == "size") { int a = 0, b = 0; if (sscanf(x.c_str(), "%d,%d", &a, &b) == 2) SetWindowPos(window, nullptr, 0, 0, a, b, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE); }
     else if (what == "pad") { PauseMenuPad p; s.Pad(p, seconds()); s.SetDevice(PromptDevice::kXbox, false); p.buttons = (uint16_t)strtoul(x.c_str(), nullptr, 16); const bool c = s.Pad(p, seconds()); p.buttons = 0; s.Pad(p, seconds()); if (c) act(); } else say("NOT KNOWN");
 }
 static void play(const string& script) { for (size_t a = 0; a < script.size() && window;) { size_t e = std::min(script.find(';', a), script.size()); while (a < e && script[a] == ' ') a++; step(script.substr(a, e - a)); a = e + 1; } }
 static string every_page() { string s; for (size_t i = 0; i < menu->pages().size(); i++) s += std::format("page {}; snap page_{}; ", i, i); return s + "page 0; key Esc; press defaults; snap ask_defaults; answer 0; snap defaults; key Up arrow; snap save; page 0; row vsync value; snap changed; key Esc; press close; snap ask_save; answer 1"; }
+// The outputs of this PC for the row "Sound output". Without letters outside ASCII: the fonts of the menu have no others for certain
+static void sound_outputs() {
+    pc::Row r; if (!pc::row("sound_device", r)) return; std::vector<pc::Choice> v;
+    for (auto& d : rt::sound_devices()) { string n; for (char c : d.name) if ((unsigned char)c >= 32 && (unsigned char)c < 127) n += c; v.push_back({ n.empty() ? "Sound output " + std::to_string(v.size() + 1) : n, d.id, "Only this one. When it is not there, Windows' choice takes its place.", "" }); }
+    pc::set_choices("sound_device", 1, std::move(v), { "Not connected", "", "The chosen output is not there: Windows' choice plays until it is back.", "" });
+}
 static int run() {
     wchar_t b[32768]; GetModuleFileNameW(nullptr, b, 32768); std::error_code e; const fs::path home = fs::path(b).parent_path(); const wchar_t* given = _wgetenv(L"RECOMPLAUNCHER_DATA"); const fs::path data = ui::data_of(home, !args.data.empty() ? fs::absolute(args.data, e) : given && *given ? fs::absolute(given, e) : fs::path()); file = (data / "user/settings.ini").wstring(); lock_name = ui::kGameLock + ui::installation_name(data); rt::menus::speak_as(args.language.empty() ? "auto" : args.language.c_str());
     if (!fs::exists(data / "user/setup.ini", e) && !fs::exists(file, e)) { const string t = filled(tr("%1 is not set up here yet. Start \"%1\" first."), game.name); say(t); if (!args.hidden) MessageBoxW(nullptr, ui::widen(t).c_str(), ui::widen(string(game.name) + " Configuration").c_str(), MB_ICONINFORMATION | MB_SETFOREGROUND); return 2; }
-    const wstring mine = L"MyGame.PCPort.Configuration." + ui::installation_name(data); single = CreateMutexW(nullptr, FALSE, mine.c_str()); if (single && GetLastError() == ERROR_ALREADY_EXISTS) { say("it is open already"); HWND w = nullptr; while ((w = FindWindowExW(nullptr, w, L"tmx_configuration", nullptr))) if (GetPropW(w, ui::installation_name(data).c_str()) && !args.hidden) { if (IsIconic(w)) ShowWindow(w, SW_RESTORE); SetForegroundWindow(w); } return 0; }
-    game.rows((data / "user")); running = game_runs(); read_again(); Table table; State state(look_of_window(), texts(), &table, &rex::ui::VirtualKeyToString); menu = &state; state.AsWindow(); speak(); Canvas* c = new Canvas; canvas = c; state.Open(column(), false, seconds()); if (!make_window()) return 3; state.KeyDown(VirtualKey::kReturn, false, false, seconds()); state.KeyUp(VirtualKey::kReturn); act();      // the pages are open at once
+    const wstring mine = wstring(game.id) + L"." + ui::installation_name(data); single = CreateMutexW(nullptr, FALSE, mine.c_str()); if (single && GetLastError() == ERROR_ALREADY_EXISTS) { say("it is open already"); HWND w = nullptr; while ((w = FindWindowExW(nullptr, w, L"tmx_configuration", nullptr))) if (GetPropW(w, ui::installation_name(data).c_str()) && !args.hidden) { if (IsIconic(w)) ShowWindow(w, SW_RESTORE); SetForegroundWindow(w); } return 0; }
+    
+#ifdef TMX_LOOK_PICTURES
+    if (!_wgetenv(L"TMX_LOOK_DRAWN")) theirs = look::from_game(home, data / "user", {}); say(theirs.there() ? "the look: pictures from the player's copy" : "the look: drawn");      // TMX_LOOK_DRAWN: for tests, as if the copy were not there
+#endif
+    game.rows((data / "user")); sound_outputs(); running = game_runs(); read_again(); Table table; State state(look_of_window(), texts(), &table, &rex::ui::VirtualKeyToString); menu = &state; state.AsWindow(); speak(); Canvas* c = new Canvas; canvas = c; state.Open(column(), false, seconds()); if (!make_window()) return 3; state.KeyDown(VirtualKey::kReturn, false, false, seconds()); state.KeyUp(VirtualKey::kReturn); act();      // the pages are open at once
     if (args.hidden) { say(std::format("window {} x {}", [] { RECT r; GetClientRect(window, &r); return r.right; }(), [] { RECT r; GetClientRect(window, &r); return r.bottom; }())); play(!args.script.empty() ? args.script : args.snap.empty() ? "say" : every_page()); say(std::format("the end, window {}", window ? "open" : "closed")); if (window) DestroyWindow(window); }
     else {
         static string taught; taught = ui::narrow((data / "user/controllers.txt").wstring()); if (fs::path list = home / "bin/gamecontrollerdb.txt"; fs::exists(list, e) && !_wgetenv(L"TMX_CONTROLLERS")) _wputenv_s(L"TMX_CONTROLLERS", list.c_str()); input::host.in_front = [] { return GetForegroundWindow() == window; }; input::host.own_mappings = [] { return taught.c_str(); }; input::set("nintendo_labels", pc::value("nintendo")); pads_on = input::start();

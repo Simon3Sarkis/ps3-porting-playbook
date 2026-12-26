@@ -1,6 +1,7 @@
 // Threads: every console thread is a host thread with its own guest stack. Also time, and the system calls that go with them.
 #include "game_file.h"
 #include "rt.h"
+#include "game.h"
 #include "rate.h"
 #include "waits.h"
 #include <algorithm>
@@ -173,11 +174,12 @@ static u64 fast_ticks() {
     return x;
 }
 #endif
-u64 timebase() {
+static u64 timebase_of_pc() {
 #ifndef __linux__
     static const bool fast = [] { const char* e = getenv("TMX_CLOCK"); if (e && !strcmp(e, "windows")) return false; for (const char* n : { "TMX_SLOW", "TMX_SOUND_SLOW" }) if (getenv(n)) return false; int r[4]; __cpuid(r, 0x80000000); if ((u32)r[0] < 0x80000007u) return false; __cpuid(r, 0x80000007); return (r[3] >> 8 & 1) != 0; }(); if (fast && !time_is_slowed()) return fast_ticks();
 #endif
     static const u64 f = [] { LARGE_INTEGER x; QueryPerformanceFrequency(&x); return (u64)x.QuadPart; }(); LARGE_INTEGER t; QueryPerformanceCounter(&t); t.QuadPart = slowed(t.QuadPart); return (u64)t.QuadPart / f * 79800000 + (u64)t.QuadPart % f * 79800000 / f; }
+u64 timebase() { static const u64 before = [] { const u64 t = timebase_of_pc(), minute = 60ull * 79800000; return time_from_start && t > minute ? t - minute : 0; }(); return timebase_of_pc() - before; }
 namespace rt { extern const bool watching; void watched_store(u32 ea, u32 n, u64 x, bool ok, u32 lr); }      // spu_threads.cpp: TMX_WATCH
 bool store_conditional(Ppu& c, u8* m, u32 ea, u64 x, u32 size) {
     bool held = c.res_size == size && c.res_addr == ea; c.res_size = 0; volatile LONG* line = (volatile LONG*)&line_version(ea); u32 v = c.res_version; if (!held || InterlockedCompareExchange(line, (LONG)(v | 1), (LONG)v) != (LONG)v) return false;

@@ -1,6 +1,11 @@
-// The menu cursor: a bent, sharpened piece of sheet metal with a blood-red edge. Drawn from code, no game art.
+// The menu cursor. Every game brings its own (PLAYER_STANDARD.md, 3.10): launcher/look/cursor.h with make_menu_cursor(), drawn from code. A game without one gets Windows' plain arrow, never another game's: the person the port is for found one in the wrong game (26 December 2026).
 #pragma once
 #include <rex/ui/menu_cursor.h>
+#if defined(TMX_OWN_CURSOR)                                          // launcher/build.py, when the file is there
+#include <launcher/look/cursor.h>
+#elif !defined(TMX_KIT_LOOK)
+namespace tmx::ui { inline rex::ui::MenuCursorStyle make_menu_cursor() { return {}; } }
+#else                                                                 // the game whose look the kit's is (launcher/look/owner_said_yes.txt): a bent, sharpened piece of sheet metal with a blood-red edge
 namespace tmx::ui {
 inline rex::ui::MenuCursorStyle make_menu_cursor() {
     using Layer = rex::ui::MenuCursorLayer; using Points = std::vector<std::array<float, 2>>;
@@ -10,3 +15,4 @@ inline rex::ui::MenuCursorStyle make_menu_cursor() {
     s.normal = make({ 176, 34, 22, 255 }, { 84, 14, 10, 255 }, 0.10f); s.pressed = make({ 255, 92, 48, 255 }, { 214, 40, 22, 255 }, 0.14f); return s;
 }
 }
+#endif

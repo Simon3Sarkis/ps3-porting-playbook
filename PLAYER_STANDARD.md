@@ -1,75 +1,97 @@
-# What the player should get
+# What the player should get: the full list
 
-A target for a finished port, not a claim that ours are there yet. Read it before you design menus and setup. Copy the checklist into your project's notes and keep it true.
+This is the list we hold our own ports to, rule by rule. No port of ours fulfils all of it yet, and the first one was released without some of these. Read it before you design menus and setup: many of these rules are cheap at the start and expensive later.
+
+**It is meant to be strict.** Ours became strict because a loose list didn't work: rules existed, but nobody checked them, and what was missing was told from memory.
+1. Every numbered rule counts for every game. "Later" and "the last game's will do" are no reasons.
+2. **Only the person the port is for can leave a rule out.** If something can't be done, show what was tried and ask. Until there is an answer it is open, not done.
+3. **The checklist is made from this file, never by hand:** `python kit/tools/standard.py new GAME_FOLDER`. `missing` says what is open, also when a rule was added or changed here later. `release` ends with an error as long as anything is open.
+4. "What is still missing?" is answered with that tool, never from memory.
+5. A new wish that fits more than one game is written here the same day, at the end of its section, so that nobody has to say it twice.
+6. **The cut-off:** close to a release the list is frozen (`standard.py freeze GAME_FOLDER "THEIR WORDS, DATE"`). New wishes are then for the first update; faults are always cured.
+
+It is your list now. Change this file to fit your project, and the checklist follows.
 
 ## 1. Setup
 1. **One folder, one button.** The player puts everything into one folder, in any order. The setup finds it, shows found / missing / optional, and installs.
-2. **Needed:** the player's own copy of the game, and the player's own RPCS3, which decrypts it. Update files are optional wherever the game allows it.
-3. **Never in your download:** the game, updates, system software, keys.
-4. It can be stopped and goes on later, repairs damaged files, updates an older version without touching saves and settings, needs no administrator, and writes nothing outside its folder but shortcuts.
+2. **Needed:** the player's own copy of the game, and the player's own RPCS3, which decrypts it. **Optional:** the game's update files; without them the game is made as it came on the disc.
+3. **Never in your download:** the game, updates, system software, keys, and no code translated from the game. That is made on the player's own device.
+4. It can be stopped and goes on later, finds and repairs damaged files, updates an older version without touching saves and settings, needs no administrator, and writes nothing outside its folder but shortcuts.
 5. It offers to bring over saves from the emulator: copied, never moved or changed.
-6. It works from RecompLauncher as well (easy setup, settings, saves, updates), and just as well without it.
-7. The game's own trophies, with their names, pictures and conditions, read from the player's own copy.
+6. One icon for setup, game, settings program, shortcuts and guide, in all sizes from 16 to 256. Name its maker in the list of licences.
+7. **It works from RecompLauncher from an empty folder to the running game** (section 9), and just as well without it.
+8. **The game's own trophies** with their names, pictures and conditions, read from the player's own copy, shown in the game and handed to RecompLauncher. If the game had none, decide early what counts instead.
+9. **Settings and saves always survive** an update, a repair and a new setup. The game keeps older copies of its saves to go back to.
 
 ## 2. A guide with pictures
-1. One real, large screenshot for every step, with marks on what to click and one or two short sentences.
-2. From the unpacked download to the first match, including what Windows asks and what to do when something fails.
+1. **One real, large screenshot for every step**, in the order the player does it, with marks on what to click and one or two short sentences. Somebody who has never done this can do each step from the picture alone.
+2. From the unpacked download to the first match: the one folder, RPCS3 and its system software, the setup window (all found; something missing), what Windows asks, the first start, settings, controllers, what to do when something fails.
 3. It says that the player needs their own copy. It never says where to get a game, updates or keys.
-4. Take the pictures in neutral folders. Nothing personal in them.
+4. Take the pictures in neutral folders. Nothing personal in them. What can't be photographed is a clear sketch.
 
 ## 3. The menu
-1. **No launcher.** The game starts at once, and no settings window of ours opens over the running game.
-2. **A small "GAME Configuration" program** beside the game, with its name and icon: all PC settings, SAVE, RESTORE DEFAULTS. It never writes while the game runs.
-3. If the game's own menus can take new pages, the same settings are there too, in its own look and in every language the game has. One table feeds both places.
-4. **At once.** A change is seen in the running game. What can't change while playing says so in its row, and the game offers to restart itself.
-5. **APPLY** keeps the changes and asks first. Leaving with unsaved changes asks the same.
-6. **Grey with a reason.** What this PC can't use is grey and says why.
-7. A setting that could leave the player without a picture goes back by itself after some seconds.
-8. Films and logos can be skipped, story films by holding a button.
-9. Always there: prepare the shaders again, save a report (the player sees what is in it), performance display, version.
+1. **No launcher.** The game starts at once, and no settings window of yours opens over the running game.
+2. **A small "GAME Configuration" program** beside the game, with its name and icon: all PC settings, SAVE, a question when something isn't saved, RESTORE DEFAULTS. It never writes while the game runs, and it uses the game's own table of settings, never a second list.
+3. **The same settings in the game's own options menu,** from the main menu and from the pause menu, in its own look and in every language the game has. If a game's menu really can't take pages, show why before you give up. A window over the game is not a way out.
+4. **At once.** A change is seen in the running game. What truly can't change while playing says so in its row, and the game offers to restart itself.
+5. **APPLY** keeps the changes. It lies on a button that means nothing else there and asks: save the changes, yes or no? No puts everything back. Leaving with unsaved changes asks the same.
+6. **Grey with a reason.** What this PC can't use, or what another setting has taken over, is grey and says why. It comes back as it was.
+7. A setting that could leave the player without a picture goes back by itself after some seconds. Defaults for a page and for everything.
+8. **Skipping:** at the start a button skips each logo and film and is shown on the screen; "Skip intro" goes straight to the main menu. Story films are skipped by holding a button.
+9. Always there: prepare the shaders again (with progress, can be stopped), save a report (the player sees what is in it), performance display, version.
+10. **Every game has its own look, in every part the player sees.** Background, panels, colours and lettering of the settings program and the setup, the question whether to save, **the mouse pointer**, messages over the game, the progress screen, the guide. The toolkit brings a look of its own, so a new game shows another game's until it has one, and nobody who works on it notices. `python kit/tools/own_look.py GAME_FOLDER` says what is still borrowed, and `build.py` refuses a release until nothing is. A part that isn't made yet is plain, never borrowed. Draw it yourself, or read the pictures from the player's own copy on their PC; never put them into your download.
+11. **"Exit to desktop" in the game's own menu.** A console game has no way to the desktop. It asks first, with "no" chosen and with what is lost, and it lets a save that is being written be finished.
 
 ## 4. Mouse, keyboard, controllers
-1. **The device used last leads.** Button pictures follow. A shaking table or a drifting stick switches nothing.
-2. The mouse can do everything in every menu.
-3. As many controllers as possible without work for the player, by cable, Bluetooth and dongle, with the right button pictures for each family.
-4. Every key and button can be changed.
-5. The game pauses when the controller goes or the window loses focus (can be switched off).
+1. **The device used last leads.** Moving the mouse shows the pointer until a controller is used. A shaking table or a drifting stick switches nothing. **In a menu the pointer points:** only the line under it is lit, and that one is what a click takes. Beside the lines none is lit.
+2. The mouse can do everything in every menu: point, click, wheel.
+3. **As many controllers as possible without work for the player:** Xbox 360, One, Series; DualShock 3 and 4, DualSense; Switch Pro and Joy-Cons; 8BitDo in all modes; Steam Deck and Steam Input; others through the newest SDL_GameControllerDB. By cable, Bluetooth and dongle.
+4. Vibration, light, motion and triggers where they exist. DualSense: vibration and adaptive triggers are two switches, and both work together.
+5. Every key and button can be changed, and an unknown controller can be taught.
+6. The game pauses when the controller goes or the window loses focus (can be switched off).
+7. **Real haptics:** Off, Vibration, Full, beside the adaptive triggers. For the voice coils of the DualSense and the HD Rumble of Switch controllers: first the game's own vibration made into finer pulses, then a feeling of its own for what happens in the game. (Not built by us yet.) Only a person's hands can judge it.
+8. **The signs always belong to the device in the player's hands.** With keyboard and mouse the name of the key that is set **now**; Xbox, Nintendo and PlayStation each their own; PlayStation signs only with a PlayStation controller. Everywhere the game names a button: its menus, hints while playing, lessons, loading pictures, the page that explains the controls. Search the game's texts, letters, textures and Flash files, and keep a list of all places found.
+9. **Every input answers at once and for as long as it is held.** Hold walking, turning, shooting and aiming for ten seconds each: from a stand, after a pause, after a film, after a change of device, at 30 and at the highest frame rate. The way made has no gap.
 
 ## 5. Picture, speed, sound
-1. The first start chooses what fits the PC.
-2. Any window size, wide screens, any frame rate, with the right speed of the game.
-3. Internal resolution from 25 to 200 %, and upscaling: FSR 3 built in, FSR 4, DLSS and XeSS fetched from the maker after the player's click ([UPSCALING.md](UPSCALING.md)). Menus and texts are always drawn at full size.
-4. No shader stutter: everything is prepared before it is needed.
-5. Sound without breaks in the hardest fights, and a choice of output device.
-6. Real HDR with calibration, and colour settings for the scene. The middle of every setting is the original.
-7. A photo mode, if the game allows it.
-8. A native Linux version for the Steam Deck.
+1. The first start chooses what fits the PC: resolution and shape of its display, frame rate, effects.
+2. Any window size, wide screens (the scene, the signs and the menus), any frame rate with the right speed of the game: the original one, fixed steps, the display's own, and unlocked.
+3. Internal resolution from 25 to 200 %; upscaling as in section 7.
+4. Sound without breaks in the hardest fights, a choice of the output device, a night mode.
+5. **Real HDR:** highlights brighter than white with a tone curve of its own, not a stretched picture. A calibration window at the edge with the picture visible beside it. SDR stays as it was, bit for bit.
+6. **Colour:** exposure, highlights, shadows, contrast, saturation, temperature; for the scene only, not for menus and signs. The middle is the original.
+7. **Photo mode:** the game stands still, the camera goes anywhere; zoom, depth of field, looks, signs and player on or off, pictures larger than the screen.
+8. **A native version for the Steam Deck and Linux that stands alone:** one download with its own installer that builds the game there, from the player's own copy, without a Windows PC and without the Windows version. Proven from an empty folder on a real Steam Deck, in Desktop and Gaming Mode, and on one other Linux. (Our first port isn't there yet: its Deck version is still made on a Windows PC.)
+9. **No stutter.** Shaders are made before they are needed. A hitch is counted and written into the log with its cause. Measure on a fresh installation, not only on a PC that knows the game already, with and without each upscaler.
+10. **Fast on weaker PCs too.** Find out which thread holds the frame back ([PLAYBOOK.md, step 9](PLAYBOOK.md)), then measure each cure in the same place before and after: mean, the slowest hundredth, the longest frame, with six and with four cores only.
 
 ## 6. Tests and release
-1. Real play, not only timed button presses.
-2. Controllers are listed honestly: tried with a real one, with a pretended one, or only known from a list.
-3. Somebody who didn't build it reviews it. Then a person plays it.
-4. Nothing personal and no game data in anything that goes out: program, papers, pictures, file properties, reports. A script checks it.
-5. The game goes online only when the player asks for a download.
+1. The number 1.0.0 is for the finished, public version only. Everything before it is "test 1", "test 2" and so on.
+2. Real play by an automatic player, not only timed button presses. Sound is judged by what really goes out.
+3. Controllers are listed honestly: tried with a real one, with a pretended one, or only known from a list.
+4. Somebody who didn't build it reviews it and tries to prove it wrong. Then a person plays it. Nothing is published without their word.
+5. **Nothing personal and no game data** in anything that goes out: program, papers, pictures, file properties, reports. A script checks it, and a planted name proves the script.
+6. The game goes online only when the player asks for a download.
+7. **A release is refused** as long as `standard.py release GAME_FOLDER` doesn't say "ready".
+8. **The public page says only what is true:** what was tried on which hardware, and what isn't there.
+9. The drive stays clean: test installations and old builds go after every release. Sources, notes, recordings and evidence of unsolved faults stay.
+10. Questions to the person the port is for come once and together, at the start.
+11. **Compare with a real console before anybody else sees it:** main menu, films and one place of every level beside a recording that names the console. Look at water, fire, smoke, glass, shadows, sky, faces and signs one by one.
+12. **What was found in one game is looked for in all others.** Go through [FAULTS_TO_LOOK_FOR.md](FAULTS_TO_LOOK_FOR.md) before every test version, and add what your players find.
 
-## Checklist
+## 7. Upscaling
+1. One row: **Off, FSR 3, FSR 4, DLSS, XeSS**, each in its newest version. No FSR 1 or 2, not even for the time being. All four need the movement of every pixel, the depth and the picture without signs; a game that can't give these yet has no upscaling row. FSR 3 is built in, so every card has one. The others are fetched inside the game on the player's click, from the maker's own address, checked by checksum, with the maker's licence shown first. Details: [UPSCALING.md](UPSCALING.md).
+2. Quality steps with the makers' own names and factors, counted from the display resolution, with the resulting size beside them.
+3. DLSS only: its model ("preset") can be chosen.
+4. While one is on, internal resolution and your own edge smoothing are grey: it does both.
+5. Menus, signs and texts are drawn at full size on top.
+6. Look at the makers' pages before each release: always the newest version.
+7. **Ship no file of the upscalers' makers,** neither program nor library. A part that nobody could try on a fitting card is offered as "Beta".
 
-State: **shown** (name the test) / **open** / **not possible** (reason).
-
-| | State | Shown by |
-|---|---|---|
-| One folder, one button; without update; without internet | | |
-| Older version updated, repair, saves brought over | | |
-| Guide: each step clear from its picture alone, nothing personal | | |
-| Settings at once; APPLY with its question; grey with a reason | | |
-| Shaders again, report, languages | | |
-| Pointer and button pictures follow; mouse in every menu | | |
-| Controllers: table of families; pause when one goes | | |
-| First start fits the PC; wide screens; any frame rate | | |
-| Internal resolution; each upscaler tried on a real card, else "Beta" | | |
-| HDR with calibration; colour; photo mode | | |
-| Trophies; RecompLauncher tried in the real launcher | | |
-| Configuration program; restore defaults | | |
-| Sound without breaks; output device | | |
-| Steam Deck | | |
-| Real play, review, a person, script for private things | | |
+## 9. RecompLauncher
+1. **Before every release** check `recomplauncher.json` with exactly the archive you upload: `python kit/tools/check_easy_setup.py --online THE_ZIP`. It uses the launcher's own newest rules.
+2. `"opens": "game"` beside `program` in `start`, if Play goes straight into the game.
+3. After the release: their developer hub, "Check Your File". The Easy Setup tag appears once their site has read the release, which can take a day.
+4. One real try in the launcher: the finished archive, from "Add to Library" to the first picture.
+5. The launcher keeps a game's data in `recompdata` inside its folder. Use the same folder in your own setup, or a copy that is already set up is asked to be set up again.
+6. **Trophies:** send the game's own list right after `hello` (`native_list` in `kit/runtime/src/launcher_channel.*`), start the game once from the launcher, then mark story steps and the end on their website and send it for review. Leave out what needs servers that are gone.
