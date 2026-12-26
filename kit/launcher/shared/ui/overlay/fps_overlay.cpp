@@ -13,7 +13,7 @@
  * are read on a thread of the overlay's own, a few times a second; the render thread only
  * copies them.
  *
- * Changed for our PC ports: a class without the SDK's dialog, presenter and cvars.
+ * Changed for the Twisted Metal PC port: a class without the SDK's dialog, presenter and cvars.
  *
  * @copyright   Copyright (c) 2026 Tom Clay <tomc@tctechstuff.com>
  *              All rights reserved.

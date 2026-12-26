@@ -462,4 +462,13 @@ bool buttons_file(const string& guest, wstring& out) {                // out: th
         make(*n); if (n->now.empty()) { log("pictures: %s is not the known one and stays as it is", key.c_str()); n->kind = 0; } else log("pictures: %s made in %.0f ms", key.c_str(), (seconds() - t) * 1000); if (!n->kind) return false; c = n.get(); copies.push_back(std::move(n)); }
     bool newer = c->version != version[c->kind]; make(*c); c->opened = seconds(); if (c->late || newer) { c->late = true; c->tried = 0; SetEvent(bell); } wstring r = store(key, c->now); if (r.empty()) return false; out = r; return true;
 }
+// ---- one button for a sign over the game
+bool button_image(PadInput i, int size, vector<u32>& out, int& width) {
+    const ButtonSet set = buttons_shown(); const Cell cell = i == PAD_CROSS ? CROSS : i == PAD_CIRCLE ? CIRCLE : i == PAD_TRIANGLE ? TRIANGLE : i == PAD_SQUARE ? SQUARE : i == PAD_START ? START : CELLS; if (cell == CELLS || size < 8 || size > 512 || !TryAcquireSRWLockExclusive(&lock)) return false;      // the thread that draws never waits for a search
+    const bool have = art.have; vector<Color> px((size_t)size * size * 2); if (have) for (Cell k : { DISC, cell }) {      // the disc is a drawing of its own, at the right end of the button's place
+        const Place& q = kPlaces[k]; float r[4]; area(q, r); const int w = k == DISC ? size : size * 2; Canvas c(w, size, r[0], r[1], r[2], r[3]); picture(c, k, set);
+        for (int y = 0; y < size; y++) for (int x = 0; x < w; x++) { const Color& a = c.px[(size_t)y * w + x]; Color& b = px[(size_t)y * size * 2 + size * 2 - w + x]; const float n = 1 - a.a; b = { a.r + b.r * n, a.g + b.g * n, a.b + b.b * n, a.a + b.a * n }; } }
+    ReleaseSRWLockExclusive(&lock); if (!have) return false; int from = size * 2; for (int y = 0; y < size; y++) for (int x = 0; x < from; x++) if (px[(size_t)y * size * 2 + x].a > 0.02f) from = x; if (from >= size * 2) return false; from = std::min(from, size); width = size * 2 - from; out.resize((size_t)width * size);
+    auto b = [](float v) { return (u32)std::clamp((int)(v * 255 + 0.5f), 0, 255); }; for (int y = 0; y < size; y++) for (int x = 0; x < width; x++) { const Color& a = px[(size_t)y * size * 2 + from + x]; out[(size_t)y * width + x] = b(a.a) << 24 | b(a.r) << 16 | b(a.g) << 8 | b(a.b); } return true;
+}
 }

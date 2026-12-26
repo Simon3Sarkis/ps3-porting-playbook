@@ -3,6 +3,9 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include "input.h"
+#include "input_double.h"
+#include "input_leader.h"
+#include "input_teach.h"
 #include <windows.h>
 #include <algorithm>
 #include <cmath>
@@ -15,10 +18,10 @@ constexpr int PAD_CODES = CODES - PAD_CODE;                           // SDL's b
 
 struct Slot {                                                         // a controller of Windows. The thread writes what it does, read() takes it
     bool there = false; Device info; std::string key;                 // key: the same for the same controller when it comes back
-    uint8_t value[PAD_CODES]{}, peak[PAD_CODES]{}; int16_t axis[4]{}; // peak: the highest since the last look; axis: left x, left y, right x, right y
+    uint8_t value[PAD_CODES]{}, peak[PAD_CODES]{}, seen[PAD_CODES]{}; int16_t axis[4]{}; // peak: the highest it went up to since the last look (not what was held and let go: the gap of a double tap would be a look shorter); seen: the same for hands(), which has looks of its own; axis: left x, left y, right x, right y
     float accel[3]{}, gyro[3]{}; bool motion_seen = false, flick = false; double flick_at = -9;
     uint8_t small = 0, large = 0; uint32_t rgb = 0xFFFFFFFF; bool fresh = true;   // wanted by the game; fresh: the thread has to send it
-    double used_at = -99;
+    double used_at = -99; int twin_of = -1;
 };
 constexpr int SLOTS = 8;
 extern Slot slots[SLOTS];
@@ -27,13 +30,19 @@ extern KeyState keys;
 
 struct Config {                                                       // the options in the form they are used in
     int pictures = -1, keyboard_port = 0; bool keyboard_shares = true, background = false;
-    int rumble = 100, trigger_mode = 0, light = -1, dead_zone = 0, trigger_zone = 12; bool direct_sticks = false, nintendo_labels = false, swap_sticks = false, motion = true, pressure = true, sony_driver = true; int poll = 4;
+    int rumble = 100, trigger_motors = 0, adaptive = 0, light = -1, dead_zone = 0, trigger_zone = 12; bool direct_sticks = false, nintendo_labels = false, swap_sticks = false, motion = true, pressure = true; int ps3_driver = 2, poll = 4;
     int mouse_car = 1, mouse_speed = 100, mouse_menu = 1, steer_ramp = 100; bool invert_y = false;
     std::vector<int> key[TARGETS], pad[TARGETS];
 };
 extern Config config; extern uint32_t config_version;
 void config_init(); extern const OwnKey* own; bool used_here(int target);   // own: the game's own keys, else null; used_here: this action exists in this game
 
+void leads(int slot, double t); extern Leader leader;                 // with the lock held
+extern Teaching lesson; extern bool lesson_skips;                      // teach(): a copy for everybody; the right arrow was pressed
+bool twins(int copy, int real);                                       // these two controllers are one (with the lock held); false: no, both have a player in the game
+void apart(int copy);                                                 // they are two after all (with the lock held)
+void players_are(uint32_t ports);                                     // host.players, asked by the thread of the devices without the lock
+extern uint32_t lost_now;                                             // host.lost: a bit for each port
 extern bool capturing; extern int captured_code; extern bool paused_by_us;
 double now();                                                         // seconds
 void say(const char* f, ...); bool in_front();

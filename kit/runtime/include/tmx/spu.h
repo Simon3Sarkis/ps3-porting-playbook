@@ -31,6 +31,8 @@ struct SpuProgram {
 };
 struct SpuUntil { u32 pc; SpuUntil* outer; };                               // where the runs that are under way end; pc kNowhere: the code to go back to is gone
 constexpr u32 kNowhere = 0xFFFFFFFE, kUnwind = 0xFFFFFFFD, kSpuNested = 64;  // no addresses of the local store; runs inside runs before all of them are given up
+#define TMX_SPU_MFC 1
+struct SpuMfc { u32 lsa, eah, eal, size, tag, tag_mask, tag_update, stalled, atomic_value; bool tag_ready, atomic_ready; };   // what channels 16 to 27 hold. stalled: a bit for every tag whose list has stopped at a mark
 struct Spu {
     V r[128];
     u8* ls; u32 bias, depth, fpscr, srr0; bool int_enabled, opened;                // opened: interrupts were shut and an instruction has just let them in
@@ -38,13 +40,30 @@ struct Spu {
     SpuUntil* until; u32 nested, resume;                                    // runs inside the outermost; where that one goes on after kUnwind
     void* thread;                                                           // the runtime's own
     u32 at, wait; u64 interpreted; u32 interpreted_at, patience;            // last channel instruction; instructions that were not translated. wait, patience: loops that go
-};                                                                          // round in the plain version of a function before it tries the quick one again
-static_assert(sizeof(Spu) == 2656 && offsetof(Spu, interpreted) == 2640);   // the runtime and spu.lib may have been compiled at different times
+    SpuMfc mfc;                                                             // round in the plain version of a function before it tries the quick one again
+};
+static_assert(sizeof(Spu) == 2704 && offsetof(Spu, mfc) == 2656 && offsetof(Spu, interpreted) == 2640);   // the runtime and spu.lib may have been compiled at different times
 
 // ---- provided by the runtime
 u32 spu_read_channel(Spu& c, u8* ls, u32 channel);                          // blocks where the console would
 u32 spu_channel_count(Spu& c, u8* ls, u32 channel);
 void spu_write_channel(Spu& c, u8* ls, u32 channel, u32 value);
+void spu_command(Spu& c, u8* ls, u32 op);                                   // channel 21
+// The channels of transfers in translated code, where the channel is a constant: only storing and loading, no call. Anything out of the ordinary goes the long way
+#ifdef TMX_SPU_EVERY_CHANNEL                                                // tests that stand in for the runtime and want to see every one
+TM_INLINE void spu_out(Spu& c, u8* __restrict ls, u32 k, u32 x) { spu_write_channel(c, ls, k, x); }
+TM_INLINE u32 spu_in(Spu& c, u8* __restrict ls, u32 k) { return spu_read_channel(c, ls, k); }
+#else
+TM_INLINE void spu_out(Spu& c, u8* __restrict ls, u32 k, u32 x) {
+    switch (k) { case 16: c.mfc.lsa = x; return; case 17: c.mfc.eah = x; return; case 18: c.mfc.eal = x; return; case 19: c.mfc.size = x & 0x7FFF; return; case 20: c.mfc.tag = x; return; case 22: c.mfc.tag_mask = x; return; case 23: c.mfc.tag_update = x; c.mfc.tag_ready = true; return; case 21: spu_command(c, ls, x); return; }
+    spu_write_channel(c, ls, k, x);
+}
+TM_INLINE u32 spu_in(Spu& c, u8* __restrict ls, u32 k) {
+    if (k == 24 && c.mfc.tag_ready && !c.mfc.stalled) [[likely]] { c.mfc.tag_ready = false; return c.mfc.tag_mask; }
+    if (k == 27 && c.mfc.atomic_ready) [[likely]] { c.mfc.atomic_ready = false; return c.mfc.atomic_value; }
+    return spu_read_channel(c, ls, k);
+}
+#endif
 u32 spu_stop(Spu& c, u8* ls, u32 signal, u32 next);                         // next address, or kSpuExit
 [[noreturn]] void spu_bad(Spu& c, u32 pc, const char* what);
 bool spu_event_due(Spu& c, bool window);                                    // an event the program has asked for is there; window: the program has just let interrupts in
@@ -54,7 +73,7 @@ u32 spu_step(Spu& c, u8* ls, u32 pc);                                       // i
 u32 spu_odd(Spu& c, u8* ls, u32 pc);                                        // interprets one instruction because a value is not what the translation counts on
 u32 spu_call_outside(Spu& c, u8* ls, u32 pc, u32 back);
 u32 spu_interrupt(Spu& c, u32 next, bool window);                           // where the program goes on: `next`, or 0 when an interrupt comes in between. Whoever gets something else than `next` returns it, down to spu_run
-void spu_load(Spu& c, const SpuProgram* p, u32 at);                         // tells the runner that this program is in local store now
+void spu_load(Spu& c, const SpuProgram* p, u32 at, u32 from = 0, u32 to = 0x40000);   // tells the runner that this program is in local store now, or its part in [from, to)
 int spu_repair(const SpuProgram& p, u32 k, u8* memory, u32& there);          // puts repair k into the image in the game's memory: 1 done, 0 it was there already, -1 something else stands there (`there`)
 void spu_overwritten(Spu& c, u32 k, u32 from, u32 to);                      // other code came to [from, to) of c.loaded[k]; may remove that entry
 
@@ -487,9 +506,15 @@ TM_INLINE V fscrrd(u32 fpscr) { return word0(fpscr); }
 TM_INLINE void fscrwr(Spu& c, V a) { c.fpscr = w0(a) & 0xF00; }
 
 // ---- channels and the rest
-TM_INLINE V rdch(Spu& c, u8* ls, u32 pc, u32 n) { c.at = pc; return word0(spu_read_channel(c, ls, n)); }
+TM_INLINE V rdch(Spu& c, u8* ls, u32 pc, u32 n) { c.at = pc; return word0(spu_in(c, ls, n)); }
 TM_INLINE V rchcnt(Spu& c, u8* ls, u32 pc, u32 n) { c.at = pc; return word0(spu_channel_count(c, ls, n)); }
-TM_INLINE void wrch(Spu& c, u8* ls, u32 pc, u32 n, V t) { c.at = pc; spu_write_channel(c, ls, n, w0(t)); }
+TM_INLINE void wrch(Spu& c, u8* ls, u32 pc, u32 n, V t) { c.at = pc; spu_out(c, ls, n, w0(t)); }
+#ifdef TMX_SPU_DOUBT                                                      // tools/spu/translate.py, DOUBT: only for tests/spu/replay, which has <cstdio> put before it (-FIcstdio): this header goes to the players, and their compiler has no such file
+inline u64 spu_doubts, spu_doubted;
+inline V rubbish(u32 r) { static u32 x = 0x9E3779B9; x ^= x << 13; x ^= x >> 17; x ^= x << 5; return _mm_set_epi32((int)x, (int)(x * 3), (int)(x ^ r), (int)~x); }
+inline void stays(Spu& c, u32 pc, u32 r, V x) { spu_doubted++; if (_mm_movemask_epi8(_mm_cmpeq_epi8(c.r[r], x)) != 0xFFFF && spu_doubts++ < 20) { alignas(16) u32 a[4], b[4]; _mm_store_si128((V*)a, c.r[r]); _mm_store_si128((V*)b, x); printf("  after the call at %X r%u is another one: %08X %08X %08X %08X, was %08X %08X %08X %08X\n", pc, r, a[3], a[2], a[1], a[0], b[3], b[2], b[1], b[0]); } }
+#define SPU_STAYS(pc, r, x) spu::stays(c, pc, r, x);
+#endif
 #define SPU_SYNC(ls) __asm__ volatile("" : "+r"(ls) : : "memory")   // naming ls matters: it is __restrict, and without it the compiler may still move reads across
 TM_INLINE void interrupts(Spu& c, u32 de) { if (de & 0x20) c.int_enabled = false; else if (de & 0x10 && !c.int_enabled) c.int_enabled = c.opened = true; }
 } }
@@ -532,9 +557,11 @@ struct SpuHit { const char* program; u32 pc, count, plain; u64 n; SpuHit* next; 
 // ---- native versions of programs and loops (runtime/src/effects_*.cpp). They put themselves in here; null where they are not linked or are turned off (TMX_NATIVE)
 using SpuNative = bool(Spu& c, u8* ls);                                     // does a whole job at its entry; false: it did nothing, the program has to run
 inline SpuNative* (*spu_natives)(const SpuProgram& p) = nullptr;            // asked by spu_run
-// Loops of programs: build/made/spu_natives.inc has them from the game's natives.txt (tools/game_file.py). The translated code calls them by their name, so without the list it does not compile
+// Loops, whole functions and pieces of programs: build/made/spu_natives.inc has them from the game's natives.txt (tools/game_file.py). The translated code calls them by their name, so without the list it does not compile
 #if __has_include("spu_natives.inc")
 #define LOOP(name, ...) inline void (*name)(u8* ls, u32 bias, __VA_ARGS__) = nullptr;
+#define WHOLE(name) inline u32 (*name)(Spu& c, u8* ls) = nullptr;
+#define PIECE(name, ...) inline bool (*name)(Spu& c, u8* ls, __VA_ARGS__) = nullptr;
 #include "spu_natives.inc"
 #undef LOOP
 #endif

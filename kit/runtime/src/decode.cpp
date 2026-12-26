@@ -192,6 +192,12 @@ static void read_indices(const u8* p, u32 n, bool shorts, u32 cut, bool cutting,
     if (!_mm256_testz_si256(any, any)) r.cuts = true;
     for (; i < n; i++) { u32 x = shorts ? be16(p + i * 2) : be32(p + i * 4); to[i] = x; if (cutting && x == cut) r.cuts = true; else { r.low = std::min(r.low, x); r.high = std::max(r.high, x); } }
 }
+static void read_shorts(const u8* p, u32 n, u32 cut, bool cutting, u16* to, Range& r) {      // the same for 16 bits that stay 16 bits
+    if (cut > 0xFFFF) cutting = false; u32 i = 0; __m256i any = _mm256_setzero_si256(), order = order16(), c = _mm256_set1_epi16((short)cut), on = _mm256_set1_epi16(cutting ? -1 : 0), low = _mm256_set1_epi16(-1), high = _mm256_setzero_si256();
+    for (; i + 16 <= n; i += 16) { __m256i x = _mm256_shuffle_epi8(_mm256_loadu_si256((const __m256i*)(p + i * 2)), order), e = _mm256_and_si256(_mm256_cmpeq_epi16(x, c), on); any = _mm256_or_si256(any, e); low = _mm256_min_epu16(low, _mm256_or_si256(x, e)); high = _mm256_max_epu16(high, _mm256_andnot_si256(e, x)); _mm256_storeu_si256((__m256i*)(to + i), x); }
+    if (i) { auto least = [](__m256i x) { return (u32)_mm_extract_epi16(_mm_minpos_epu16(_mm_min_epu16(_mm256_castsi256_si128(x), _mm256_extracti128_si256(x, 1))), 0); }; const u32 l = least(low), h = 0xFFFF - least(_mm256_xor_si256(high, _mm256_set1_epi16(-1))); if (l <= h) { r.low = std::min(r.low, l); r.high = std::max(r.high, h); } if (!_mm256_testz_si256(any, any)) r.cuts = true; }
+    for (; i < n; i++) { const u32 x = be16(p + i * 2); to[i] = (u16)x; if (cutting && x == cut) r.cuts = true; else { r.low = std::min(r.low, x); r.high = std::max(r.high, x); } }
+}
 static void look_indices(const u32* p, u32 n, u32 cut, bool cutting, Range& r) { for (u32 i = 0; i < n; i++) if (cutting && p[i] == cut) r.cuts = true; else { r.low = std::min(r.low, p[i]); r.high = std::max(r.high, p[i]); } }
 static void lower_indices(u32* p, u32 n, u32 by, u32 cut, bool cuts) {   // relative to the lowest, restart indices become Vulkan's
     if (!by && !cuts) return; u32 i = 0; __m256i b = _mm256_set1_epi32((int)by), c = _mm256_set1_epi32((int)cut), on = _mm256_set1_epi32(cuts ? -1 : 0);
@@ -211,9 +217,11 @@ template<class V> static void add_run(u32 kind, V v, u32 n, std::vector<u32>& to
 }
 bool geometry(const State& s, u32 kind, bool with_indices, std::span<const Primitive> parts, std::span<const u32> inline_data, std::span<const u32> inline_indices, Geometry& o) {
     static thread_local std::vector<u32> list; static thread_local std::vector<u8> room; static const VkPrimitiveTopology topologies[11] = { VK_PRIMITIVE_TOPOLOGY_POINT_LIST, VK_PRIMITIVE_TOPOLOGY_POINT_LIST, VK_PRIMITIVE_TOPOLOGY_LINE_LIST, VK_PRIMITIVE_TOPOLOGY_LINE_STRIP, VK_PRIMITIVE_TOPOLOGY_LINE_STRIP, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST };
-    o.pieces.clear(); o.keep = o.ready = false; o.indices.clear(); o.indexed = o.restart = false; o.count = 0; o.first_index = 0; o.vertex_bytes = 0; memset(o.attribute, 0, sizeof o.attribute); memcpy(o.current, &s.reg[0x1C00 >> 2], sizeof o.current); if (kind < 1 || kind > 10) return false; o.topology = topologies[kind];
+    o.pieces.clear(); o.keep = o.ready = o.as_shorts = false; o.indexed = o.restart = false; o.count = 0; o.first_index = 0; o.vertex_bytes = 0; memset(o.attribute, 0, sizeof o.attribute); memcpy(o.current, &s.reg[0x1C00 >> 2], sizeof o.current); if (kind < 1 || kind > 10) return false; o.topology = topologies[kind];
     // One draw is one stream of vertices: where a pair of `parts` ends says nothing about primitives (the game's triangle lists go on across pairs of 256, which is no multiple of 3).
-    u32 enabled = 0, stride = 0, low = 0, high = 0, total = 0; for (u32 a = 0; a < kAttributes; a++) if (u32 size = s(0x1740 + a * 4) >> 4 & 15) { enabled |= 1u << a; stride += (element_bytes(s(0x1740 + a * 4), size) + 3) & ~3u; }
+    u32 enabled = 0, stride = 0, low = 0, high = 0, total = 0; for (u32 a = 0; a < kAttributes; a += 8) enabled |= (0xFFu ^ (u32)_mm256_movemask_ps(_mm256_castsi256_ps(_mm256_cmpeq_epi32(_mm256_and_si256(_mm256_loadu_si256((const __m256i*)&s.reg[(0x1740 >> 2) + a]), _mm256_set1_epi32(0xF0)), _mm256_setzero_si256())))) << a;      // those with a size
+    const bool plain_list = inline_data.empty() && (with_indices || !inline_indices.empty()) && kind != 3 && kind != 7 && kind != 8 && kind != 10; if (!plain_list) o.indices.clear();      // otherwise they are overwritten: emptying first would fill them with zeros again
+    if (!inline_data.empty()) for (u32 a = 0; a < kAttributes; a++) if (u32 size = s(0x1740 + a * 4) >> 4 & 15) stride += (element_bytes(s(0x1740 + a * 4), size) + 3) & ~3u;
     bool strip = kind == 4 || kind == 6 || kind == 9, rewrite = kind == 3 || kind == 7 || kind == 8 || kind == 10; u32 least = kind == 1 ? 1 : kind <= 4 ? 2 : kind == 8 || kind == 9 ? 4 : 3;
     auto trim = [&](u32 n) { return n < least ? 0 : kind == 2 || kind == 9 ? n & ~1u : kind == 5 ? n / 3 * 3 : n; };
     auto rewritten = [&](auto v, u32 n) { add_run(kind, v, n, o.indices); if (kind == 3 && !o.indices.empty()) o.indices.pop_back(); };
@@ -224,7 +232,11 @@ bool geometry(const State& s, u32 kind, bool with_indices, std::span<const Primi
             o.keep = true; u32 next = parts[0].first; for (auto& p : parts) { o.keep &= p.first == next; next += p.count; } o.got.key[0] = (u64)((s(0x181C) & 0x7FFFFFFF & ~(shorts ? 1u : 3u)) + parts[0].first * (shorts ? 2 : 4)) << 32 | total; o.got.key[1] = (u64)(cutting ? cut : 0) << 32 | (u32)cutting << 8 | (u32)shorts << 7 | kind;
             o.ready = o.keep && o.find(o.got) && o.got.high <= kIndexMask && (o.got.low + base <= kIndexMask) == (o.got.high + base <= kIndexMask);
         }
-        if (o.ready) { low = (o.got.low + base) & kIndexMask; high = low + (o.got.high - o.got.low); o.restart = o.got.restart; o.count = o.got.count; o.indexed = true; } else {
+        if (o.narrow && shorts && plain_list && inline_indices.empty() && kind != 9) {      // most draws. Restart indices only as Vulkan wants them
+            if (o.shorts.size() < total) o.shorts.resize(total); u16* to = o.shorts.data(); for (size_t k = 0; k < parts.size();) { u32 first = parts[k].first, n = parts[k].count; for (k++; k < parts.size() && parts[k].first == first + n; k++) n += parts[k].count; if (!n) continue; read_shorts(source(*s.memory, (s(0x1820) & 15) == 1 ? MAIN : LOCAL, (s(0x181C) & 0x7FFFFFFE) + first * 2, n * 2, room), n, cut, cutting, to, r); to += n; }
+            if (r.low > r.high) return false; if (r.low + base <= kIndexMask && r.high + base <= kIndexMask && (!r.cuts || (strip && cut == 0xFFFF))) { o.as_shorts = o.indexed = true; o.indices.clear(); o.lowest = r.low; low = r.low + base; high = r.high + base; o.restart = r.cuts; o.count = r.cuts ? total : trim(total); } else r = {};
+        }
+        if (o.as_shorts) {} else if (o.ready) { o.indices.clear(); low = (o.got.low + base) & kIndexMask; high = low + (o.got.high - o.got.low); o.restart = o.got.restart; o.count = o.got.count; o.indexed = true; } else {
         std::vector<u32>& raw = rewrite ? list : o.indices; if (raw.size() < total || !rewrite) raw.resize(total); to = raw.data();
         if (!inline_indices.empty()) { memcpy(to, inline_indices.data(), sum * 4); look_indices(to, total, cut, cutting, r); }
         else for (size_t k = 0; k < parts.size();) {                  // pairs that follow each other are read at once
@@ -245,13 +257,13 @@ bool geometry(const State& s, u32 kind, bool with_indices, std::span<const Primi
         if (one) { if (rewrite) rewritten([](u32 i) { return i; }, total); else o.count = trim(total); }
         else { if (list.size() < total) list.resize(total); u32 n = 0; for (auto& p : parts) for (u32 i = 0; i < p.count; i++) list[n++] = p.first + i - low; if (rewrite) rewritten([](u32 i) { return list[i]; }, total); else o.indices.assign(list.begin(), list.begin() + trim(total)); o.indexed = true; }
     }
-    if (rewrite) o.indexed = true; if (o.indexed && !o.ready) o.count = (u32)o.indices.size(); if (!o.count) return false; o.first_index = (s32)low;
+    if (rewrite) o.indexed = true; if (o.indexed && !o.ready && !o.as_shorts) o.count = (u32)o.indices.size(); if (!o.count) return false; o.first_index = (s32)low;
     if (!inline_data.empty()) { u32 at = 0; for (u32 a = 0; a < kAttributes; a++) if (enabled >> a & 1) { o.attribute[a][0] = (s32)at; o.attribute[a][1] = (s32)stride; at += (element_bytes(s(0x1740 + a * 4), s(0x1740 + a * 4) >> 4 & 15) + 3) & ~3u; } o.vertex_bytes = ((size_t)total * stride + 63) & ~(size_t)63; return o.vertex_bytes <= kMostBytes; }
     static constexpr u32 kVertexAddress = 0x1FFFFFFF;                // the chip adds place and base in 29 bits: a game stores "place minus base" when an array lies below the base, and the sum wraps
     // Which bytes every attribute needs; ranges that touch (interleaved attributes) become one. The program reads no others than those in 0x1FF0 (true for every draw of the recorded frames).
     struct Need { u32 space, attribute; u64 from, to; } need[kAttributes]; u32 n = 0; enabled &= s(0x1FF0);
-    for (u32 a = 0; a < kAttributes; a++) if (enabled >> a & 1) {
-        u32 word = s(0x1740 + a * 4), step = word >> 8 & 0xFF, every = word >> 16, where = s(0x1680 + a * 4), l = low, h = high; if (every <= 1) every = 0;
+    for (u32 bits = enabled; bits; bits &= bits - 1) {
+        const u32 a = (u32)std::countr_zero(bits); u32 word = s(0x1740 + a * 4), step = word >> 8 & 0xFF, every = word >> 16, where = s(0x1680 + a * 4), l = low, h = high; if (every <= 1) every = 0;
         if (every && s(0x1FC0) >> a & 1) { if (h - l + 1 >= every || l % every > h % every) { l = 0; h = every - 1; } else { l %= every; h %= every; } } else if (every) { l /= every; h /= every; }
         u32 address = ((where & 0x7FFFFFFF) + s(0x1738)) & kVertexAddress; o.attribute[a][1] = (s32)step; o.attribute[a][2] = (s32)every; Need x{ where >> 31, a, address + (u64)l * step, address + (u64)h * step + element_bytes(word, word >> 4 & 15) }; u32 k = n++; for (; k && (need[k - 1].space > x.space || (need[k - 1].space == x.space && need[k - 1].from > x.from)); k--) need[k] = need[k - 1]; need[k] = x;
     }

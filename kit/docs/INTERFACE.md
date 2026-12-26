@@ -145,6 +145,7 @@ Without this section the runtime reads the disc's `PARAM.SFO` and tells the game
 | Name | How often | What it is for |
 |---|---|---|
 | `second_cache` | 0..1 | names of threads of the game that get the second cache of a processor with two |
+| `sound` | 0..1 | names of threads of the game that deliver sound (its sound engine, the mixer and the display of films): they go before other programs |
 
 #### [folders]
 
@@ -181,6 +182,7 @@ Code and waiting:
 | Name | When, on which thread | Notes |
 |---|---|---|
 | `code_hook` | at each place of `patches.txt` with `first` or `instead`, if its group is on, on the thread of the game that comes there | `at` is the address. Return true if the place is known, else the program stops and names it |
+| `spu_place` | when the first SPU thread or raw SPU is made, and by the native versions | where a translated SPU program lies in the version of the game that runs, if that is not `p.guest`. For ports that know several versions of a game |
 | `waits_for_job` | a thread of the game begins to wait at a queue without a limit of time. The lock of the queue is held: do not wait, call nothing of the kernel | true: this is a wait for a job that may have been forgotten; then `job_left_behind` is asked every 2 ms. Only asked if both are filled |
 | `job_left_behind` | every 2 ms in such a wait, the same thread, the same lock | true: a job lay there. The wait ends with an empty event |
 
@@ -189,6 +191,9 @@ Pictures:
 | Name | When, on which thread | Notes |
 |---|---|---|
 | `display_set` | `cellGcmSetFlipMode`, on the thread of the game that calls it | usually the last call when a game sets up its display |
+| `marked` | the thread of the graphics commands: it came to a report of the kind 0x70 + number | only for a game that waits for the answers of the last picture before it begins the next one, together with the next two (see CHANGES.md) |
+| `asked` | the same thread: a question for the number of pixels seen | the place of the answer |
+| `reported` | the same thread: such an answer was written | in the order of the questions |
 | `flip` | the game asks for the next picture, on the thread of the game that asks | before the flip is written into the queue |
 | `reader_leaves` | every `cellGcmAddressToOffset`, on the calling thread | true: this call comes when the game is about to overwrite the jump at which the reader of the queue waits; the reader goes on first |
 | `card_start` | the renderer has started, on the thread "graphics" | not in a run without drawing |
@@ -205,6 +210,10 @@ Players. A port is a controller of the console, 0 to 6:
 | `where` | the same | what this player does now: a number of the table in `input.h`. The table still is the first game's, see `STILL_OF_TM.md` |
 | `scheme` | the same | which button layout is chosen: a number of the same tables |
 | `in_match` | at every picture on "graphics" until it was true once, and on the window's thread when the player closes the window | true: something is lost by leaving. Then the player is asked |
+| `players` | from the thread of the devices, before every look at the controllers | the ports that have a player of this PC in the game now, a bit for each; 0: not known. Two controllers that both have a player are never taken for one |
+| `triggers` | from the thread of the devices, about a hundred times a second while the option `adaptive_triggers` is on | what lies in the triggers of this player now (`input::Feels`), for a DualSense |
+| `in_play` | from a thread of `pause_self.cpp`, every 10 ms while the window is behind or the controller is gone | only together. `in_play`: one player of this PC is in the middle of the game and its clock runs; `paused`: the game's own pause is on. Then the game stands still while a reason lasts. Without them START is pressed once, if `where` says that somebody plays |
+| `paused` | the same | see `in_play` |
 
 `first_port`, `where`, `scheme`, `in_match` read the game's memory while the game changes it. They must stand any value they find.
 
@@ -217,10 +226,10 @@ Lines in the `.txt` lists: what stands behind `;` is explanation, empty lines co
 | List | Line | Who reads it | What a mistake does |
 |---|---|---|---|
 | hooks | `ADDRESS`, hexadecimal: a function of the program that asks the table first, so that `code_ready` and `start` can take it over even from direct calls | `ppu.exe --hooks` | an address at which no function starts is refused with its line |
-| patches | `ADDRESS OLD NEW GROUP`, hexadecimal. NEW is an instruction, `first`, `instead`, or a rule for time (`tick`, `turn`, `step`, `*f1`, `^f1`, `~f1`, `/r6`, `#r3`; see the head of `tools/ppu/main.cpp`), or `device`: this `lwz` or `stw` reaches a register of a raw SPU (`tools/scan/raw_spu.py PROGRAM.elf` finds them and writes the lines). GROUP: `ALWAYS`, `FPS` (on unless the rate is 30) or `TEST` | `ppu.exe --patches` | another instruction at that place is refused |
+| patches | `ADDRESS OLD NEW GROUP`, hexadecimal. NEW is an instruction, `first`, `instead`, or a rule for time (`tick`, `turn`, `hit`, `step`, `*f1`, `^f1`, `~f1`, `/r6`, `#r3`; see the head of `tools/ppu/main.cpp`), or `device`: this `lwz` or `stw` reaches a register of a raw SPU (`tools/scan/raw_spu.py PROGRAM.elf` finds them and writes the lines). `hit` asks `code_hook` with the address + 80000000: the game puts 1 into `c.pad0` if the call is to be made. `=NAME` behind the group and lines `ADDRESS hook =NAME`: the list of another version of the game, NAME is the place in the version that the runtime names. GROUP: `ALWAYS`, `FPS` (on unless the rate is 30), `RING` (with TMX_SOUND_RING=16) or `TEST` | `ppu.exe --patches` | another instruction at that place is refused |
 | states | made: rows of 44 numbers, nothing of the game | the compiler, into `runtime/src/pipes.cpp` | a list that is named and not there stops the build. Without a list the game learns its pipelines while it is played |
 | sizes | made: JSON | `tools/spu/translate.py` | changes the speed, never a result |
-| natives | `IMAGE SHA-1 ADDRESS FUNCTION changes REGISTERS reads REGISTERS` | `tools/spu/translate.py`, and the compiler for both halves | another program with that name, or an address without a loop, is refused |
+| natives | A loop: `IMAGE SHA-1 ADDRESS FUNCTION changes REGISTERS reads REGISTERS`. A whole function: `IMAGE SHA-1 ADDRESS FUNCTION function`, with `jumps` behind it if it may go on at another place. A piece inside a function: `IMAGE SHA-1 ADDRESS FUNCTION until ADDRESS changes .. reads ..`. A place that has to be enterable: `IMAGE SHA-1 ADDRESS entry`. A program that is translated closely: `IMAGE SHA-1 closely`. What the functions look like: the head of `tools/spu/natives.py` | `tools/spu/translate.py`, and the compiler for both halves | another program with that name, or an address without a loop, is refused |
 | repairs | `IMAGE SHA-1 ADDRESS OLD NEW`: one instruction of an SPU program (ADDRESS: in local store, as it is linked) and the one that takes its place. For real mistakes of the game only, with the reason behind `;`. The translation has the new word, and the runtime puts it into the image in memory before the first SPU starts (the log says so) | `tools/spu/translate.py --repairs` | another program with that name, or another instruction at that place, is refused |
 
 Each program has its own hooks and patches. Addresses hold for one version of one program.

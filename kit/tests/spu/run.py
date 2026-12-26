@@ -6,7 +6,7 @@ import numpy as np
 K = Path(__file__).resolve().parents[2]; sys.path[:0] = [str(Path(__file__).parent), str(K / 'tools/spu'), str(K / 'tools')]; import where; GAME = where.need_game()
 import isa, model, translate
 T = GAME / 'build/tests/spu'; CL = where.CLANG_CL
-FLAGS = ['-nologo', '-std:c++20', '-O2', '-EHsc', '-D_CRT_SECURE_NO_WARNINGS', '-arch:AVX2', '-clang:-ffp-contract=off', '-clang:-frounding-math']
+FLAGS = ['-nologo', '-std:c++20', '-O2', '-EHsc', '-D_CRT_SECURE_NO_WARNINGS', '-DTMX_SPU_EVERY_CHANNEL', '-arch:AVX2', '-clang:-ffp-contract=off', '-clang:-frounding-math']
 CASE = np.dtype([('h', '<u4', 8), ('v', 'V16', 4)]); RESULT = np.dtype([('t', 'V16'), ('others', '<u4'), ('stored', '<u4'), ('at', '<u4'), ('pc', '<u4'), ('fpscr', '<u4'), ('halt', '<u4'), ('channel', '<u4'), ('value', '<u4'), ('interrupts', '<u4'), ('pad', '<u4', 3), ('data', 'V16')])
 PC = 0x1000; STEP_ONLY = isa.BRANCH | translate.IND | {'bisl'} | set(translate.HALT); SKIP = {'stop', 'stopd', 'iret'} | translate.UNKNOWN
 def words():

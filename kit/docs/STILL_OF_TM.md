@@ -6,6 +6,15 @@ It cannot see offsets inside game objects, numbers of SPU programs, or habits th
 
 Who: the step of our plan that removes it. 7 = the empty game, 8 = the second game, 9 = menus, input, setup and release. "-" = nothing of the game, only a number that looks like it.
 
+## Taken in on 25 December 2026, and what is still missing
+Both games were brought together: everything of the first game's version 1.0.0 and of the second game's tests up to 10, but:
+| What | Where it is | When it is needed |
+|---|---|---|
+| The setup of 1.0.0: one folder, downloads of what is missing, versions 1.00 to 1.06 of a game, saves from RPCS3, "save a report", RecompLauncher's rules | the first game's own tree: `launcher/src/one_folder.*, fetch.*, report.*, bring_saves.*` and its `app, page, finder, sources, prepare`; the two pages of the menu in `runtime/parts/setup` | before the next game is packed for players (PLAYER_STANDARD, sections 1 and 2) |
+| Photo mode | `runtime/parts/photo`: whole, names no game. Copy it into the game's `src` and give it a `photo_game.cpp` (struct Game in photo.h). It wants the game's picture effects on the card (`passes.h`, `post_game.h`) | when the game has them |
+| The movement of pixels and the light for the upscalers | `runtime/parts/effects`: the first game's passes that feed them, a pattern | with the upscalers; the makers' side (`upscale_*.cpp`) is in the kit |
+| FSR 1 of the second game | taken out again: only the newest versions | never |
+
 ## Tools
 | File | What of TM is in it | Who |
 |---|---|---|
@@ -110,11 +119,48 @@ Brought up to date on 24 December, 6:20. A second game runs with it.
 - `tmx`: name space, folder of the headers, prefix of all environment variables, `tmx.exe`, `tmx_code.dll`. It comes from TM's file names but says nothing about the game. Whether it stays is a decision of the lead session; changing it touches every file.
 - `TM_FUNC`, `TM_INLINE`, `TM_BARRIER` in `runtime/include/tmx/ppu.h`, and so in all generated code. The proof "generated code byte for byte the same" forbids a change before step 7.
 
+## Files that came with the two games on 25 December 2026
+| File | What of TM is in it | Who |
+|---|---|---|
+| `docs/LESSONS.md` | the paper names it as the example | - |
+| `docs/PLAYBOOK.md` | the paper names it as the example | - |
+| `docs/PLAYER_STANDARD.md` | the paper names it as the example | - |
+| `launcher/config/config.cpp` | words: this game | 9 |
+| `launcher/config/game.h` | words: Twisted | 9 |
+| `launcher/packaging/check_release.py` | words: Twisted | 9 |
+| `launcher/shared/ui/overlay/fps_overlay.cpp` | words: Twisted | 9 |
+| `launcher/shared/ui/overlay/fps_overlay.h` | words: Twisted | 9 |
+| `launcher/src/where.h` | words: this game | 9 |
+| `launcher/tests/config.mutants.py` | words: Twisted, twisted | 9 |
+| `launcher/tests/config_test.py` | words: BCUS98106, Twisted | 9 |
+| `runtime/parts/photo/photo.cpp` | words: 1.06, VEHICLE, vehicle | 9 |
+| `runtime/src/audio.cpp` | words: 958DFC, 95A174 | 9 |
+| `runtime/src/shelf.h` | words: this game | 9 |
+| `runtime/src/spu_threads.cpp` | registers of a raw SPU, nothing of the game | - |
+| `runtime/src/surfaces.cpp` | words: 1.06 | 9 |
+| `tests/ppu/device_test.py` | registers of a raw SPU, nothing of the game | - |
+| `tests/system/raw_spu.cpp` | registers of a raw SPU, nothing of the game | - |
+| `tests/system/raw_spu.mutants.py` | registers of a raw SPU, nothing of the game | - |
+| `tests/system/trophies_show.cpp` | words: NPWR00295 | 9 |
+| `tools/ppu/ppu.h` | words: 1.06 | 9 |
+| `tools/scan/raw_spu.py` | registers of a raw SPU, nothing of the game | - |
+
 ## Every allowed hit
 Written by `tests/clean.py --write`. A file may hold these words so many times, and no other word of the game.
 
-- `launcher/src/options.cpp`: `mouse_car`
+- `docs/LESSONS.md`: `vehicle`
+- `docs/PLAYBOOK.md`: `Twisted`
+- `docs/PLAYER_STANDARD.md`: `Twisted` x3
+- `launcher/config/config.cpp`: `this game`
+- `launcher/config/game.h`: `Twisted` x2
+- `launcher/packaging/check_release.py`: `Twisted` x6
+- `launcher/shared/ui/overlay/fps_overlay.cpp`: `Twisted`
+- `launcher/shared/ui/overlay/fps_overlay.h`: `Twisted`
+- `launcher/src/options.cpp`: `mouse_car`, `twisted`
+- `launcher/src/where.h`: `this game`
 - `launcher/tests/card_lost_test.py`: `Twisted`, `twisted`
+- `launcher/tests/config.mutants.py`: `Twisted` x2, `twisted`
+- `launcher/tests/config_test.py`: `BCUS98106`, `Twisted` x2
 - `launcher/tests/fake_game.cpp`: `Twisted`
 - `launcher/tests/fake_rpcs3.cpp`: `01.06`
 - `launcher/tests/finder_test.cpp`: `01.06` x3, `1.06`, `4.92` x3, `BCUS98106` x5, `Twisted` x26, `weapons.bnk` x2
@@ -129,25 +175,34 @@ Written by `tests/clean.py --write`. A file may hold these words so many times, 
 - `launcher/tests/release_proof.py`: `Twisted` x4, `clown`, `tmxconfig`
 - `launcher/tests/stage_test.cpp`: `Twisted`
 - `launcher/tests/window_test.py`: `Twisted`
+- `runtime/parts/photo/photo.cpp`: `1.06`, `VEHICLE` x2, `vehicle` x2
 - `runtime/src/ac3.cpp`: `the game's movies`
 - `runtime/src/ac3.h`: `the game's movies`
+- `runtime/src/audio.cpp`: `958DFC`, `95A174`
 - `runtime/src/audio_decode.cpp`: `the game's movies`
 - `runtime/src/button_pictures.cpp`: `0x35A5B0`, `IN_CAR` x3, `globals.psarc` x2
 - `runtime/src/gcm.cpp`: `vehicle`
 - `runtime/src/input.cpp`: `0x12B440`, `0x12C3A8`, `0x151228`, `0x18FC28`, `AT_GUN` x6, `HELICOPTER` x6, `IN_CAR` x8, `T_TURBO` x3, `helicopter`, `mouse_car` x4, `steer_ramp` x2
 - `runtime/src/input.h`: `AT_GUN` x2, `HELICOPTER`, `IN_CAR` x2, `Juggernaut`, `T_TURBO`
-- `runtime/src/input_inner.h`: `mouse_car`, `steer_ramp`
-- `runtime/src/input_options.cpp`: `mouse_car` x2, `steer_ramp`
+- `runtime/src/input_inner.h`: `mouse_car`, `steer_ramp`, `this game`
+- `runtime/src/input_options.cpp`: `mouse_car` x3, `steer_ramp`
+- `runtime/src/menu_book.cpp`: `1.06` x3
 - `runtime/src/menu_movie.cpp`: `clown`
+- `runtime/src/menu_texts.cpp`: `1.06` x6, `Twisted` x3, `VEHICLE` x2, `vehicle` x2
 - `runtime/src/pads.cpp`: `IN_CAR`
 - `runtime/src/services.cpp`: `36524`
 - `runtime/src/settings.cpp`: `mouse_car`
 - `runtime/src/shaders.cpp`: `this game` x2
+- `runtime/src/shelf.h`: `this game`
+- `runtime/src/spu_threads.cpp`: `0x4300C` x2, `0x43014` x3, `0x44034` x2
+- `runtime/src/surfaces.cpp`: `1.06`
 - `runtime/src/trophies.cpp`: `0xB8D8F0`
 - `runtime/src/video.cpp`: `the game's movies`
-- `tests/input/input_test.cpp`: `0x5C08B0`, `0x5C0BF0`, `0x819A0`, `0x822E0`, `0x82C90`, `AT_GUN` x7, `HELICOPTER` x10, `IN_CAR` x19, `helicopter`, `mouse_car` x2
+- `tests/input/input_test.cpp`: `0x5C08B0`, `0x5C0BF0`, `0x819A0`, `0x822E0`, `0x82C90`, `AT_GUN` x8, `HELICOPTER` x11, `IN_CAR` x23, `helicopter`, `mouse_car` x3
 - `tests/input/input_test.mutants.py`: `AT_GUN` x2, `IN_CAR`
+- `tests/menus/menu_book_test.cpp`: `1.06`
 - `tests/menus/menu_keys_test.cpp`: `IN_CAR` x5
+- `tests/ppu/device_test.py`: `0x43014` x2, `43014` x6
 - `tests/ppu/patch_test.py`: `0x2DE610`, `0x2DE614`, `0x3218C8`, `2DE338`, `2DE610` x2, `3218C4`, `f_001C2BE0`
 - `tests/ppu/wait.py`: `f_0094C448` x3
 - `tests/spu/flow.cpp`: `41_policy_ED6280` x2
@@ -155,8 +210,14 @@ Written by `tests/clean.py --write`. A file may hold these words so many times, 
 - `tests/system/np.cpp`: `BCUS98106` x4, `NPWR00000` x2, `f_0014FB0C`, `f_0019AD78`, `f_0019C8DC`, `f_00293CF0` x2, `f_00295A60`, `f_002BF674`, `f_002BF76C`, `f_002BFA3C`, `f_002C10DC`, `f_002C1170`, `f_002C14BC`, `f_0035B8B0`, `f_0035B9D4`
 - `tests/system/pads.cpp`: `IN_CAR`
 - `tests/system/player.cpp`: `Twisted`, `mouse_car` x7
+- `tests/system/raw_spu.cpp`: `0x4300C` x2, `0x43014` x4, `0x44034` x7, `43014`, `44034`
+- `tests/system/raw_spu.mutants.py`: `0x43014` x4
 - `tests/system/saves.cpp`: `183678`, `183910`, `183F44`, `1841F8`, `184528`, `1AE748`, `1AEE38`, `BCUS98106` x4, `NPWR00295` x2, `NPWR99999`, `Twisted` x3
 - `tests/system/sound.cpp`: `958DFC`, `95A174`
 - `tests/system/system.cpp`: `BCUS98106` x12
+- `tests/system/trophies_show.cpp`: `NPWR00295` x2
 - `tests/system/video.cpp`: `7ACEC0`, `7AD048`, `7AD6C4`
+- `tools/ppu/main.cpp`: `1.06`
+- `tools/ppu/ppu.h`: `1.06`
+- `tools/scan/raw_spu.py`: `0x4300C`, `0x43014`, `0x44034`
 - `tools/scan/spu_library.py`: `4.92` x2

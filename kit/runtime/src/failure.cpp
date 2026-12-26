@@ -2,7 +2,7 @@
 #include "rt.h"
 
 namespace tmx::rt {
-extern bool (*program_stopped)(const char* why);                       // launcher/overlay/program.h
+void pads_quiet(bool close); extern bool (*program_stopped)(const char* why);                       // launcher/overlay/program.h
 static thread_local bool walking;
 static std::string place(u64 at) {
     char f[MAX_PATH] = "?", l[MAX_PATH + 32]; HMODULE m = nullptr; if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (const char*)at, &m) || !m) { snprintf(l, sizeof l, "no module at %llX", at); return l; }
@@ -24,7 +24,7 @@ static std::string who(HANDLE t) {                                    // the nam
     using Ask = LONG(WINAPI*)(HANDLE, int, void*, ULONG, ULONG*); void* from = nullptr; if (auto ask = (Ask)(void*)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQueryInformationThread")) ask(t, 9, &from, sizeof from, nullptr); return "without a name (" + std::to_string(GetThreadId(t)) + "), started at " + place((u64)from);
 }
 static CONTEXT over; static HANDLE over_thread;
-static DWORD WINAPI overflow(void*) { log("STOPPED: host stack overflow at %s, thread %s; came from %s", place(over.Rip).c_str(), who(over_thread).c_str(), places(over).c_str()); if (program_stopped) program_stopped("a thread of the port needed more stack than it has"); finish(4, "stopped"); }
+static DWORD WINAPI overflow(void*) { log("STOPPED: host stack overflow at %s, thread %s; came from %s", place(over.Rip).c_str(), who(over_thread).c_str(), places(over).c_str()); pads_quiet(false); if (program_stopped) program_stopped("a thread of the port needed more stack than it has"); finish(4, "stopped"); }
 static LONG CALLBACK crash(EXCEPTION_POINTERS* e) {
     if (walking) return EXCEPTION_CONTINUE_SEARCH; auto& x = *e->ExceptionRecord; u32 code = x.ExceptionCode;
     if (code == EXCEPTION_STACK_OVERFLOW) { over = *e->ContextRecord; over_thread = OpenThread(THREAD_QUERY_INFORMATION, FALSE, GetCurrentThreadId()); CreateThread(nullptr, 0, overflow, nullptr, 0, nullptr); for (;;) Sleep(1000); }      // hardly any stack is left here

@@ -46,7 +46,11 @@ for m in re.finditer(rb'JOBCRT Ver(\d+)', d):
     progs.append(dict(kind='job', file=o, va=va(o), size=i + 0x20 - o, header=[W(o + 0x3C + 4 * k) for k in range(9)], info=[W(i + 16 + 4 * k) for k in range(8)]))
 # ---- raw images with a signature. A policy module works with what the SPURS kernel keeps at 1C0 and 1D0: all of Sony's own do, and no job does
 signed = [m.start() for m in re.finditer(rb'(?s)(?=(?:[\x42\x43]..[\x02\x82]){4})', d) if not m.start() % 16 and all(W(m.start() + 4 * k) & 0xFE00007F == 0x42000002 for k in range(4))]
-signed = [o for o in signed if not inside(o) and segment(o) and o >= text[segment(o)[2]] and all(u['file'] != o for u in unknown)]
+# Some modules that are loaded by hand (DEADDEAD twice at +28, see below) have other words in place of the signature, the first equal to the fourth: they are known by the header alone
+for m in re.finditer(rb'(?=(?:\xde\xad){4})', d):
+    o = m.start() - 0x28
+    if o >= 0 and o % 128 == 0 and W(o) == W(o + 12) and o not in signed and W(o + 0x1C) % 16 == W(o + 0x10) % 4 == 0 and 48 <= W(o + 0x1C) <= W(o + 0x10) < 0x40000: signed.append(o)
+signed = sorted(o for o in signed if not inside(o) and segment(o) and o >= text[segment(o)[2]] and all(u['file'] != o for u in unknown))
 address = {}                                                                   # who points where
 wanted = {va(o) for o in signed}
 for o in data:
@@ -63,6 +67,7 @@ def module(o, end):
     elif h and h[6] == h[7] == 0xDEADDEAD: at, entry, stop = h[3] - 0x30, h[0], h[1] - (h[3] - 0x30)
     else: return None
     room = end - o; size = next((s for a in address.get(va(o), []) if a + 8 <= len(d) for s in [W(a + 4)] if 0 <= room - s < 0x100 and s % 16 == 0 and s >= 48), 0)
+    if not size and stop <= 48 and at + room > 0x40000: room = min([W(a) - va(o) for a in data if 48 < W(a) - va(o) < room] + [room])      # nothing says how long it is, and up to the next program is more than local store: up to the next thing that something points to
     if not size: size = min(room, stop) if stop > 48 else room; size = max(48, len(d[o:o + size].rstrip(b'\0')) + 15 & ~15)
     if at % 16 or entry % 4 or not at <= entry < at + size or at + size > 0x40000: return None      # no place or entry that makes sense: listed as unknown
     return dict(kind='module', file=o, va=va(o), size=size, entry=entry, loads=[dict(at=at, file=0, bytes=size, memory=size, code=True)])

@@ -115,17 +115,19 @@ TM_INLINE void stf(u8* p, f64 d) { st32(p, narrow(d)); }
 // ---- integers
 TM_INLINE u64 rot64(u64 x, u32 n) { return _rotl64(x, (int)n); }
 TM_INLINE u64 rot32(u64 x, u32 n) { u64 y = _rotl((u32)x, (int)n); return y | y << 32; }   // the low word, twice
-TM_INLINE void cr_set(Ppu& c, u32 f, bool lt, bool gt, bool eq) { c.cr[f * 4] = lt; c.cr[f * 4 + 1] = gt; c.cr[f * 4 + 2] = eq; c.cr[f * 4 + 3] = c.so; }
-TM_INLINE void cmp_s(Ppu& c, u32 f, s64 a, s64 b) { cr_set(c, f, a < b, a > b, a == b); }
-TM_INLINE void cmp_u(Ppu& c, u32 f, u64 a, u64 b) { cr_set(c, f, a < b, a > b, a == b); }
-TM_INLINE void rc0(Ppu& c, u64 x) { cmp_s(c, 0, (s64)x, 0); }
-TM_INLINE void cmp_f(Ppu& c, u32 f, f64 a, f64 b) { c.cr[f * 4] = a < b; c.cr[f * 4 + 1] = a > b; c.cr[f * 4 + 2] = a == b; c.cr[f * 4 + 3] = a != a || b != b; }
-TM_INLINE u64 add_c(Ppu& c, u64 a, u64 b, u8 in) { u64 s; c.ca = _addcarry_u64(in, a, b, &s); return s; }
-TM_INLINE u64 sraw(Ppu& c, u64 s, u32 n) {
+// What a function keeps for itself of the registers that nobody reads after it (tools/ppu/scratch.cpp)
+struct Local { u8 cr[32]; u64 r0, r11, r12, ctr; f64 f0; V v0, v1; u8 ca, so; };
+template <class C> TM_INLINE void cr_set(C& c, u32 f, bool lt, bool gt, bool eq) { c.cr[f * 4] = lt; c.cr[f * 4 + 1] = gt; c.cr[f * 4 + 2] = eq; c.cr[f * 4 + 3] = c.so; }
+template <class C> TM_INLINE void cmp_s(C& c, u32 f, s64 a, s64 b) { cr_set(c, f, a < b, a > b, a == b); }
+template <class C> TM_INLINE void cmp_u(C& c, u32 f, u64 a, u64 b) { cr_set(c, f, a < b, a > b, a == b); }
+template <class C> TM_INLINE void rc0(C& c, u64 x) { cmp_s(c, 0, (s64)x, 0); }
+template <class C> TM_INLINE void cmp_f(C& c, u32 f, f64 a, f64 b) { c.cr[f * 4] = a < b; c.cr[f * 4 + 1] = a > b; c.cr[f * 4 + 2] = a == b; c.cr[f * 4 + 3] = a != a || b != b; }
+template <class C> TM_INLINE u64 add_c(C& c, u64 a, u64 b, u8 in) { u64 s; c.ca = _addcarry_u64(in, a, b, &s); return s; }
+template <class C> TM_INLINE u64 sraw(C& c, u64 s, u32 n) {
     s32 x = (s32)s; n &= 63; if (n > 31) { c.ca = x < 0; return (u64)(s64)(x >> 31); }
     c.ca = x < 0 && (x & ((1u << n) - 1)); return (u64)(s64)(x >> n);
 }
-TM_INLINE u64 srad(Ppu& c, u64 s, u32 n) {
+template <class C> TM_INLINE u64 srad(C& c, u64 s, u32 n) {
     s64 x = (s64)s; n &= 127; if (n > 63) { c.ca = x < 0; return (u64)(x >> 63); }
     c.ca = x < 0 && (x & ((1ull << n) - 1)); return (u64)(x >> n);
 }
@@ -140,9 +142,13 @@ TM_INLINE u64 divd(u64 a, u64 b) { s64 x = (s64)a, y = (s64)b; return !y || (y =
 TM_INLINE u64 divdu(u64 a, u64 b) { return b ? a / b : 0; }
 TM_INLINE u32 get_cr(const Ppu& c) { u32 x = 0; for (int i = 0; i < 32; i++) x |= (u32)c.cr[i] << (31 - i); return x; }
 TM_INLINE void set_cr(Ppu& c, u32 fields, u64 x) { for (u32 f = 0; f < 8; f++) if (fields >> (7 - f) & 1) for (u32 i = 0; i < 4; i++) c.cr[f * 4 + i] = (u8)((u32)x >> (31 - f * 4 - i) & 1); }
+TM_INLINE bool cr_own(u32 field) { return field < 2 || field > 4; }
+TM_INLINE u32 get_cr(const Local& l, const Ppu& c) { u32 x = 0; for (int i = 0; i < 32; i++) x |= (u32)(cr_own(i / 4) ? l.cr[i] : c.cr[i]) << (31 - i); return x; }
+TM_INLINE void set_cr(Local& l, Ppu& c, u32 fields, u64 x) { for (u32 f = 0; f < 8; f++) if (fields >> (7 - f) & 1) for (u32 i = 0; i < 4; i++) (cr_own(f) ? l.cr : c.cr)[f * 4 + i] = (u8)((u32)x >> (31 - f * 4 - i) & 1); }
 TM_INLINE u32 reserve32(Ppu& c, u8* m, u32 ea) { c.res_version = line_read(ea); u32 x = ld32(m + ea); _ReadWriteBarrier(); c.res_addr = ea; c.res_size = 4; c.res_value = x; return x; }
 TM_INLINE u64 reserve64(Ppu& c, u8* m, u32 ea) { c.res_version = line_read(ea); u64 x = ld64(m + ea); _ReadWriteBarrier(); c.res_addr = ea; c.res_size = 8; c.res_value = x; return x; }
 TM_INLINE void stcx(Ppu& c, u8* m, u32 ea, u64 x, u32 size) { bool ok = store_conditional(c, m, ea, x, size); cr_set(c, 0, false, false, ok); }
+TM_INLINE void stcx(Local& l, Ppu& c, u8* m, u32 ea, u64 x, u32 size) { bool ok = store_conditional(c, m, ea, x, size); cr_set(l, 0, false, false, ok); }
 
 // ---- scalar floating point
 TM_INLINE f64 single(f64 x) { return (f64)(f32)x; }
@@ -212,8 +218,8 @@ TM_INLINE V bias8(V a) { return _mm_xor_si128(a, _mm_set1_epi8(-128)); }
 TM_INLINE V bias16(V a) { return _mm_xor_si128(a, _mm_set1_epi16(-32768)); }
 TM_INLINE V bias32(V a) { return _mm_xor_si128(a, _mm_set1_epi32(INT32_MIN)); }
 
-TM_INLINE void cr6(Ppu& c, V r) { int k = _mm_movemask_epi8(r); c.cr[24] = k == 0xFFFF; c.cr[25] = 0; c.cr[26] = k == 0; c.cr[27] = 0; }
-TM_INLINE void cr6_bounds(Ppu& c, V r) { c.cr[24] = 0; c.cr[25] = 0; c.cr[26] = _mm_testz_si128(r, r) != 0; c.cr[27] = 0; }
+template <class C> TM_INLINE void cr6(C& c, V r) { int k = _mm_movemask_epi8(r); c.cr[24] = k == 0xFFFF; c.cr[25] = 0; c.cr[26] = k == 0; c.cr[27] = 0; }
+template <class C> TM_INLINE void cr6_bounds(C& c, V r) { c.cr[24] = 0; c.cr[25] = 0; c.cr[26] = _mm_testz_si128(r, r) != 0; c.cr[27] = 0; }
 
 // Lane by lane, for everything the host has no single instruction for. T: element of the inputs and the result.
 template <class T, class F> TM_INLINE V each(V a, V b, F f) {
@@ -326,7 +332,7 @@ TM_INLINE V vctuxs(V b, u32 n) {
 }
 
 // Changes of the game that an option turns on while it runs (the game's patches.txt): one byte per group, 0 = the original instructions run. code_hook is the runtime's.
-enum PatchGroup : u32 { FPS, TEST, ALWAYS, PATCH_GROUPS };            // ALWAYS: mistakes of the game itself, at every rate
+enum PatchGroup : u32 { FPS, TEST, ALWAYS, RING, PATCH_GROUPS };            // ALWAYS: mistakes of the game itself, at every rate. RING: a longer ring of sound (TMX_SOUND_RING=16)
 struct CodeState { u8 on[PATCH_GROUPS]; double part; u32 number; bool tick; };    // part: the time of this picture as a part of the 1/30 s the game was made for, at most 1; number: whole 1/30 s so far; tick: a new one began with this picture
 #ifdef TMX_MODULE
 extern CodeState* code_states; TM_INLINE CodeState& code_state() { return *code_states; }   // in tmx_code.dll: the runtime's

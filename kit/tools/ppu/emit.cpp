@@ -404,6 +404,7 @@ void Emitter::function(S& out, const Function& f, const char* linkage) {
     keeps_frame = false;
     if (p.set_jump) for (u32 a : f.code) { u32 w = p.im.w(a); if (f_op(w) == 18 && w & 1 && jump_target(a, w) == p.set_jump) keeps_frame = true; }
     if (f.start == p.long_jump && f.start) out += "tmx::u32 jb = (tmx::u32)c.r[3];\n";
+    const Scratch::Info* own = nullptr; if (scratch) if (const Scratch::Info& y = scratch->f[scratch->index.at(f.start)]; y.local) { own = &y; out += "tmx::Local l{}; l.so = c.so; " + scratch->in(y.li) + "\n"; } size_t nth = 0;
     std::set<u32> waits = waiting_loads(p, f); if (p.waited_in.count(f.start)) waits.insert(f.code.begin(), f.code.end()); u32 next = f.start; bool open = true;             // open: control can reach `next` from the line before
     for (u32 a : f.code) {
         if (a != next && open) die("hole in function %08X at %08X", f.start, next);
@@ -411,12 +412,14 @@ void Emitter::function(S& out, const Function& f, const char* linkage) {
         if (f.labels.count(a)) out += fmt("L%X:;\n", a);
         S s = one(w);
         if (s.empty()) { unsupported[a] = w; s = fmt("tmx::bad_instruction(c, 0x%X, 0x%08X);", a, w); }
+        nth++; if (own) s = scratch->rewrite(s, p, *own, a, w, nth < f.code.size() && f.code[nth] == a + 4 ? own->live[nth] : ~0u);
         if (waits.count(a)) s = as_volatile(s);
         if (auto q = p.patches.find(a); q != p.patches.end()) {               // decided while the game runs: the option can be off, and then nothing is different
             const Patch& k = q->second; S on = fmt("if (tmx::code_state().on[tmx::%s]) ", k.group.c_str());
             if (k.kind == 3) s += "\n" + on + (k.rule == '/' || k.rule == '#' ? fmt("c.r[%u] = tmx::%s((u32)c.r[%u]);", k.reg, k.rule == '/' ? "rate_count" : "rate_number", k.reg) : fmt("c.%c[%u] = tmx::%s(c.%c[%u]);", k.file, k.reg, k.rule == '*' ? "rate_part" : k.rule == '^' ? "rate_keep" : "rate_mix", k.file, k.reg));
             else if (k.kind == 4) s = on + "{ if (tmx::code_state().tick) { " + s + " } } else { " + s + " }";
             else if (k.kind == 7) s += "\n" + on + fmt("if (!tmx::code_state().tick) c.cr[%u] = 0;", (w >> 23 & 7) * 4 + 2);
+            else if (k.kind == 8) s = on + fmt("{ tmx::code_hook(c, m, 0x%Xu); bool yes = c.pad0; c.pad0 = 0; if (yes) { ", k.name | 0x80000000) + s + " } } else { " + s + " }";
             else if (k.kind == 5) s = on + "tmx::rate_step(c);\n" + s;
             else if (k.kind == 6) {                   // read_patches has let only lwz and stw through
                 S ea = f_a(w) ? fmt("(tmx::u32)(c.r[%u] + %d)", f_a(w), f_imm(w)) : fmt("0x%Xu", (u32)f_imm(w));
@@ -428,6 +431,6 @@ void Emitter::function(S& out, const Function& f, const char* linkage) {
         if (s != ";") { out += s; out += '\n'; }
         next = a + 4; open = !(is_jump(w) && !(w & 1) && jump_always(w));
     }
-    if (open) { at = next - 4; out += go(next); out += '\n'; }
+    if (open) { at = next - 4; S s = go(next); if (own) scratch->tails(s, *own); out += s; out += '\n'; }
     out += "}\n\n";
 }

@@ -2,6 +2,7 @@
 #pragma once
 #include "rt.h"
 #include "input.h"
+#include "pads.h"
 namespace tmx::rt {
 enum class ButtonSet : u8 { PLAYSTATION, XBOX, SWITCH, KEYBOARD };      // SWITCH: by position, so the lower button, the PS3's cross, is shown as B
 constexpr int PLACES = 5, LAYOUTS = 3, ACTIONS = (int)input::TARGETS - (int)input::INPUTS;
@@ -15,6 +16,7 @@ struct ButtonKeys {                                                   // only fo
 ButtonKeys button_keys(input::Where place, input::Scheme layout);     // the keys as they are set now
 void buttons_show(ButtonSet set, const ButtonKeys& keys);             // from any thread, at every change of one of these; costs nothing if all stays
 ButtonSet buttons_shown();
+bool button_image(PadInput i, int size, std::vector<u32>& pixels, int& width);      // cross, circle, triangle, square or Start of the device used last, `size` high (a key may be wider): blue in the lowest byte, colours times alpha. For signs over the game. false: not now, take the name (input::label)
 bool buttons_file(const std::string& guest, std::wstring& out);       // for host_path: another file instead of the game's own when it is read. False = none
 // for the test
 namespace pictures {

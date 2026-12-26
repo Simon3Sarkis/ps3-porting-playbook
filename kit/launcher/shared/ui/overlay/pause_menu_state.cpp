@@ -30,6 +30,7 @@ constexpr uint32_t kPadRb = 0x0200;
 constexpr uint32_t kPadA = 0x1000;
 constexpr uint32_t kPadB = 0x2000;
 constexpr uint32_t kPadX = 0x4000;
+constexpr uint32_t kPadY = 0x8000;
 // The left stick as buttons of its own, above the real ones.
 constexpr uint32_t kStickUp = 0x10000;
 constexpr uint32_t kStickDown = 0x20000;
@@ -200,6 +201,8 @@ std::vector<PromptGlyph> PromptGlyphs(PromptDevice device, PromptButton button,
         return {{Shape::kKey, "F5"}};
       case PromptButton::kClear:
         return {{Shape::kKey, "Del"}};
+      case PromptButton::kApply:
+        return {{Shape::kKey, "R"}};
     }
   }
   const bool ps = device == PromptDevice::kPlayStation;
@@ -224,6 +227,11 @@ std::vector<PromptGlyph> PromptGlyphs(PromptDevice device, PromptButton button,
         return {{Shape::kSquare, "", 0xE58CC8FF}};
       }
       return {{Shape::kDisc, swap ? "Y" : "X", colors ? Color(0x4A9CF0FF) : Color(0)}};
+    case PromptButton::kApply:
+      if (ps) {
+        return {{Shape::kTriangle, "", 0x58C8A8FF}};
+      }
+      return {{Shape::kDisc, swap ? "X" : "Y", colors ? Color(0xF0C030FF) : Color(0)}};
     case PromptButton::kChange:
       return {{Shape::kDpad, ""}};
     case PromptButton::kPage: {
@@ -321,6 +329,27 @@ void State::Close(double now) {
   capturing_ = false;
   ShowBox(Box::kNone);
   BeginClose(now);
+}
+
+void State::AskToClose(double now) {
+  if (window_) {
+    if (phase_ == Phase::kOpen) {
+      capturing_ = false;
+      ShowBox(Box::kNone);
+      Resume(now);
+    }
+    return;
+  }
+  if (phase_ != Phase::kOpen || !in_settings_ || !settings_->HasPendingChanges()) {
+    Close(now);
+    return;
+  }
+  capturing_ = false;
+  if (box_ == Box::kApply) {
+    after_ = {true, false, row_};  // the question is there already
+    return;
+  }
+  LeaveSettings({true, false, row_}, now);
 }
 
 bool State::animating(double now) const {
@@ -437,7 +466,7 @@ void State::ChangeTo(int index) {
       return;
     }
     const PauseMenuSettings::Row row = pages_[tab_].rows[setting_];
-    if (row.is_key || index == row.index || index < 0 || index >= int(row.choices.size())) {
+    if (row.is_key || !row.grey.empty() || index == row.index || index < 0 || index >= int(row.choices.size())) {
       return;
     }
     settings_->Choose(row.key, index);
@@ -500,6 +529,14 @@ void State::Accept(double now) {
     } else {
       settings_->Revert();
     }
+    if (window_) {
+      after_ = {};
+      ReloadPages();
+      if (!settings_->HasPendingChanges()) {  // else they could not be saved: it stays open
+        BeginClose(now);
+      }
+      return;
+    }
     FinishLeave(now);
     return;
   }
@@ -531,6 +568,9 @@ void State::Accept(double now) {
 
 void State::ChooseRow(double now) {
   outputs_.push_back({Output::Kind::kChosen, row_});
+  if (window_) {
+    return;
+  }
   if (rows_[row_].stay_open) {
     phase_ = Phase::kChosen;
   } else {
@@ -539,6 +579,14 @@ void State::ChooseRow(double now) {
 }
 
 void State::Resume(double now) {
+  if (window_) {
+    if (settings_->HasPendingChanges()) {
+      ShowBox(Box::kApply);
+    } else {
+      BeginClose(now);
+    }
+    return;
+  }
   const auto it = std::find_if(rows_.begin(), rows_.end(), [](const PauseMenuRow& row) {
     return row.place == PauseMenuRow::Place::kResume;
   });
@@ -603,6 +651,26 @@ void State::Defaults() {
   }
 }
 
+void State::Refresh() {
+  if (in_settings_ || window_) {
+    ReloadPages();
+  }
+}
+
+void State::Apply() {
+  if (window_) {
+    if (box_ == Box::kNone && settings_->HasPendingChanges()) {
+      settings_->Apply();
+      ReloadPages();
+    }
+    return;
+  }
+  if (in_settings_ && box_ == Box::kNone && settings_->HasPendingChanges()) {
+    after_ = {false, false, row_, true};
+    ShowBox(Box::kApply);
+  }
+}
+
 void State::ReloadPages() {
   if (!settings_) {
     return;
@@ -632,9 +700,21 @@ void State::ReloadPages() {
 }
 
 bool State::Changed(const PauseMenuSettings::Row& row) const {
+  if (window_) {
+    return row.changed;
+  }
   const auto it = applied_.find(row.key);
   return it != applied_.end() && size_t(row.index) < row.choices.size() &&
          it->second != row.choices[size_t(row.index)];
+}
+
+void State::EnterValues() {
+  applied_.clear();
+  for (const Page& page : pages_) {
+    for (const auto& row : page.rows) {
+      applied_[row.key] = row.choices[size_t(row.index)];
+    }
+  }
 }
 
 void State::EnterSettings() {
@@ -647,12 +727,7 @@ void State::EnterSettings() {
     settings_->Hold(false);
     return;
   }
-  applied_.clear();
-  for (const Page& page : pages_) {
-    for (const auto& row : page.rows) {
-      applied_[row.key] = row.choices[size_t(row.index)];
-    }
-  }
+  EnterValues();
   in_settings_ = true;
   setting_ = 0;
   list_scroll_ = 0;
@@ -662,7 +737,7 @@ void State::EnterSettings() {
 void State::LeaveSettings(After after, double now) {
   after_ = after;
   capturing_ = false;
-  if (settings_->HasPendingChanges()) {
+  if (!window_ && settings_->HasPendingChanges()) {
     ShowBox(Box::kApply);
     return;
   }
@@ -670,6 +745,12 @@ void State::LeaveSettings(After after, double now) {
 }
 
 void State::FinishLeave(double now) {
+  if (after_.stay) {
+    after_ = {};
+    ReloadPages();
+    EnterValues();
+    return;
+  }
   settings_->Hold(false);
   in_settings_ = false;
   applied_.clear();
@@ -802,6 +883,9 @@ bool State::KeyDown(VirtualKey key, bool repeat, bool alt, double now) {
     case VirtualKey::kF5:
       Defaults();
       return true;
+    case VirtualKey::kR:
+      Apply();
+      return true;
     case VirtualKey::kDelete:
       if (in_settings_ && box_ == Box::kNone && tab_ < pages_.size() &&
           setting_ < pages_[tab_].rows.size() && pages_[tab_].rows[setting_].is_key) {
@@ -867,6 +951,8 @@ bool State::Pad(const PauseMenuPad& pad, double now) {
     Accept(now);
   } else if (pressed & kPadX) {
     Defaults();
+  } else if (pressed & kPadY) {
+    Apply();
   } else if (pressed & kPadLb) {
     Tab(-1);
   } else if (pressed & kPadRb) {
@@ -1058,7 +1144,9 @@ bool State::PointerDown(int button, double now) {
     return true;
   }
   if (button == 1) {
-    Back(now);
+    if (!window_ || in_settings_ || box_ != Box::kNone) {
+      Back(now);
+    }
     return true;
   }
   if (button != 0) {
@@ -1175,6 +1263,9 @@ void State::Activate(const Hit& hit, double now) {
           case PromptButton::kDefaults:
             Defaults();
             break;
+          case PromptButton::kApply:
+            Apply();
+            break;
           case PromptButton::kClear:
             break;
         }
@@ -1189,7 +1280,7 @@ void State::Activate(const Hit& hit, double now) {
   } else if (rows_[hit.index].place != PauseMenuRow::Place::kSettings) {
     // With a value it only gets the focus; its question or action is one more click away.
     const PauseMenuRow& row = rows_[hit.index];
-    LeaveSettings({row.place == PauseMenuRow::Place::kResume, false, hit.index}, now);
+    LeaveSettings({row.place == PauseMenuRow::Place::kResume, window_, hit.index}, now);
   }
 }
 
@@ -1238,7 +1329,7 @@ bool State::Wheel(float notches) {
 
 std::string State::button_text(int button) const {
   if (box_ == Box::kApply) {
-    return Cased(button == 0 ? texts_.apply : texts_.discard);
+    return Cased(button == 0 ? texts_.apply_yes : texts_.discard);
   }
   return Cased(button == 0 ? texts_.no : texts_.yes);
 }
@@ -1270,6 +1361,9 @@ std::string State::setting_help() const {
     return {};
   }
   const auto& row = pages_[tab_].rows[setting_];
+  if (!row.grey.empty()) {
+    return row.grey;
+  }
   std::string help = row.help;
   if (row.restart) {
     help += (help.empty() ? "" : " ") + texts_.restart_help;
@@ -1302,6 +1396,9 @@ std::vector<Prompt> State::Prompts() const {
     }
     if (settings_->HasDefaults()) {
       prompts.push_back({PromptButton::kDefaults, texts_.defaults});
+    }
+    if (settings_->HasPendingChanges()) {
+      prompts.push_back({PromptButton::kApply, texts_.apply});
     }
     prompts.push_back({PromptButton::kBack, texts_.back});
     return prompts;

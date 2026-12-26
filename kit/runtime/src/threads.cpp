@@ -5,6 +5,8 @@
 #include "waits.h"
 #include <algorithm>
 #include <bit>
+#include <map>
+#include <mutex>
 #include <mmsystem.h>
 #pragma comment(lib, "winmm.lib")
 
@@ -33,7 +35,11 @@ USES("waitpkg") static void arm_u(const volatile void* p) { _umonitor((void*)p);
 USES("waitpkg") static void rest_u(u64 n) { _umwait(1, __rdtsc() + n); }
 bool can_rest() { return rest_kind != 0; }
 void rest_arm(const volatile void* p) { if (rest_kind == 1) arm_x(p); else if (rest_kind == 2) arm_u(p); }
-void rest(u64 n) { if (rest_kind == 1) rest_x(n); else if (rest_kind == 2) rest_u(n); else for (int i = 0; i < 16; i++) _mm_pause(); }
+// A rest leaves the core to its other thread, but Windows still takes the thread for busy. With 8 logical processors or fewer the game has more threads at work than that, and the one that is waited for may stand in line behind this very rest: so step aside after each. TMX_ASIDE=0 or 1 says otherwise
+void rest(u64 n) {
+    if (rest_kind == 1) rest_x(n); else if (rest_kind == 2) rest_u(n); else for (int i = 0; i < 16; i++) _mm_pause();
+    static const bool few = [] { const char* e = getenv("TMX_ASIDE"); return e && *e ? atoi(e) != 0 : processors() <= 8; }(); if (few) SwitchToThread();
+}
 void clock_init() {  // waits exact to 1 ms; Windows 11 ignores that for programs without a visible window unless they say otherwise
     timeBeginPeriod(1); PROCESS_POWER_THROTTLING_STATE s{ PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION | PROCESS_POWER_THROTTLING_EXECUTION_SPEED, 0 }; SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &s, sizeof s);
 }
@@ -60,10 +66,40 @@ Places places_for(const std::vector<Cpu>& all) {
     Places best; u32 fast = 0, most = 0; for (auto& c : all) fast = std::max(fast, c.kind);
     for (auto& a : all) { Places p; u32 awake = 0; for (auto& c : all) if (c.cache == a.cache && c.kind == fast) { (c.first ? p.spu : p.other).push_back(c.set); awake += c.first && c.awake; } if (p.spu.size() >= 6 && (best.spu.empty() || awake > most)) { best = p; most = awake; } } return best;
 }
+// The setting big_cache, or TMX_PLACE=2: the whole game stays on the processors that share the largest cache of the third level (AMD's chips with two halves, one of them with more cache). Its threads hand each other work all the time, and over the way between the halves that is slow. Nothing is done
+// when all have the same cache, when it has fewer than six cores, or when somebody has restricted this process already
+// Windows wakes (unparks) only as many cores as it thinks are needed: two to four for the whole game, measured on that processor, and after a quiet moment fewer. Then threads that work all the time share a core, and a picture takes up to twice as long. A thread that may
+// run on one core only makes Windows wake that core. So the threads that work all the time get a core each (place_own, by name: a thread that comes again gets the same one), and two cores stay for all others
+static std::vector<u64> own_cores; static u64 rest_cores;
+void place_own(const char* name) {                                    // the calling thread; nullptr: one of the others
+    if (own_cores.empty() || (!name && !rest_cores)) return; static std::mutex lock; static std::map<std::string, size_t> given; u64 mask = rest_cores; if (name) { std::lock_guard l(lock); auto x = given.find(name); if (x == given.end() && given.size() < own_cores.size()) x = given.emplace(name, given.size()).first; if (x != given.end()) mask = own_cores[x->second]; if (!mask) return; }
+    if (!SetThreadAffinityMask(GetCurrentThread(), (DWORD_PTR)mask)) log("Windows does not place this thread (error %lu)", GetLastError());
+}
+void place_process() {
+    if (const char* a = getenv("TMX_ABOVE"); a && *a == '1') SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS);      // the whole game before ordinary programs
+    // TMX_PLACE=3 and 4: a core each for the heavy threads as well, but all others and the process stay free: 3 on the half with the large cache, 4 on the other one (or the only one). Why: a power plan that saves lets most cores sleep in a pause and wakes them only after some 7 s: until then
+    // everything sits on a few, and a picture takes half as long again (a log of real play, 25 December, 13:37: 34 draws a picture in the pause, then 16.4, 14.1, 10.1 ms for the same 4,100). A thread that may run on one core only wakes that core at once
+    const char* e = getenv("TMX_PLACE"); const int way = e && *e ? atoi(e) : 0;      /* the setting big_cache is gone (25 December): on a 9950X3D a picture took 15 to 18 ms instead of 10 for some 10 s after every pause, because cores that had fallen asleep start slowly, and in play it brought nothing */ if (way < 2 || way > 4) return; const bool free_ = way > 2;
+    if (free_) { PROCESS_POWER_THROTTLING_STATE q{ PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED, 0 }; SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &q, sizeof q); }      // never slowed down to save power
+    if (processors() < GetActiveProcessorCount(ALL_PROCESSOR_GROUPS)) return; DWORD n = 0; GetLogicalProcessorInformationEx(RelationCache, nullptr, &n); std::vector<char> b(n); if (!n || !GetLogicalProcessorInformationEx(RelationCache, (PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX)b.data(), &n)) return;
+    u32 most = 0, others = 0; KAFFINITY mask = 0; WORD group = 0; for (DWORD i = 0; i < n;) { auto* p = (PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX)(b.data() + i); i += p->Size; if (p->Relationship != RelationCache || p->Cache.Level != 3) continue; if (p->Cache.CacheSize > most) { others = std::max(others, most); most = p->Cache.CacheSize; mask = p->Cache.GroupMask.Mask; group = p->Cache.GroupMask.Group; } else others = std::max(others, (u32)p->Cache.CacheSize); }
+    if (way == 4) { u32 least = ~0u; for (DWORD i = 0; i < n;) { auto* p = (PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX)(b.data() + i); i += p->Size; if (p->Relationship == RelationCache && p->Cache.Level == 3 && p->Cache.CacheSize < least) { least = p->Cache.CacheSize; mask = p->Cache.GroupMask.Mask; group = p->Cache.GroupMask.Group; } } }
+    else if (!others || most == others) return;
+    GROUP_AFFINITY here{}; if (!GetThreadGroupAffinity(GetCurrentThread(), &here) || here.Group != group) return; std::vector<u64> one_each; n = 0; GetLogicalProcessorInformationEx(RelationProcessorCore, nullptr, &n); b.assign(n, 0); if (!n || !GetLogicalProcessorInformationEx(RelationProcessorCore, (PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX)b.data(), &n)) return;
+    for (DWORD i = 0; i < n;) { auto* p = (PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX)(b.data() + i); i += p->Size; if (p->Processor.GroupMask[0].Group == group && p->Processor.GroupMask[0].Mask & mask) one_each.push_back(p->Processor.GroupMask[0].Mask); } const u32 cores = (u32)one_each.size(); if (cores < 8) return;
+    // The firm way. CPU sets (SetProcessDefaultCpuSets) are only a wish: measured on a Ryzen 9 9950X3D whose half with the large cache was asleep (parked, as Windows and AMD's driver do it for whatever they do not take for a game), the process stayed on the other half all the time
+    if (!free_ && !SetProcessAffinityMask(GetCurrentProcess(), mask)) { log("Windows does not let the game choose its cores (error %lu)", GetLastError()); return; } SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS);      /* a thread with one core cannot go elsewhere when another program sits there: it goes first instead. Measured on a full PC: without it twice as long a picture */
+    if (free_) log("the heavy threads get a core each, on the %s half (%llX)", way == 4 ? "other" : "large cache", (unsigned long long)mask); else log("the game stays on the %u cores that share %u MB of cache (the others have %u MB)", cores, most >> 20, others >> 20);
+    for (u64 both : one_each) if (std::popcount(rest_cores) < 2 * std::popcount(one_each[0])) rest_cores |= both; else own_cores.push_back(both);
+    if (free_) rest_cores = 0;
+}
 void place_thread(bool spu) {
     static const Places places = [] { const char* e = getenv("TMX_PLACE"); if (!e || strcmp(e, "1") || processors() < GetActiveProcessorCount(ALL_PROCESSOR_GROUPS)) return Places(); return places_for(cpus()); }();
     auto& v = spu ? places.spu : places.other; if (!v.empty() && !SetThreadSelectedCpuSets(GetCurrentThread(), v.data(), (ULONG)v.size())) log("Windows does not place this thread (error %lu)", GetLastError());
 }
+
+// The sound engine works in bursts of a few milliseconds, and one that ends too late is a hole in the sound: Windows gives it a processor first. Its load is one thread's at most. TMX_SOUND_PRIORITY=0: like all others
+void place_sound() { static const char* const e = getenv("TMX_SOUND_PRIORITY"); if (!(e && *e == '0') && !SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST)) log("Windows does not let the sound go first (error %lu)", GetLastError()); }
 
 // ---- thread local storage: { 0x30 bytes for the system, the program's image, zeros }; r13 points 0x7000 behind the image's start
 void tls_layout(u32 image, u32 file_size, u32 memory_size) { tls_image = image; tls_file = file_size; tls_size = memory_size; }
@@ -79,7 +115,7 @@ Thread* thread_create(const char* name, u32 entry, u64 arg, s32 priority, u32 st
 }
 static DWORD WINAPI thread_main(void* p) { ULONG keep = 1 << 16; SetThreadStackGuarantee(&keep);      // so that a stack that is used up can still be told (failure.cpp: crash)
    
-    Thread& t = *(Thread*)p; mine = &t; enter_guest_float_mode(); wchar_t w[32]; swprintf_s(w, L"%hs", t.name); SetThreadDescription(GetCurrentThread(), w); for (auto& n : game_file().second_cache) if (n == t.name) place_thread(false);
+    Thread& t = *(Thread*)p; mine = &t; enter_guest_float_mode(); wchar_t w[32]; swprintf_s(w, L"%hs", t.name); SetThreadDescription(GetCurrentThread(), w); place_own(!strcmp(t.name, "main") || !strcmp(t.name, "graphics") ? t.name : nullptr); for (auto& n : game_file().second_cache) if (n == t.name) place_thread(false); if (!strncmp(t.name, "brb", 3)) place_sound(); else for (auto& n : game_file().sound_threads) if (n == t.name) { place_sound(); break; }      // game.txt, [threads] sound: who has to deliver sound in time. Behind other programs on a full PC they come too late
     if (t.native) { t.native(t); thread_exit(t, 0); }
     t.cpu.r[2] = ld32(g + t.entry + 4); call(t.cpu, g, 0, (u32)ld32(g + t.entry)); thread_exit(t, t.cpu.r[3]);
 }
@@ -124,7 +160,24 @@ u64 guest_call(Ppu& c, u32 descriptor, std::initializer_list<u64> args) {
 // ---- what translated code calls
 namespace tmx {
 using namespace rt;
-u64 timebase() { static const u64 f = [] { LARGE_INTEGER x; QueryPerformanceFrequency(&x); return (u64)x.QuadPart; }(); LARGE_INTEGER t; QueryPerformanceCounter(&t); t.QuadPart = slowed(t.QuadPart); return (u64)t.QuadPart / f * 79800000 + (u64)t.QuadPart % f * 79800000 / f; }
+#ifndef __linux__
+// The console's time base out of the processor's own counter. Windows' QueryPerformanceCounter is right but takes 30 to 40 ns, and a game may ask thousands of times in a picture (the second game: an eighth of its main thread's time). So Windows is asked only once in a while (every 2^28 ticks,
+// some 60 ms) and the counter carries on from there. Never backwards: when it has run ahead, the new start is where it was. TMX_CLOCK=windows: as before
+struct Anchor { u64 tsc, ticks; double each; };                       // ticks: of the time base; each: of them in one of the processor's
+static u64 qpc_ticks() { static const u64 f = [] { LARGE_INTEGER x; QueryPerformanceFrequency(&x); return (u64)x.QuadPart; }(); LARGE_INTEGER t; QueryPerformanceCounter(&t); return (u64)t.QuadPart / f * 79800000 + (u64)t.QuadPart % f * 79800000 / f; }
+static u64 fast_ticks() {
+    static Anchor all_[16]; static std::atomic<Anchor*> now_; static std::atomic_flag busy; static u64 first_tsc, first_ticks; static u32 at_;
+    static const bool begun = [] { first_ticks = qpc_ticks(); first_tsc = __rdtsc(); u64 t; while ((t = qpc_ticks()) - first_ticks < 798000) _mm_pause(); const u64 c = __rdtsc(); all_[0] = { c, t, (double)(t - first_ticks) / (double)(c - first_tsc) }; now_ = &all_[0]; return true; }(); (void)begun;
+    const Anchor* a = now_.load(std::memory_order_acquire); const u64 c = __rdtsc(), gone = c > a->tsc ? c - a->tsc : 0, x = a->ticks + (u64)((double)gone * a->each);
+    if (gone > 1ull << 28 && !busy.test_and_set(std::memory_order_acquire)) { if (now_.load() == a) { const u64 q = qpc_ticks(), d = __rdtsc(); const u64 here = a->ticks + (u64)((double)(d - a->tsc) * a->each); at_ = (at_ + 1) % 16; all_[at_] = { d, std::max(q, here), (double)(q - first_ticks) / (double)(d - first_tsc) }; now_.store(&all_[at_], std::memory_order_release); } busy.clear(std::memory_order_release); }
+    return x;
+}
+#endif
+u64 timebase() {
+#ifndef __linux__
+    static const bool fast = [] { const char* e = getenv("TMX_CLOCK"); if (e && !strcmp(e, "windows")) return false; for (const char* n : { "TMX_SLOW", "TMX_SOUND_SLOW" }) if (getenv(n)) return false; int r[4]; __cpuid(r, 0x80000000); if ((u32)r[0] < 0x80000007u) return false; __cpuid(r, 0x80000007); return (r[3] >> 8 & 1) != 0; }(); if (fast && !time_is_slowed()) return fast_ticks();
+#endif
+    static const u64 f = [] { LARGE_INTEGER x; QueryPerformanceFrequency(&x); return (u64)x.QuadPart; }(); LARGE_INTEGER t; QueryPerformanceCounter(&t); t.QuadPart = slowed(t.QuadPart); return (u64)t.QuadPart / f * 79800000 + (u64)t.QuadPart % f * 79800000 / f; }
 namespace rt { extern const bool watching; void watched_store(u32 ea, u32 n, u64 x, bool ok, u32 lr); }      // spu_threads.cpp: TMX_WATCH
 bool store_conditional(Ppu& c, u8* m, u32 ea, u64 x, u32 size) {
     bool held = c.res_size == size && c.res_addr == ea; c.res_size = 0; volatile LONG* line = (volatile LONG*)&line_version(ea); u32 v = c.res_version; if (!held || InterlockedCompareExchange(line, (LONG)(v | 1), (LONG)v) != (LONG)v) return false;
@@ -142,6 +195,16 @@ std::string guest_stack(const Ppu& c) {
     std::string s; char b[32]; snprintf(b, sizeof b, "lr %llX", c.lr); s = b; u32 sp = (u32)c.r[1];
     for (int i = 0; i < 24 && readable(sp, 24); i++) { u32 up = (u32)ld64(g + sp); if (up <= sp || up - sp > 0x100000 || !readable(up, 24)) break; u64 lr = ld64(g + up + 16); if (lr) { snprintf(b, sizeof b, " < %llX", lr); s += b; } sp = up; }
     return s;
+}
+// One line: what the threads do at this moment, for a picture that takes too long. A thread that waits says for what; of one that runs, where: the module and place of the PC's code, and the last call of the game's own
+static std::string host_place(HANDLE t) {
+    CONTEXT c{}; c.ContextFlags = CONTEXT_CONTROL; if (SuspendThread(t) == (DWORD)-1) return "?"; const bool ok = GetThreadContext(t, &c); ResumeThread(t); if (!ok) return "?"; HMODULE m = nullptr; char p[MAX_PATH] = "?", b[MAX_PATH + 32];
+    if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (const char*)c.Rip, &m) || !m) return "no module"; GetModuleFileNameA(m, p, MAX_PATH); const char* n = strrchr(p, '\\'); snprintf(b, sizeof b, "%s+%llX", n ? n + 1 : p, (u64)c.Rip - (u64)m); return b;
+}
+std::string threads_now() {
+    std::string s; if (!TryAcquireSRWLockShared(&all_lock)) return "(the list of threads is in use)"; char b[300];
+    for (auto& [id, t] : all) { if (t->finished) continue; const char* d = t->doing; if (d) snprintf(b, sizeof b, "%s: %s %X lr %llX; ", t->name, d, t->on, t->cpu.lr); else snprintf(b, sizeof b, "%s: runs %s lr %llX; ", t->name, t == mine ? "" : host_place(t->host).c_str(), t->cpu.lr); s += b; }
+    ReleaseSRWLockShared(&all_lock); return s;
 }
 void report_threads(FILE* f) {
     bool got = TryAcquireSRWLockShared(&all_lock); if (!got) fprintf(f, "(the list of threads is in use)\n");

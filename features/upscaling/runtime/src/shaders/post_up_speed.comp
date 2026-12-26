@@ -1,9 +1,0 @@
-#version 450
-#extension GL_GOOGLE_include_directive : require
-#include "passes.glsl"
-// Behind the upscaler: the ways and distances for the two blurs, at the large picture's size. The game blurs the scene first and lays the smoke over it; here smoke is in the picture already, so where it is thick nothing is blurred
-layout(binding = 0) uniform sampler2D slow; layout(binding = 1) uniform sampler2D haze; layout(binding = 8) uniform writeonly image2D to;
-void main() {
-    ivec2 p = ivec2(gl_GlobalInvocationID.xy); if (p.x >= W || p.y >= H) return; ivec2 small = textureSize(slow, 0); vec2 uv = (vec2(p) + 0.5) * pixel.xy; ivec2 q = clamp(ivec2(uv * vec2(small) + push0.xy), ivec2(0), small - 1);
-    imageStore(to, p, texelFetch(slow, q, 0) * (1 - clamp(textureLod(haze, uv + push0.xy / vec2(small), 0).a, 0, 1)));
-}

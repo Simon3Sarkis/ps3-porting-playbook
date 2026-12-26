@@ -3,7 +3,7 @@
  *
  * @brief       The performance overlay: frame rate (Basic); frame time and its graph, CPU, GPU, RAM, VRAM,
  *              temperatures and power (Advanced), in the game's style (perf_overlay.h).
- *              Changed for our PC ports: a class without the SDK's dialog, presenter and cvars.
+ *              Changed for the Twisted Metal PC port: a class without the SDK's dialog, presenter and cvars.
  *
  * @copyright   Copyright (c) 2026 Tom Clay. All rights reserved.
  *

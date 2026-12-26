@@ -1,6 +1,6 @@
 # Upscaling: FSR, DLSS and XeSS in a PS3 port
 
-How we put four upscalers into a renderer of our own, what a game has to give them, and what the makers' licences allow. The code is in [`features/upscaling`](features/upscaling). It is from the Twisted Metal port, where DLSS, XeSS and FSR 3 have been played on an RTX 4090. **FSR 4 has never run on a fitting card here.** There is no frame generation.
+How we put four upscalers into a renderer of our own, what a game has to give them, and what the makers' licences allow. The makers' side is in the toolkit (`kit/runtime/src/upscale*`, `kit/runtime/src/connect`); the passes that feed it are a pattern to follow in `kit/runtime/parts/effects`. It is from the Twisted Metal port, where DLSS, XeSS and FSR 3 have been played on an RTX 4090. **FSR 4 has never run on a fitting card here.** There is no frame generation, and **no FSR 1**: it only sharpens one picture, so we use the newest FSR 3 and FSR 4 instead.
 
 An upscaler draws the 3D scene smaller, shifts it a little in each frame, and makes the large picture out of this frame and what it remembers of the ones before.
 

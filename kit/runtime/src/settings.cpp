@@ -1,16 +1,25 @@
 // user/settings.ini: the player's settings, read once at the start. Settings in the environment (TMX_...) win over it, so automatic runs do not depend on it. A missing file is made with the defaults and explanations.
+#ifndef TMX_SETTINGS_RULE_ONLY                                        // the menus and the setup take in the table and fits() from here (launcher/src/options.cpp): one table, one rule
 #include "game_file.h"
 #include "rt.h"
 #include "input.h"
+#endif
 #include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <iterator>
+#include <string>
+#include <vector>
 
 namespace tmx::rt {
-struct Setting { const char *part, *name, *variable, *otherwise, *text; int kind; double low, high; };   // kind: 0 on or off, 1 a number, 2 a size, 3 one of the words in `text` behind the last colon, 4 the shape of the picture, 5 a frame rate: a whole number, display or unlimited
+struct Setting { const char *part, *name, *variable, *otherwise, *text; int kind; double low, high; };   // kind: 0 on or off, 1 a number, 2 a size, 3 one of the words in `text` behind the last colon, 4 the shape of the picture, 5 a frame rate: a whole number, display or unlimited, 6 any text
 static const Setting kSettings[] = {
     { "picture", "fullscreen", "TMX_FULLSCREEN", "0", "1: the whole screen from the start. Alt+Enter or F11 switches at any time", 0, 0, 0 },
-    { "picture", "window", "TMX_WINDOW_SIZE", "1280x720", "size of the window at the start", 2, 0, 0 },
+    { "picture", "window", "TMX_WINDOW_SIZE", "1280x720", "size of the window", 2, 0, 0 },
     { "picture", "aspect", "TMX_ASPECT", "16:9", "shape of the picture. 16:9: as on the console, with black bars on other screens. auto: as the window or the screen. Or 16:10, 21:9, 32:9, any other two numbers from 4:3 to 5:1", 4, 1.333, 5 },
     { "picture", "fov", "TMX_FOV", "1", "how much the camera sees, 1 as on the console, 1.2 a good deal more. 0.5 to 2", 1, 0.5, 2 },
+    { "picture", "detail", "TMX_DETAIL", "original", "how much of the distant world is drawn; less is less work for the processor: original, reduced, low", 3, 0, 0 },
     { "picture", "hud", "TMX_HUD", "centre", "where the signs stand in a wide picture: centre, edges", 3, 0, 0 },
     { "picture", "vsync", "TMX_VSYNC", "1", "1: no torn pictures. 0: a little less delay", 0, 0, 0 },
     { "picture", "camera", "TMX_CAMERA", "free", "the camera behind a car. free: it stays above the ground and out of rocks and slopes. ground: only above the ground. console: it may sink into both, as on the console, and the picture is partly black then. One of: free, ground, console", 3, 0, 0 },
@@ -19,15 +28,41 @@ static const Setting kSettings[] = {
     { "picture", "edges", "TMX_EDGES", "1", "only with effects = gpu. How edges are smoothed: 0 not at all, 1 as on the console, 2 better", 1, 0, 2 },
     { "picture", "motion_blur", "TMX_MOTION_BLUR", "1", "only with effects = gpu. 0: no motion blur", 0, 0, 0 },
     { "picture", "glow", "TMX_GLOW", "1", "only with effects = gpu. 0: no glow around bright things", 0, 0, 0 },
+    { "picture", "draw_distance", "TMX_DRAW_DISTANCE", "100", "how far away things are drawn, and drawn finely, in percent. 100: as on the console. More work for the processor. One of: 100, 150, 200", 3, 0, 0 },
     { "picture", "distance_blur", "TMX_DISTANCE_BLUR", "1", "only with effects = gpu. 0: far things stay sharp", 0, 0, 0 },
     { "picture", "fps", "TMX_FPS", "30", "pictures a second, the speed of the game stays the same: 30 (as on the console), 60, 120, any other whole number up to 240, display, unlimited", 5, 30, 240 },
-    { "picture", "scale", "TMX_SCALE", "1", "2: everything is drawn at twice the resolution and averaged, for smoother edges. 1 to 4", 1, 1, 4 },
+    { "picture", "even_pace", "TMX_EVEN_PACE", "2", "above 30 pictures a second each picture is shown at its moment, so cars and camera move evenly. 2: only with vsync = 0. 1: with vsync = 1 too, if the screen has a variable rate; not tested yet. 0: never, each picture as soon as it is ready", 1, 0, 2 },
+    { "picture", "scale", "TMX_SCALE", "1", "internal resolution, in parts of the resolution. Below 1 only the 3D scene is drawn smaller and brought up again, signs and menus stay sharp: for weak graphics cards. Above 1 everything is drawn larger and scaled down: finer, smoother edges. 0.25 = 25 %, 1 = 100 %, 2 = 200 %. 0.25 to 2; more, in an older file, counts as 2", 1, 0.25, 4 },
+    { "picture", "upscaling", "TMX_UPSCALING", "off", "the 3D scene is drawn smaller, and the large picture is made out of it: less work for the graphics card. fsr1 does it out of the one picture and works on every card. The others look at the pictures before too and need effects = gpu; the internal resolution and `edges` do not count then, fsr3 is built in, the files of the rest can be fetched in the game's menu. One of: off, fsr1, fsr3, fsr4, dlss, xess", 3, 0, 0 },
+    { "picture", "upscaling_quality", "TMX_UPSCALING_QUALITY", "quality", "how much smaller the scene is drawn, with the maker's own names. native: not smaller, only smoothed. One of: native, ultra_quality_plus, ultra_quality, quality, balanced, performance, ultra_performance", 3, 0, 0 },
+    { "picture", "dlss_preset", "TMX_DLSS_PRESET", "default", "only with upscaling = dlss: which of NVIDIA's models makes the picture. default: the one that NVIDIA has chosen for each quality. One of: default, j, k, l, m", 3, 0, 0 },
+    { "picture", "hdr", "TMX_HDR", "0", "1: HDR, lights brighter than white, if the display has it and it is switched on in Windows. Only with effects = gpu", 0, 0, 0 },
+    { "picture", "hdr_peak", "TMX_HDR_PEAK", "auto", "HDR: the brightest light of the display in nits, 250 to 10000; auto: what the display says", 6, 0, 0 },
+    { "picture", "hdr_scene", "TMX_HDR_SCENE", "200", "HDR: white in the 3D scene, in nits. 80 to 500", 1, 80, 500 },
+    { "picture", "hdr_menus", "TMX_HDR_MENUS", "200", "HDR: white in menus, signs and films, in nits. 80 to 500", 1, 80, 500 },
+    { "picture", "hdr_black", "TMX_HDR_BLACK", "0", "HDR: the darkest steps a little brighter, for displays that swallow them. 0 to 1", 1, 0, 1 },
+    { "picture", "hdr_look", "TMX_HDR_LOOK", "middle", "HDR: how far lights go beyond white. One of: faithful, middle, strong", 3, 0, 0 },
+    { "picture", "colour_exposure", "TMX_COLOUR_EXPOSURE", "0", "colours of the 3D scene, only with effects = gpu, 0 is the original. Brightness in stops, -3 to 3", 1, -3, 3 },
+    { "picture", "colour_contrast", "TMX_COLOUR_CONTRAST", "0", "contrast, -100 to 100", 1, -100, 100 },
+    { "picture", "colour_highlights", "TMX_COLOUR_HIGHLIGHTS", "0", "bright parts, -100 to 100", 1, -100, 100 },
+    { "picture", "colour_shadows", "TMX_COLOUR_SHADOWS", "0", "dark parts, -100 to 100", 1, -100, 100 },
+    { "picture", "colour_saturation", "TMX_COLOUR_SATURATION", "0", "strength of the colours, -100 to 100", 1, -100, 100 },
+    { "picture", "colour_temperature", "TMX_COLOUR_TEMPERATURE", "0", "colder to warmer, -100 to 100", 1, -100, 100 },
+    { "picture", "colour_gamma", "TMX_COLOUR_GAMMA", "0", "middle tones, -100 to 100", 1, -100, 100 },
+    { "picture", "colour_black", "TMX_COLOUR_BLACK", "0", "black level, -100 to 100", 1, -100, 100 },
     { "picture", "overlay", "TMX_OVERLAY", "off", "numbers in a corner, F2 changes them: off, basic, advanced", 3, 0, 0 },
     { "sound", "on", "TMX_SOUND", "1", "0: silent", 0, 0, 0 },
+    { "sound", "loops", "TMX_SOUND_LOOPS", "1", "1: the busiest parts of the sound engine run as code of this port, faster. 0: as translated from the game; big fights then have short gaps in the sound. If the game should ever stop inside the sound, try 0", 0, 0, 0 },
+    { "sound", "reserve", "TMX_SOUND_RING", "8", "how many blocks the sound engine works ahead. 16 helps when a busy or slow PC has gaps in the sound, but everything is heard 0.04 s later: 8, 16", 3, 0, 0 },
+    { "sound", "device", "TMX_SOUND_DEVICE", "auto", "where the sound is played. auto: the output that Windows uses; the game's own menu writes the number of another one here", 6, 0, 0 },
+    { "sound", "night_mode", "TMX_NIGHT_MODE", "0", "1: quiet and loud come closer together, for playing at a low volume", 0, 0, 0 },
+    { "game", "pause_background", "TMX_PAUSE_BACKGROUND", "1", "1: the game pauses when another window comes to the front. 0: it plays on", 0, 0, 0 },
+    { "game", "skip_intro", "TMX_SKIP_INTRO", "0", "1: no logos at the start, straight to the main menu; the warning about health and the legal notices are only seen for a moment. 0: as on the console; a button skips each of them", 0, 0, 0 },
     { "game", "language", "TMX_LANGUAGE", "auto", "texts and voices. auto = as Windows, if the game has that language, else English: auto, english, french, spanish", 3, 0, 0 },
 };
 static std::string lower(std::string s) { for (char& x : s) if (x >= 'A' && x <= 'Z') x += 32; return s; }
 static std::string trim(const std::string& s) { size_t a = s.find_first_not_of(" \t\r"), b = s.find_last_not_of(" \t\r"); return a == s.npos ? "" : s.substr(a, b - a + 1); }
+#ifndef TMX_SETTINGS_RULE_ONLY
 static std::string defaults() {
     std::string o = "; " + game_file().title + ": the settings of this PC version, read when the game starts. Everything behind ; is explanation.\n; Without this file the game makes a new one with the settings it came with.\n", part;
     for (auto& s : kSettings) { if (part != s.part) o += "\n[" + (part = s.part) + "]\n"; std::string l = std::string(s.name) + " = " + s.otherwise; l.resize(std::max<size_t>(l.size() + 1, 28), ' '); o += l + "; " + s.text + "\n"; }
@@ -37,13 +72,17 @@ static std::string defaults() {
         bool key = x.name.starts_with("key."), pad = x.name.starts_with("pad."); if (*p[1] ? !x.name.starts_with(p[1]) : key || pad) continue; std::string l = x.name.substr(strlen(p[1])) + " = " + x.standard, t = x.title; if (!x.help.empty()) t += ". " + x.help; if (!x.choices.empty()) { t += " ("; for (size_t i = 0; i < x.choices.size(); i++) t += (i ? ", " : "") + x.choices[i]; t += ")"; } else if (x.from != x.to) t += " (" + std::to_string(x.from) + " to " + std::to_string(x.to) + ")";
         l.resize(std::max<size_t>(l.size() + 1, 40), ' '); o += l + "; " + t + "\n"; } } return o;
 }
+#endif
 static bool fits(const Setting& s, const std::string& v) {
+    if (!strcmp(s.name, "draw_distance") && (v == "maximum" || v == "300")) return true;       // from an older file: distance.cpp takes both as 200
+    if (s.kind == 6) return !v.empty() && v.size() < 200;
     if (s.kind == 0) return v == "0" || v == "1"; if (s.kind == 1) { char* e; double x = strtod(v.c_str(), &e); return !v.empty() && !*e && x >= s.low && x <= s.high; } if (s.kind == 2) { unsigned a, b; int n = 0; return sscanf(v.c_str(), "%ux%u%n", &a, &b, &n) == 2 && n == (int)v.size() && a >= 320 && b >= 180 && a <= 16384 && b <= 16384; }
     if (s.kind == 5 && (v == "display" || v == "unlimited")) return true; if (s.kind == 5) { int n = 0, x = 0; return sscanf(v.c_str(), "%d%n", &x, &n) == 1 && n == (int)v.size() && x >= s.low && x <= s.high; }
     if (s.kind == 4) { double a, b; int n = 0; return v == "auto" || (sscanf(v.c_str(), "%lf:%lf%n", &a, &b, &n) == 2 && n == (int)v.size() && b > 0 && a / b >= s.low && a / b <= s.high); }
     std::string t = s.text; t = t.substr(t.rfind(':') + 1) + ","; return t.find(" " + v + ",") != t.npos;
 }
-// Takes over what `text` says. Everything it cannot use is told with its line, and the default stays
+#ifndef TMX_SETTINGS_RULE_ONLY
+// Takes over what `text` says. Everything it cannot use is told with its line, and the default stays. When a name stands there several times: here the first one that can be used counts (the variable is there then), in the parts of the input layer the last one
 std::vector<std::string> settings_apply(const std::string& text, bool to_environment) {
     std::vector<std::string> wrong; std::string part; int line = 0;
     for (size_t a = 0; a < text.size();) {
@@ -65,6 +104,9 @@ std::string settings_renewed(const std::string& old) {
         size_t e = l.find('='); if (e == l.npos) continue; Entry x{ part, lower(trim(l.substr(0, e))), trim(l.substr(e + 1)), false }; if (x.value.empty()) continue;
         if (part == "mouse") { char n[16]; if (x.name == "steering" && lower(x.value) == "steer") all.push_back({ "controls", "mouse_car", "steer", false }); double pace = atof(x.value.c_str()); if (x.name == "pace" && pace > 0 && pace != 1) { snprintf(n, sizeof n, "%d", (int)std::clamp(pace * 100 + 0.5, 10.0, 500.0)); all.push_back({ "controls", "mouse_speed", n, false }); } continue; }
         bool button = false; for (int t = 0; t < input::INPUTS; t++) button |= x.name == input::target_name((input::Target)t); if (part != "keys" || !button) all.push_back(x); }
+    // The first version had no "triggers", but a build of 22 December could write it into such a file. The new names stand in today's defaults and would win: so they get its answer here (as input_options.cpp does it)
+    if (auto n = [&](const char* w) { for (size_t i = all.size(); i--;) if (all[i].part == "controls" && all[i].name == w) return (int)i; return -1; }; n("triggers") >= 0 && n("adaptive_triggers") < 0 && n("trigger_motors") < 0)
+        if (const std::string v = lower(all[(size_t)n("triggers")].value); v == "off" || v == "resistance" || v == "vibration") { std::erase_if(all, [](auto& x) { return x.part == "controls" && x.name == "triggers"; }); all.push_back({ "controls", "adaptive_triggers", v == "off" ? "off" : "medium", false }); all.push_back({ "controls", "trigger_motors", v == "vibration" ? "on" : "off", false }); }
     if (!first) return ""; std::string text = defaults(); auto rest = [&](const std::string& p) { for (auto& x : all) if (!x.used && x.part == p) { out += x.name + " = " + x.value + "\n"; x.used = true; } }; part = "";
     for (size_t a = 0; a < text.size();) {                                // today's file line by line, with the old values in it. What it does not know stays at the end of its part, for whoever does
         size_t b = std::min(text.find('\n', a), text.size()); std::string l = text.substr(a, b - a), bare = trim(l.substr(0, l.find(';'))); a = b + 1; if (l.empty() || bare.starts_with("[")) { rest(part); if (bare.starts_with("[")) part = lower(trim(bare.substr(1, bare.find(']') - 1))); out += l + "\n"; continue; }
@@ -81,4 +123,5 @@ void settings_load() {
     }
     for (auto& w : settings_apply(t, true)) { log("settings.ini, %s", w.c_str()); settings_wrong(w); }
 }
+#endif
 }

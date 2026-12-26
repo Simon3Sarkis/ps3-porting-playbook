@@ -7,8 +7,8 @@ namespace tmx::rt {
 namespace {
 struct Entry { const char* name; bool (*there)(); };
 #define ENTRY(x) { #x, [] { return game.x != nullptr; } }
-const Entry kEntries[] = { ENTRY(code_ready), ENTRY(start), ENTRY(window_start), ENTRY(file), ENTRY(damage), ENTRY(network_started), ENTRY(language), ENTRY(code_hook), ENTRY(rate_changed), ENTRY(waits_for_job), ENTRY(job_left_behind), ENTRY(display_set), ENTRY(flip), ENTRY(reader_leaves),
-    ENTRY(card_start), ENTRY(card_stop), ENTRY(scaled_copy), ENTRY(flat), ENTRY(option), ENTRY(first_port), ENTRY(where), ENTRY(scheme), ENTRY(in_match) };
+const Entry kEntries[] = { ENTRY(code_ready), ENTRY(start), ENTRY(window_start), ENTRY(file), ENTRY(damage), ENTRY(network_started), ENTRY(language), ENTRY(code_hook), ENTRY(rate_changed), ENTRY(waits_for_job), ENTRY(job_left_behind), ENTRY(display_set), ENTRY(marked), ENTRY(asked), ENTRY(reported), ENTRY(flip), ENTRY(reader_leaves),
+    ENTRY(card_start), ENTRY(card_stop), ENTRY(scaled_copy), ENTRY(flat), ENTRY(option), ENTRY(first_port), ENTRY(where), ENTRY(scheme), ENTRY(in_match), ENTRY(players), ENTRY(triggers), ENTRY(in_play), ENTRY(paused), ENTRY(spu_place) };
 static_assert(sizeof(GameFunctions) == (std::size(kEntries) + 1) * sizeof(void*), "an entry of GameFunctions is not in this list, or stands there twice");       // + 1: damage_count, which goes with damage
 }
 std::string what_the_game_brings(u32 taken_over) {

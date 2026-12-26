@@ -2,7 +2,7 @@
 import argparse, collections, importlib, os, random, struct, subprocess, sys, time
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]; sys.path.insert(0, str(ROOT / 'tools')); import where; CL = where.CLANG_CL; T = where.need_game() / 'build/tests/spu'      # ROOT: the kit
-FLAGS = ['-nologo', '-std:c++20', '-O2', '-EHsc', '-D_CRT_SECURE_NO_WARNINGS', '-clang:-ffp-contract=off', '-clang:-frounding-math', '-Wno-unused-command-line-argument']; WAYS = {'narrow': ['-arch:AVX2'], 'wide': ['-clang:-march=x86-64-v4', '-clang:-mavx512vbmi']}
+FLAGS = ['-nologo', '-std:c++20', '-O2', '-EHsc', '-D_CRT_SECURE_NO_WARNINGS', '-DTMX_SPU_EVERY_CHANNEL', '-clang:-ffp-contract=off', '-clang:-frounding-math', '-Wno-unused-command-line-argument']; WAYS = {'narrow': ['-arch:AVX2'], 'wide': ['-clang:-march=x86-64-v4', '-clang:-mavx512vbmi']}
 def two(x): return f'{{ 0x{x >> 64:X}ull, 0x{x & (1 << 64) - 1:X}ull }}'
 def forms(g, facts, header, rounds, seed, t, runner):
     t.mkdir(parents=True, exist_ok=True); rows = []

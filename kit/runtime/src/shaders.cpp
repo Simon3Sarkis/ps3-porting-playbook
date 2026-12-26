@@ -530,7 +530,7 @@ struct FragmentTranslator {
         string start; for (u32 a = 0; a < 16; a++) if (inputs >> a & 1) { g += "vec4 f" + n(a) + ";\n"; start += "f" + n(a) + " = " + input_text(a) + ";\n"; if (straight >> a & 1) { g += "vec4 g" + n(a) + ";\n"; start += "g" + n(a) + " = f" + n(a) + " * gl_FragCoord.w;\n"; } }       // without perspective correction: the value divided by w, good enough for directions
         bool ends_early = functions.find("ended = true") != functions.npos; if (ends_early) g += "bool ended = false;\n"; if (indexed_input) g += "vec4 coordinate_at(int i) { vec4 all[10] = vec4[10](f4, f5, f6, f7, f8, f9, f10, f11, f12, f13); return i >= 0 && i < 10 ? all[i] : vec4(0.0); }\n";
         if (ends_early) for (string* t : { &main_body, &functions }) for (size_t p = 0; (p = t->find("sub", p)) != t->npos; p++) if (p >= 2 && (*t)[p - 2] == ')') { size_t e = t->find(";", p); t->insert(p, "{ "); t->insert(e + 3, " if (ended) return; }"); p = e + 3; }
-        string text = "void program() {\n" + main_body + "}\nvoid main() {\n" + start + "program();\n" + end + "}\n"; g += helpers(functions + text) + prototypes + functions + text; r.discards |= kills; r.textures = textures; r.flat_units = flat_units; r.glsl = std::move(g); r.constants = std::move(places); return r;
+        string text = "void program() {\n" + main_body + "}\nvoid main() {\n" + start + "program();\n" + end + "}\n"; g += helpers(functions + text) + prototypes + functions + text; r.discards |= kills; r.textures = textures; for (const FragmentWords& i : code) if (i.lookup()) r.components[i.unit()] |= i.bits(0, 8, 1) || i.bits(0, 30, 1) || !i.bits(0, 9, 4) ? 15 : i.bits(0, 9, 4); r.flat_units = flat_units; r.glsl = std::move(g); r.constants = std::move(places); return r;
     }
 };
 u64 fragment_raw(const State& s, std::span<const TextureKind, kTextures> kinds) {
@@ -545,6 +545,9 @@ u64 fragment_raw(const State& s, std::span<const TextureKind, kTextures> kinds) 
 template <class Shader> struct Known {
     SRWLOCK lock = SRWLOCK_INIT; std::unordered_map<u64, u64> keys; u64 last = 0; Shader shader; bool any = false;
     template <class Translate> u64 key(u64 raw, u64 seed, const Translate& translate) {
+        static thread_local struct { u64 raw, key; } near_[512]; auto& n = near_[raw >> 55]; if (n.raw == raw && n.key) return n.key; const u64 k = search(raw, seed, translate); n = { raw, k }; return k;      // what a thread asked for lately; an answer never changes
+    }
+    template <class Translate> u64 search(u64 raw, u64 seed, const Translate& translate) {
         AcquireSRWLockShared(&lock); auto i = keys.find(raw); bool found = i != keys.end(); u64 k = found ? i->second : 0; ReleaseSRWLockShared(&lock); if (found) return k;
         Shader x = translate(); Hash h(seed); h.text(x.glsl); k = h.done(); AcquireSRWLockExclusive(&lock); keys[raw] = k; last = raw; shader = std::move(x); any = true; ReleaseSRWLockExclusive(&lock); return k;
     }
@@ -620,6 +623,16 @@ u64 fragment_code(const State& s, u32& units, u32& inputs) {
     ProgramText t(s); Hash h(6); u32 far_end = 0; bool relative = false; units = inputs = 0;
     for (u32 slot = 0; slot < kLongest - 1;) { FragmentWords i; t.get(slot++, i.w); h.words(i.w); if (i.has_constant()) slot++; if (i.lookup()) units |= 1u << i.unit(); if (i.reads_input()) { inputs |= 1u << i.input(); relative |= i.w[3] >> 30 & 1; } far_end = std::max(far_end, farthest(i)); if ((i.end() || (i.op() == F_RET && i.bits(1, 18, 3) == 7)) && slot > far_end) break; }
     if (relative) inputs |= 0x3FF0; return h.done();
+}
+u64 bare_code(const u8* p, size_t bytes, bool fragment, size_t& length) {      // the same walks over a file
+    Hash h(fragment ? 6 : 5); u32 far_end = 0; const u32 slots = (u32)std::min<size_t>(bytes / 16, fragment ? kLongest - 1 : 512); length = 0;
+    for (u32 slot = 0; slot < slots;) {
+        __m128i x = _mm_loadu_si128((const __m128i*)(p + slot * 16)); if (_mm_testz_si128(x, x)) return 0; bool last;
+        if (fragment) { FragmentWords i; _mm_storeu_si128((__m128i*)i.w, _mm_shuffle_epi8(x, _mm_set_epi8(14, 15, 12, 13, 10, 11, 8, 9, 6, 7, 4, 5, 2, 3, 0, 1))); slot++; h.words(i.w); if (i.has_constant()) slot++; far_end = std::max(far_end, farthest(i)); last = (i.end() || (i.op() == F_RET && i.bits(1, 18, 3) == 7)) && slot > far_end; }
+        else { u32 w[4]; _mm_storeu_si128((__m128i*)w, _mm_shuffle_epi8(x, _mm_set_epi8(12, 13, 14, 15, 8, 9, 10, 11, 4, 5, 6, 7, 0, 1, 2, 3))); VertexWords i{ w }; h.words(w); if (i.jump() || i.call()) far_end = std::max(far_end, i.target()); last = (i.end() || (i.scalar() == S_RET && i.test() == 7)) && slot >= far_end; slot++; }
+        if (last) { if (slot > bytes / 16) return 0; length = slot * 16; return h.done(); }
+    }
+    return 0;
 }
 VertexShader translate_vertex(const State& s) { return known_vertex.get(vertex_raw(s), [&] { return VertexTranslator(s).run(); }); }
 FragmentShader translate_fragment(const State& s, std::span<const TextureKind, kTextures> k) { return known_fragment.get(fragment_raw(s, k), [&] { return FragmentTranslator(s, k).run(); }); }

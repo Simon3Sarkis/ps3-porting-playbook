@@ -20,16 +20,16 @@ Read it and `PLAN.md`, say in a few sentences where things are and what comes ne
 ## Which features when
 | Feature | After step | Read |
 |---|---|---|
-| Any frame rate | 8 | `PLAYBOOK.md` step 11, `features/any-frame-rate` |
+| Any frame rate | 8 | `PLAYBOOK.md` step 11, `kit/runtime/src/rate.h`, tests as an example in `features/any-frame-rate` |
 | Effects on the graphics card | 8 | `PLAYBOOK.md` step 10, `features/effects-on-the-graphics-card` |
 | FSR, DLSS, XeSS | effects on the card | `UPSCALING.md` |
-| HDR, colour, photo mode | effects on the card | `features/README.md` |
+| HDR, colour, photo mode | effects on the card | `features/README.md`, `kit/runtime/parts` |
 | One-folder installation, Configuration program, guide | 6 | `INSTALL_AND_SETTINGS.md` |
-| Trophies, RecompLauncher, saves from RPCS3 | 13 | `features/README.md` |
+| Trophies, RecompLauncher, saves from RPCS3 | 13 | `kit/docs/INTERFACE.md`, `features/README.md` |
 | Steam Deck | 7 for a first look | `PLAYBOOK.md` step 14 |
 
 ## While working
-- When a file is in both `kit/` and `features/`, neither contains the other. Carry over single changes with a test; never replace the file.
+- When a file is in both `kit/` and `features/` (the setup), neither contains the other. Carry over single changes with a test; never replace the file.
 - Install the first good version at once, and let the user play early: at the first scene that draws, when the frame rate is unlocked, when the setup exists.
 - Before "fixed", "finished" or a release: the agent `reviewer`.
 - What this game teaches goes back into the toolkit, with a test and without the game's name.

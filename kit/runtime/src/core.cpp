@@ -111,13 +111,16 @@ void log(const char* format, ...) {
 std::atomic<bool> tell_player{ false };                               // set when somebody sits in front of a window
 void (*program_ends)(int code); bool (*program_stopped)(const char* why);      // launcher/overlay/program.h: Calls
 void (*last_words)(); __declspec(selectany) void (*effects_words)() = nullptr; void (*card_quiet)();                                                 // gcm.cpp: comes back when nothing of this program is inside the graphics driver any more
+namespace photo { void (*ends)(int code); }                            // photo.h
 void finish(int code, const char* why) {                              // the first one ends the program, whoever comes later waits for that; the first one again: something failed on the way
     static std::atomic<DWORD> first; DWORD me = GetCurrentThreadId(), none = 0; if (!first.compare_exchange_strong(none, me)) { if (none == me) TerminateProcess(GetCurrentProcess(), (UINT)code); for (;;) Sleep(1000); }
-    if (last_words) last_words(); if (effects_words) effects_words(); log("== %s", why); pads_quiet(); if (card_quiet && (!code || code == HANDED_OVER)) card_quiet(); if (program_ends) program_ends(code); fflush(stdout); if (file) fflush(file); TerminateProcess(GetCurrentProcess(), (UINT)code); for (;;) Sleep(1000); }
+    pads_quiet(); if (last_words) last_words(); if (effects_words) effects_words(); log("== %s", why); if (card_quiet && (!code || code == HANDED_OVER)) card_quiet(); if (photo::ends) photo::ends(code); if (program_ends) program_ends(code); fflush(stdout); if (file) fflush(file); TerminateProcess(GetCurrentProcess(), (UINT)code); for (;;) Sleep(1000); }
 namespace gpu { bool window_asked(); } bool saves_running();
+std::atomic<bool> stopped_already;                                    // stop() has begun: it may be waiting for the player to read why
 void stop(const char* format, ...) {
-    static std::atomic<bool> once; if (once.exchange(true)) for (;;) Sleep(1000);
+    if (stopped_already.exchange(true)) for (;;) Sleep(1000);
     char b[2048]; va_list a; va_start(a, format); vsnprintf(b, sizeof b, format, a); va_end(a); log("STOPPED: %s", b); if (current()) { const Ppu& c = current()->cpu; std::string r; char x[32]; for (int i = 0; i < 32; i++) { snprintf(x, sizeof x, "%sr%-2d %-16llX", i % 6 ? " " : "\n    ", i, c.r[i]); r += x; } log("registers%s", r.c_str()); }
+    pads_quiet(false);                                                 // before the reports and the window with the reason: that one may stand there for minutes. The controllers can still answer it
     if (char* w = strstr(b, "; came from ")) *w = 0;                   // failure.cpp: the way there is for the log. The player gets the first half
     fflush(stdout); report_threads(stdout); report_spus(stdout); if (file) report_threads(file), report_spus(file); if (gpu::window_asked()) { for (int i = 0; i < 40 && saves_running(); i++) Sleep(100); finish(0, "the game failed while it was ending"); }      // closed while it loads, the game takes down what its other threads still use, and reads from address 0. Nobody has to be told: the player has left
     if (!(program_stopped && program_stopped(b)) && tell_player) { std::string t = std::string(b) + "\n\nThe game has to end."; if (const char* l = getenv("TMX_LOG")) t += std::string(" More is in ") + l; MessageBoxA(nullptr, t.c_str(), game_file().title.c_str(), MB_ICONERROR | MB_SETFOREGROUND); }

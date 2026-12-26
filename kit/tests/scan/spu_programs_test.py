@@ -57,6 +57,10 @@ j, at = run('modules of both forms, between others', [E, by_manager(), M, by_han
 say([(p['entry'], p['loads'][0]['at']) for p in j['programs'] if p['kind'] == 'module'] == [(0x4040, 0x4000), (0x90, 0x60), (0x7034, 0x7000)], '   entry and place in local store')
 with tempfile.TemporaryDirectory() as T:                                # one that stands on a boundary of 64 only
     d, at = program([M, bytes(64) + by_manager(), E]); (Path(T) / 'x.elf').write_bytes(d); subprocess.run([sys.executable, '-I', '-B', str(TOOL), str(Path(T) / 'x.elf'), str(Path(T) / 'o')], capture_output=True); p = json.loads((Path(T) / 'o/index.json').read_text())['programs']; say([(x['kind'], x['file']) for x in p] == [('policy', at[0]), ('module', at[1] + 64), ('elf', at[2])], 'a module on a boundary of 64 only')
+def bare(x): return W(0xA2E622A1, 0x39882900, 0x979E54F, 0xA2E622A1) + x[16:]
+run('modules by hand without a signature', [E, bare(by_hand()), M, bare(by_hand(0x230, 0x6A0, 0x140)), W(1, 2, 3, 4) + by_hand()[16:]], [('elf', 0), ('module', 1), ('policy', 2), ('module', 3)], pointers=[1, 2], sizes={1: len(by_hand())})
+def endless(n=12): b = sign(9) + W(0x90, 0, 0, 0x90, 0, 0, 0xDEADDEAD, 0xDEADDEAD) + W(*[0x40200000] * (n - 1), RETURN); return b + bytes(-len(b) % 16)
+run('a module that says no length, with much behind it', [M, endless(), bytes(range(1, 65)) * 2, bytes([7]) * 0x50000], [('policy', 0), ('module', 1)], pointers=[0, 1, 2, 3], sizes={1: len(endless())})
 run('modules whose header makes no sense', [by_manager(at=0x3FFF0), by_manager(entry=0x1000), by_manager(entry=0x42), by_hand(text=0x91, entry=0x91), by_manager(mark=0xC0DEC0DF), M], [('policy', 5)], odd=[0, 1, 2, 3, 4], pointers=[0, 5])
 start = lambda n: sign(n) + W(lqa(1, 0xCC8), 0x1C080082, 0x40800005, 0x24000082, 0x24004085, *[0x40200000] * 8, RETURN); plain = sign(3) + W(lqa(1, 0xCC8), 0x1C080082, 0x40800005, 0x24000083, RETURN)
 run('policy modules by the way they begin', [start(1), M, start(2), plain], [('policy', 0), ('policy', 1), ('policy', 2)], odd=[3], pointers=[0, 1, 2, 3])

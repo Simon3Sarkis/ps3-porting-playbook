@@ -6,9 +6,11 @@
 #include <string>
 #include <vector>
 #include "game_file.h"
+namespace tmx { struct SpuProgram; namespace input { struct Feels; } }
 namespace tmx::rt::gpu { struct Blit; struct State; struct Flat { float part = 1, from = 0; bool alone = false; }; }      // Flat: the part of the picture's width that a draw takes, and where it begins (0..1). alone: it is the whole picture, what is beside it becomes black
 namespace tmx::rt {
 struct Damage { const char* file; u64 at; u8 wrong[16], right[16]; };      // 16 bytes that are damaged in some copies of the disc, and what they have to be (files.cpp)
+u32 commands_read();                                                  // gcm.cpp: the address of the graphics command that the drawing thread is at, 0 if there is none
 struct GameFunctions {
     // at the start (main.cpp), in this order
     void (*code_ready)() = nullptr;                                   // the table of functions is filled and not yet handed to the translated code: the game may put functions of its own into it (hooks.txt). The settings are loaded
@@ -25,6 +27,8 @@ struct GameFunctions {
     bool (*waits_for_job)(const Ppu& c) = nullptr; bool (*job_left_behind)(Ppu& c, u8* m) = nullptr;
     // pictures
     void (*display_set)(u8* m) = nullptr;                             // gcm.cpp, cellGcmSetFlipMode: usually the last thing a game does when it sets up the display
+    void (*marked)(u32 number) = nullptr; void (*asked)(u32 at) = nullptr;      // gcm.cpp, both on the drawing thread: it came to a report of the kind 0x70 + number (0 to 15), which the chip does not have, so a mark for us; and to a question for visibility whose answer belongs to that address
+    void (*reported)(u32 at, u64 samples) = nullptr;                  // gcm.cpp: such an answer was written (pixels seen), in the order of the questions; on the drawing thread or the one that waits for the card
     void (*flip)(u8* m) = nullptr;                                    // gcm.cpp: the game asks for a flip, on its own thread
     bool (*reader_leaves)(const Ppu& c) = nullptr;                    // gcm.cpp, cellGcmAddressToOffset: this call comes when the game is about to overwrite the jump at which the reader of the queue waits; true: the reader goes on first
     void (*card_start)(u8* m) = nullptr; void (*card_stop)() = nullptr;      // effects of the game on the graphics card: after the chip has started and before it stops
@@ -35,6 +39,10 @@ struct GameFunctions {
     int (*first_port)() = nullptr;                                    // the port of the first player on this PC, -1: nobody plays
     u32 (*where)(u32 port) = nullptr; u32 (*scheme)(u32 port) = nullptr;      // what this player does now, and which of the game's button layouts is chosen: numbers of the game's input tables
     bool (*in_match)(u32 port) = nullptr;                             // this player is in the middle of something that is lost when the game is left
+    u32 (*players)() = nullptr;                                       // the ports that have a player of this PC in the game now, a bit for each; 0 = not known. From the thread of the devices
+    void (*triggers)(u32 port, input::Feels& out) = nullptr;          // what lies in the triggers of this player now, for a DualSense. About a hundred times a second from the thread of the devices, while "adaptive_triggers" is on
+    u32 (*spu_place)(const SpuProgram& p) = nullptr;                  // where a translated SPU program lies in the version of the game that runs, if that is not where it was found (p.guest)
+    bool (*in_play)() = nullptr; bool (*paused)() = nullptr;          // pause_self.cpp, only together: one player of this PC is in the middle of the game, and its clock runs; the game's own pause is on
 };
 inline constinit GameFunctions game;
 std::string what_the_game_brings(u32 taken_over);                       // brings.cpp: one line for the start of the log, so that a list or a function that got lost is seen. taken_over: functions of the table that the game has replaced

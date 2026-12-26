@@ -59,5 +59,6 @@ states = states_sea.inc
 not_in_picture = 07 08
 [threads]
 second_cache = main  painter
+sound = beeper
 [folders]
 renamed = exe/old name  >  exe/game

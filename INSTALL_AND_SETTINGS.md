@@ -1,6 +1,6 @@
 # Installation and settings: how it looks, works, and why it is simple
 
-What a player of our first port does, how it is built, and how you give your own game the same. The newest code is in [`features/setup-and-configuration`](features/setup-and-configuration); the toolkit's `kit/launcher` holds an earlier version of it that is still made for three separate choices.
+What a player of our first port does, how it is built, and how you give your own game the same. The newest code is in [`features/setup-and-configuration`](features/setup-and-configuration); the toolkit's `kit/launcher` holds an earlier version of it that is still made for three separate choices. The Configuration program is in both (`kit/launcher/config`).
 
 ## What the player does
 

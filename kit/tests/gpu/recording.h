@@ -6,6 +6,9 @@
 #include <cstdio>
 #include <cstring>
 #include <functional>
+#ifdef __linux__
+namespace tmx::host { bool written_runs(void* at, size_t size, const std::function<void(unsigned from, unsigned to)>& tell); }
+#endif
 namespace tmx::rt::gpu {
 inline bool watch(u8* base, u32 all, u32 offset, u32 size, std::vector<u32>& pages) {      // for Memory::written; base comes from VirtualAlloc with MEM_WRITE_WATCH
     u64 a = offset & ~0xFFFu, end = std::min<u64>(((u64)offset + size + 0xFFF) & ~0xFFFull, all); static void* list[4096]; if (a < end) for (ULONG_PTR k = 4096; k == 4096;) { DWORD page; if (GetWriteWatch(WRITE_WATCH_FLAG_RESET, base + a, end - a, list, &k, &page)) return false; for (ULONG_PTR i = 0; i < k; i++) pages.push_back((u32)(((u8*)list[i] - base) >> 12)); } return true;
@@ -17,6 +20,9 @@ struct RecordedMemory : Memory {
     bool read(Space s, u32 offset, void* to, u32 size) override { u8* p = at(s, offset, size); if (p) memcpy(to, p, size); else memset(to, 0, size); return p; }
     bool write(Space s, u32 offset, const void* from, u32 size) override { u8* p = at(s, offset, size); if (p) memcpy(p, from, size); return p; }
     bool written(Space s, u32 offset, u32 size, std::vector<u32>& pages) override { return watch(base[s], s ? 0x20000000 : 0x0F900000, offset, size, pages); }
+#ifdef __linux__
+    bool written_runs(Space s, u32 offset, u32 size, std::vector<std::pair<u32, u32>>& runs) override { return host::written_runs(base[s] + offset, size, [&](u32 from, u32 to) { runs.push_back({ (offset + from) >> 12, (offset + to) >> 12 }); }); }
+#endif
 };
 struct Recording {
     RecordedMemory memory; State state{}; std::vector<std::pair<u32, u32>> commands; u32 screen; struct { u32 offset, pitch, width, height; } screens[8];

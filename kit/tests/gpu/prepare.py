@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools')); import where; K = where.enter(); SRC = where.sources(K); T = Path(os.environ.get('TMX_TESTS', K / 'tests/gpu')); HERE = Path(__file__).resolve().parent; O = Path(os.environ.get('TMX_TEST_OUT', 'build/tests/prepare')).resolve()
-GAME = ' game_file game_text'                                          # what stands in game.txt; surfaces.cpp asks for the title
+GAME = ' game_file game_text upscale'                                          # what stands in game.txt; surfaces.cpp asks for the title
 CL = where.CLANG_CL; MSYS = str(where.SHADER_TOOLS); CAP = Path('build/capture')
 ENV = dict(os.environ, TMX_SHADERC=MSYS + '/libshaderc_shared.dll', TMX_GPU='RTX', __GL_SHADER_DISK_CACHE_PATH=str(O / 'driver'))      # never the driver's own store
 FLAGS = '-nologo -std:c++20 -O2 -EHsc -arch:AVX2 -clang:-ffp-contract=off -clang:-frounding-math -D_CRT_SECURE_NO_WARNINGS -w'.split() + [f'-I{K}/runtime/include', f'-I{K}/third_party', '-Ibuild/made']

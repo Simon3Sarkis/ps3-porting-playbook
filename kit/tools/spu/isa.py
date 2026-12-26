@@ -28,4 +28,6 @@ def decode(w):
     if k in RI7: return Insn(RI7[k], t, a, 0, 0, sx(b, 7))
     return Insn(RR[k], t, a, b, 0, w >> 14 & 127 if k != 0 else w & 0x3FFF) if k in RR else None
 BRANCH = {'br', 'bra', 'brsl', 'brasl', 'brnz', 'brz', 'brhnz', 'brhz'}
-def target(pc, i): return ((0 if i.op in ('bra', 'brasl') else pc) + i.i * 4) & 0x3FFFF
+def target(pc, i):  # above 0x40000: the copy of a function that is built into its caller (translate.py, Program.build_in)
+    if i.op == 'bra' and i.i >= 0x40000: return i.i * 4
+    return (i.i * 4 & 0x3FFFF) if i.op in ('bra', 'brasl') else (pc + i.i * 4 & 0x3FFFF) | pc & ~0x3FFFF

@@ -36,7 +36,7 @@ struct Function {
     std::vector<u32> code;                            // reachable instructions, ascending
     std::set<u32> labels;                             // targets of jumps inside
 };
-struct Patch { u32 old, word; std::string group; int kind; char rule, file; u32 reg; };          // kind 0: `word` instead of `old`; 1: call the runtime first; 2: call the runtime instead; 3: change register `reg` after the instruction by the rule `rule`; 4: run it only when a new 1/30 s has begun; 5: a call of the smoothing helper, its share and least step are changed first; 6: a load or store of a word that the runtime does, because a register of the console lies there
+struct Patch { u32 old, word; std::string group; int kind; char rule, file; u32 reg, name; };          // kind 0: `word` instead of `old`; 1: call the runtime first; 2: call the runtime instead; 3: change register `reg` after the instruction by the rule `rule`; 4: run it only when a new 1/30 s has begun; 5: a call of the smoothing helper, its share and least step are changed first; 6: a load or store of a word that the runtime does, because a register of the console lies there. name: how the runtime knows the place, its address in 1.06
 struct Program {
     Image im;
     std::map<u32, Patch> patches; std::map<u32, u32> marks;   // changes of the game that an option turns on (patches.txt); places that count how often they run (tests)
@@ -68,7 +68,13 @@ inline u32 jump_target(u32 at, u32 w) {               // op 16 and 18
     return (w & 2 ? 0 : at) + d;
 }
 
+struct Scratch {                                       // scratch.cpp
+    struct Info { u32 li = 0, ret = 0; bool local = false; std::vector<u32> live; };      // live: what is read from each instruction on
+    std::vector<Info> f; std::map<u32, size_t> index; u32 any_li = 0, any_ret = 0; size_t rounds = 0, locals = 0, with_li = 0, with_ret = 0, never = 0;
+    void find(const Program& p); u32 li_of(u32 start) const; std::string out(u32 x) const, in(u32 x) const; std::string rewrite(std::string s, const Program& p, const Info& y, u32 a, u32 w, u32 next) const; void tails(std::string& s, const Info& y) const; void names(std::string& s) const;
+};
 struct Emitter {
+    const Scratch* scratch = nullptr;                 // the option scratch: registers that nobody reads any more stay out of memory
     const Program& p;
     const Function* fn = nullptr;
     u32 at = 0;

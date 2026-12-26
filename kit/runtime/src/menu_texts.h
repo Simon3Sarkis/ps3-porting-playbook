@@ -5,6 +5,7 @@ namespace tmx::rt::menus {
 enum Language : int { ENGLISH, FRENCH, SPANISH, LANGUAGES };          // one less than the console's numbers for them
 int language();                                                       // [game] language (TMX_LANGUAGE), auto: that of Windows if the game has it, else English. Decided at the first question, as the game does
 int language_of(const char* setting, int windows);                    // the same without looking anywhere. windows: a language id of Windows
+int game_language(); void speak_as(const char* setting);               // the language that the game itself has until it ends; from now on our own texts are in the one of this setting
 void speak(int language); const char* text_of(size_t line, int language);        // for tests. text_of: the list itself, null behind its end
 std::string tr(const std::string& english);                           // a text of ours in that language. What is not in the list stays as it is, also names of screens and keys
 std::string tr_keys(const std::string& list);                         // "Left Shift, W"

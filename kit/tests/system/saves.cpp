@@ -85,9 +85,14 @@ static void t_saveparts(Ppu& c) {
     G.steps = { { 2, 1, "A.BIN", 0, 0, 0, "" } }; CHECK(with(c, true, none) == 0 && !fs::exists(h.save() / "A.BIN") && fs::exists(h.save() / "B.BIN")); G.steps = {}; CHECK(with(c, true, [] { G.again = 2; }) == 0 && !fs::exists(h.save() / "B.BIN") && fs::exists(h.save() / "PARAM.SFO")); CHECK(with(c, true, [] { G.again = 0x10003; }) == 0);
     CHECK(with(c, true, [] { G.param = false; G.again = 2; }) == 0xFFFFFFFF8002B404ull);
 }
+namespace tmx::rt { bool save_is_link(DWORD attributes, DWORD tag); } using tmx::rt::save_is_link;
 static void t_savecrash(Ppu& c) {
+    CHECK(save_is_link(FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT, IO_REPARSE_TAG_MOUNT_POINT) && save_is_link(FILE_ATTRIBUTE_REPARSE_POINT, IO_REPARSE_TAG_SYMLINK) && !save_is_link(FILE_ATTRIBUTE_DIRECTORY, 0)); for (DWORD tag : { 0x9000001Au, 0x9000701Au }) CHECK(!save_is_link(FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT, tag));      // OneDrive: a folder like any other
     Home h; std::string d; auto put = [&](const char* suffix, bool whole, const std::string& x) { fs::path p = h.save((std::string("TEST-FIXED-") + suffix).c_str()); fs::remove_all(p); fs::create_directories(p); if (whole) fs::copy_file(h.dir / "sfo", p / "PARAM.SFO"); spill(p / "SYS-DATA", x); };
     CHECK(save_game(c) == 0); fs::copy_file(h.save() / "PARAM.SFO", h.dir / "sfo"); auto alone = [&] { return fs::exists(h.save()) && !fs::exists(h.save("TEST-FIXED-~new")) && !fs::exists(h.save("TEST-FIXED-~old")); };
+    {   // the folder of the saved game is a link to another place: what lies there is not emptied when a new state takes over
+        fs::path out = fs::absolute(h.dir / "elsewhere"), at = fs::absolute(h.save()); fs::rename(at, out); at.make_preferred(); out.make_preferred(); CHECK(!_wsystem((L"mklink /J \"" + at.wstring() + L"\" \"" + out.wstring() + L"\" >nul").c_str())); CHECK(save_game(c, std::string(100, 'y')) == 0);
+        CHECK(slurp(out / "SYS-DATA") == kData && fs::exists(out / "PARAM.SFO")); CHECK(load_game(c, &d) == 0 && d == std::string(100, 'y') && alone()); fs::remove_all(at); fs::rename(out, at); }
     put("~new", false, "half"); CHECK(load_game(c, &d) == 0 && d == kData && alone());                                                   // stopped while writing: the old one counts
     fs::remove_all(h.save()); put("~old", true, "old"); put("~new", true, "new"); CHECK(load_game(c, &d) == 0 && d == "new" && alone());   // stopped between the two renames: the new one is complete
     fs::remove_all(h.save()); put("~old", true, "old"); CHECK(load_game(c, &d) == 0 && d == "old" && alone());
@@ -171,7 +176,12 @@ static void t_trophies(Ppu& c) {
 static u32 button, own, answers; static u64 on_button(Ppu& c, u8*) { button = A(0); own = A(1); answers++; return 0; }
 static void t_messages(Ppu& c) {
     listen(c); u32 f = native_descriptor(on_button), t = str("Delete it?"); auto open = [&](u32 type, u32 at, u32 back) { answers = button = 0; return L(cellMsgDialogOpen2, type, at, back, 55, 0); }; auto answer = [&] { return pump_until(c, [] { return answers != 0; }) ? button : 0; };
-    CHECK(open(0x91, str("Yes one"), f) == 0 && answers == 0 && L(cellMsgDialogOpen2, 0x91, t, f, 0, 0) == 0xFFFFFFFF8002B101ull); u64 t0 = micros(); CHECK(answer() == 1 && own == 55 && micros() - t0 > 300000); pump(c); CHECK(saw(0x121) && saw(0x122)); CHECK(open(0x191, t, f) == 0 && answer() == 2); CHECK(open(0xA0, t, f) == 0 && answer() == 1);
+    u64 t0 = micros();                                                 // before the question: held up behind it, the time to the answer would look too short
+    CHECK(open(0x91, str("Yes one"), f) == 0 && answers == 0 && L(cellMsgDialogOpen2, 0x91, t, f, 0, 0) == 0xFFFFFFFF8002B101ull);
+    CHECK(answer() == 1);
+    CHECK(own == 55);
+    CHECK(micros() - t0 > 300000);                                     // not at once: a player has to see it
+    pump(c); CHECK(saw(0x121) && saw(0x122)); CHECK(open(0x191, t, f) == 0 && answer() == 2); CHECK(open(0xA0, t, f) == 0 && answer() == 1);
     CHECK(open(0x90, str("Try again?"), f) == 0 && answer() == 1 && open(0x90, str("Try again?"), f) == 0 && answer() == 2 && open(0x90, str("Try again?"), f) == 0 && answer() == 1);   // the same question straight away again: once no, so that nothing goes round for ever
     events.clear(); CHECK(open(0x91, t, f) == 0 && L(cellMsgDialogAbort) == 0); CHECK(!pump_until(c, [] { return answers != 0; }, 700) && saw(0x121) && saw(0x122)); events.clear(); CHECK(L(cellMsgDialogAbort) == 0); pump(c); CHECK(events.empty());
     CHECK(open(0x2081, t, f) == 0 && !pump_until(c, [] { return answers != 0; }, 700) && open(0x91, t, f) == 0xFFFFFFFF8002B101ull && L(cellMsgDialogAbort) == 0); CHECK(open(0xA1, t, 0) == 0); CHECK(pump_until(c, [&] { return L(cellMsgDialogOpen2, 0xA1, t, 0, 0, 0) == 0; }) && L(cellMsgDialogAbort) == 0);   // without a callback it goes away too

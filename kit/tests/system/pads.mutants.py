@@ -20,4 +20,13 @@
     ('pads', 'if (press_text || input::works_behind()) return false;', 'if (press_text) return false;', 'padkeys'),
     ('pads', 'if (taken && !on) { letting_go = true;', 'if (false) { letting_go = true;', 'padkeys'),
     ('pads', 'most = 0; hush(); return OK;', 'most = 0; return OK;', 'padrumble'),
+    ('pads', 'if (sending && now >= send_until) sending = 0; else if (!sending)', 'if (!sending)', 'padsend'), ('pads', 'send_mask.exchange(0)', 'send_mask.load()', 'padsend'), ('pads', 'guard_held |= bit << 16 * (port & 1); press[i] = 0;', 'press[i] = 0;', 'padsend'), ('pads', 'if (mask & bit && press[i] && !(guard_held & bit << 16 * (port & 1))) guard_seen |= bit;', 'if (mask & bit && press[i]) guard_seen |= bit;', 'padsend'), ('pads', 'seconds() < guard_until ? guard_mask.load() : 0', 'guard_mask.load()', 'padsend'),
+    ('pads', 'if (pause_holds() || pause_host.paused()) pads_let_go();', '', 'padsend'),
+    ('pads', 'if (pause_holds() || pause_host.paused()) pads_let_go();', 'pads_let_go();', 'padsend'),
+    ('pads', 'if (pause_holds() || pause_host.paused()) pads_let_go();', 'if (pause_holds() || pause_host.paused()) { pads_take(true); pads_take(false); }', 'playerlost'),
+    ('pads', 'if (who && !(who & (who - 1))) notice_stays(t); else notice(t, 0);', 'notice(t, 0);', 'playerlost'),
+    ('pads', 'if (who && !(who & (who - 1))) notice_stays(t); else notice(t, 0);', 'notice_stays(t);', 'playerlost'),
+    ('pads', 'notice_stays("");', '', 'playerlost'),
+    ('dialogs', 'notices.begin() + (notices.front().until == STAYS)', 'notices.begin()', 'playerlost'),
+    ('pads', 'if (who && !(who & (who - 1))) notice_stays(t); else notice(t, 0);', '', 'playerdialogs'),
 ]

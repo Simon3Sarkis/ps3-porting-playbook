@@ -43,16 +43,18 @@ static std::vector<u32> read_hex(const char* path) {
 // of this picture / (1/30 s), at most 1:   *f1  a step per picture: times k     ^f1  a factor per picture: to the power of k     ~f1  a share per picture: 1 - (1 - x)^k   (v1: all four numbers of a vector)
 //   tick  a count or a call (bl, bctrl) per picture: runs only in pictures in which a new 1/30 s begins
 //   turn  a comparison (cmpwi, cmpw, cmplwi, cmplw) that asks the picture counter 'is it this one's turn?', together with #r at the load of the counter: equal only in pictures in which a new 1/30 s begins
+//   hit   a call that gives damage or a push to who is in r3, as long as something touches: at once when a touch begins, then once per 1/30 s; all calls of one picture for the same place and r3 count as one. For events that can be shorter than 1/30 s, which `tick` would miss
 //   step  a call of a smoothing helper of the game that takes value, target, f3 = share per picture, f4 = least step per picture
 //   /r6  a number of pictures to wait, more than 1: divided by k     #r3  the picture counter: replaced by the number of 1/30 s
 //   device  this load or store of a word (lwz, stw) reaches a register of a raw SPU, not memory: the runtime does it (device_load, device_store)
+//   =NAME after the group, and lines `ADDRESS hook =NAME`: the file for another version (patches_100.txt). NAME is the place in 1.06, which is what the runtime calls it
 static void read_patches(Program& p, const char* path) {
-    std::ifstream i(path); if (!i) die("cannot open %s", path);
-    for (std::string l; std::getline(i, l);) { l = l.substr(0, l.find(';')); u32 a, old; char n[32], g[32]; int k = sscanf(l.c_str(), "%x %x %31s %31s", &a, &old, n, g); if (k <= 0) continue; if (k != 4) die("%s: %s", path, l.c_str());
-        if (p.im.w(a) != old) die("%s: at %08X stands %08X, not %08X", path, a, p.im.w(a), old); int kind = !strcmp(n, "first") ? 1 : !strcmp(n, "instead") ? 2 : !strcmp(n, "tick") ? 4 : !strcmp(n, "step") ? 5 : !strcmp(n, "device") ? 6 : !strcmp(n, "turn") ? 7 : strchr("*^~/#", n[0]) ? 3 : 0; u32 reg = kind == 3 ? (u32)atoi(n + 2) : 0; if (kind == 3 && (reg > 31 || !n[2] || !strchr(strchr("/#", n[0]) ? "r" : "fv", n[1]))) die("%s: %08X: %s", path, a, n); u32 w = kind ? old : (u32)strtoul(n, nullptr, 16);
+    bool named = false; std::ifstream i(path); if (!i) die("cannot open %s", path);
+    for (std::string l; std::getline(i, l);) { l = l.substr(0, l.find(';')); u32 a, old; char n[32], g[32]; if (int e = -1; sscanf(l.c_str(), "%x hook =%x%n", &a, &old, &e) == 2 && e > 0) { if (!named) p.hooks.clear(); named = true; p.hooks.insert(a); continue; } u32 name = 0; int k = sscanf(l.c_str(), "%x %x %31s %31s =%x", &a, &old, n, g, &name); if (k <= 0) continue; if (k == 4 && !named) name = a, k++; if (k != 5) die("%s: %s", path, l.c_str());
+        if (p.im.w(a) != old) die("%s: at %08X stands %08X, not %08X", path, a, p.im.w(a), old); int kind = !strcmp(n, "first") ? 1 : !strcmp(n, "instead") ? 2 : !strcmp(n, "tick") ? 4 : !strcmp(n, "step") ? 5 : !strcmp(n, "device") ? 6 : !strcmp(n, "turn") ? 7 : !strcmp(n, "hit") ? 8 : strchr("*^~/#", n[0]) ? 3 : 0; u32 reg = kind == 3 ? (u32)atoi(n + 2) : 0; if (kind == 3 && (reg > 31 || !n[2] || !strchr(strchr("/#", n[0]) ? "r" : "fv", n[1]))) die("%s: %08X: %s", path, a, n); u32 w = kind ? old : (u32)strtoul(n, nullptr, 16);
         if (kind == 7 && (old >> 26) != 10 && (old >> 26) != 11 && (old & 0xFC0007BF) != 0x7C000000) die("%s: %08X: %08X is no comparison of whole numbers (cmpwi, cmpw, cmplwi, cmplw), and `turn` knows only these", path, a, old);
         if (kind == 6 && (old >> 26) != 32 && (old >> 26) != 36) die("%s: %08X: %08X is no plain load or store of a word (lwz, stw), and `device` knows only these", path, a, old);
-        if (kind != 1 && !(kind >= 4 && (old >> 26) == 18 && (old & 3) == 1) && !(kind == 4 && (old & 0xFFE007FF) == 0x4E800421) && (is_jump(old) || is_jump(w))) die("%s: %08X: jumps cannot be replaced", path, a); if (!p.patches.emplace(a, Patch{ old, w, g, kind, n[0], n[1], reg }).second) die("%s: %08X twice", path, a); }
+        if (kind != 1 && !(kind >= 4 && (old >> 26) == 18 && (old & 3) == 1) && !((kind == 4 || kind == 8) && (old & 0xFFE007FF) == 0x4E800421) && (is_jump(old) || is_jump(w))) die("%s: %08X: jumps cannot be replaced", path, a); if (!p.patches.emplace(a, Patch{ old, w, g, kind, n[0], n[1], reg, name }).second) die("%s: %08X twice", path, a); }
 }
 // ADDRESS ; why      one function of the game per line, hexadecimal. Each asks the code table first whether somebody else is to be called: a load and a comparison per call, nothing else changes.
 // The list may be empty. An address at which no function starts would do nothing, so it ends the translation, with its line.
@@ -82,7 +84,7 @@ static int words(const char* in, const char* out) {
 }
 
 int main(int argc, char** argv) {
-    std::vector<const char*> a; std::string module; u32 base = 0; bool second = false, careful = false; const char *patches = nullptr, *marks = nullptr, *hooks = nullptr;
+    std::vector<const char*> a; std::string module; u32 base = 0; bool second = false, careful = false, keep_scratch = getenv("TMX_SCRATCH") && *getenv("TMX_SCRATCH") == '1'; const char *patches = nullptr, *marks = nullptr, *hooks = nullptr;
     for (int i = 1; i < argc; i++) if (!strcmp(argv[i], "--jobs") && i + 1 < argc) g_jobs = std::max(1, atoi(argv[++i])); else if (!strcmp(argv[i], "--module") && i + 2 < argc) { module = argv[++i]; base = (u32)atoi(argv[++i]); second = false; } else if (!strcmp(argv[i], "--program") && i + 1 < argc) { module = argv[++i]; base = 0; second = true; } else if (!strcmp(argv[i], "--patches") && i + 1 < argc) patches = argv[++i]; else if (!strcmp(argv[i], "--hooks") && i + 1 < argc) hooks = argv[++i]; else if (!strcmp(argv[i], "--marks") && i + 1 < argc) marks = argv[++i]; else if (!strcmp(argv[i], "--careful-waits")) careful = true; else a.push_back(argv[i]);
     if (a.size() == 3 && !strcmp(a[0], "--words")) return words(a[1], a[2]);
     if (a.size() == 3 && !strcmp(a[0], "--census")) {
@@ -99,7 +101,7 @@ int main(int argc, char** argv) {
     if (test) for (u32 x : read_hex(a[2])) extra.insert(x);
     find_code(p, extra); if (hooks) read_hooks(p, hooks); if (patches) read_patches(p, patches); if (marks) for (u32 x : read_hex(marks)) p.marks.emplace(x, (u32)p.marks.size());
     for (auto& [at, k] : p.patches) { bool there = false; for (auto& f : p.functions) if (at >= f.start && at < f.end) there |= std::binary_search(f.code.begin(), f.code.end(), at); if (!there) die("patch at %08X: no code is there", at); }
-    p.careful_waits = careful; const size_t through = find_waits(p);
+    p.careful_waits = careful; const size_t through = find_waits(p); Scratch scratch; if (keep_scratch) { scratch.find(p); printf("scratch registers: %zu of %zu functions keep them; %zu read some at their beginning, %zu give some back; through a pointer %X, %X; %zu rounds; %zu never come back\n", scratch.locals, p.functions.size(), scratch.with_li, scratch.with_ret, scratch.any_li, scratch.any_ret, scratch.rounds, scratch.never); }
 
     const std::string open = second ? "namespace tmx::" + module + " {\n" : "", close = second ? "}\n" : "";      // around the functions
     std::vector<std::pair<size_t, size_t>> files; size_t total = 0, biggest = 0;
@@ -111,7 +113,7 @@ int main(int argc, char** argv) {
     std::set<std::string> old; for (auto& f : fs::directory_iterator(out)) if (auto n = f.path().filename().string(); n.rfind("ppu_", 0) == 0) old.insert(n);
     std::map<u32, u32> unsupported; std::mutex lock;
     parallel(files.size(), [&](size_t k) {
-        Emitter e(p); std::string s = "#include \"ppu_all.h\"\n\n" + open;
+        Emitter e(p); if (keep_scratch) e.scratch = &scratch; std::string s = "#include \"ppu_all.h\"\n\n" + open;
         for (size_t i = files[k].first; i < files[k].second; i++) e.function(s, p.functions[i]);
         write(out / fmt("ppu_%04zu.cpp", k), s + close);
         std::lock_guard g(lock); unsupported.insert(e.unsupported.begin(), e.unsupported.end());

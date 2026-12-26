@@ -45,6 +45,7 @@ static const struct { const char* name; const char* title; int key[3]; int pad[2
     { "rise", "Fly higher", { VK_SPACE }, {} }, { "sink", "Fly lower", { 'C' }, {} }, { "look_left", "Look left", { VK_NUMPAD4 }, {} }, { "look_right", "Look right", { VK_NUMPAD6 }, {} }, { "look_up", "Look up", { VK_NUMPAD8 }, {} }, { "look_down", "Look down", { VK_NUMPAD2 }, {} },
     { "camera", "Change camera", { 'V' }, {} }, { "pause", "Pause", { VK_ESCAPE }, {} }, { "lights", "Headlights", { 'Z' }, {} }, { "doors", "Open doors", { 'X' }, {} },
     { "detonate", "Detonate remote bombs", { 'B' }, {} }, { "lean_back", "Wheelie / zoom out", { 'F' }, {} }, { "lean_forward", "Take off (Sweet Bot) / zoom in", { 'T' }, {} },
+    { "photo", "Photo mode", { VK_F3 }, {} },
     { "menu_up", "Menu up", { VK_UP, 'W', WHEEL_UP }, {} }, { "menu_down", "Menu down", { VK_DOWN, 'S', WHEEL_DOWN }, {} }, { "menu_left", "Menu left", { VK_LEFT, 'A' }, {} }, { "menu_right", "Menu right", { VK_RIGHT, 'D' }, {} }, { "menu_ok", "Menu choose", { VK_RETURN, VK_LBUTTON }, {} }, { "menu_back", "Menu back", { VK_ESCAPE, VK_BACK, VK_RBUTTON }, {} },
     { "menu_x", "Menu Square", { 'F' }, {} }, { "menu_y", "Menu Triangle", { 'R' }, {} }, { "menu_l", "Menu previous page", { 'Q' }, {} }, { "menu_r", "Menu next page", { 'E' }, {} }, { "menu_start", "Menu Start", { VK_SPACE }, {} }, { "menu_select", "Menu Select", { VK_TAB }, {} },
     { "menu_l2", "Menu previous list", { 'Z' }, {} }, { "menu_r2", "Menu next list", { 'C' }, {} }, { "menu_scroll_up", "Menu scroll up", { VK_PRIOR }, {} }, { "menu_scroll_down", "Menu scroll down", { VK_NEXT }, {} },
@@ -81,14 +82,15 @@ static const std::vector<Row>& rows() {
         { "pressure", "Controllers", "Pressure of buttons", "On: how far a trigger, or a button of a DualShock 3, is pressed counts for gas and brake. Off: always full.", "on", SWITCH(pressure) },
         { "motion", "Controllers", "Turbo dash by motion", "On: a quick flick forward with a controller that has motion sensors is the turbo dash, as on the console. The game has its own switch too.", "on", SWITCH(motion) },
         { "vibration", "Vibration and light", "Vibration", "Strength in percent, 0 = off.", "100", {}, 0, 100, CHOICE(rumble, 0) },
-        { "triggers", "Vibration and light", "Triggers", "Resistance: the DualSense triggers push back. Vibration: DualSense and Xbox triggers shake along with the motors.", "off", { "off", "resistance", "vibration" }, 0, 0, CHOICE(trigger_mode, 0) },
+        { "adaptive_triggers", "Vibration and light", "Adaptive triggers", "DualSense: the triggers push back, shake and click with what the player does. Works together with the vibration.", "off", { "off", "light", "medium", "strong" }, 0, 0, CHOICE(adaptive, 0) },
+        { "trigger_motors", "Vibration and light", "Trigger vibration", "Xbox One and newer: the motors in the triggers shake along with the others.", "off", SWITCH(trigger_motors) },
         { "light", "Vibration and light", "Light bar", "Colour of the light on DualShock 4 and DualSense: by player, off, or one colour.", "player", { "player", "off", "red", "green", "blue", "yellow", "orange", "purple", "white" }, 0, 0, CHOICE(light, -1) },
         { "mouse_speed", "Mouse", "Mouse speed", "Percent, for aiming, flying and looking around.", "100", {}, 10, 500, CHOICE(mouse_speed, 0) },
         { "mouse_car", "Mouse", "Mouse in a car", "Look: moves the camera and springs back. Steer: turns the wheels.", "look", { "off", "look", "steer" }, 0, 0, CHOICE(mouse_car, 0) },
         { "mouse_menu", "Mouse", "Mouse moves in menus", "On: a swipe of the mouse is one step, a click chooses, the right button goes back.", "on", SWITCH(mouse_menu) },
         { "invert_y", "Mouse", "Mouse up and down reversed", "For flying and aiming with the mouse.", "off", SWITCH(invert_y) },
         { "key_steering", "Mouse", "Steering time of keys", "Thousandths of a second until a steering key turns the wheels fully. 0 = at once.", "100", {}, 0, 500, CHOICE(steer_ramp, 0) },
-        { "ps3_driver", "Controllers", "DualShock 3 driver", "Sony: Sony's own Windows driver. Other: drivers like DsHidMini. Counts from the next start.", "sony", { "other", "sony" }, 0, 0, CHOICE(sony_driver, 0) },
+        { "ps3_driver", "Controllers", "DualShock 3 driver", "Auto: the one that is installed. Sony: Sony's own Windows driver. Other: drivers like DsHidMini. Counts from the next start.", "auto", { "other", "sony", "auto" }, 0, 0, CHOICE(ps3_driver, 0) },
         { "poll", "Controllers", "Time between looks at controllers", "Thousandths of a second. Smaller answers sooner and costs more.", "4", {}, 1, 16, CHOICE(poll, 0) },
     }; return r;
 }
@@ -103,6 +105,9 @@ static int target_of(const std::string& n) { if (n.size() < 5) return -1; for (i
 std::string get(const std::string& n) { config_init(); Lock l; for (auto& r : rows()) if (same(n, r.name)) return value_of(r); bool pad = !n.compare(0, 4, "pad."); if (pad || !n.compare(0, 4, "key.")) if (int t = target_of(n); t >= 0) return list_text(pad ? config.pad[t] : config.key[t]); return ""; }
 bool set(const std::string& n, const std::string& value) {
     config_init(); bool ports = false; { Lock l; bool done = false;
+      // Until 25 December 2026 one option had both, "triggers": off, resistance (DualSense), vibration (DualSense and Xbox). An older file still says it; it counts as long as neither of the two new names was heard
+      static bool newer = false; if (same(n, "adaptive_triggers") || same(n, "trigger_motors")) newer = true;
+      if (same(n, "triggers")) { const bool v = same(value, "vibration"), r = same(value, "resistance"); if (!v && !r && !same(value, "off")) return false; if (!newer) { config.adaptive = v || r ? 2 : 0; config.trigger_motors = v; } done = true; }
       for (auto& r : rows()) if (same(n, r.name)) {
           if (r.choices.empty()) { char* end = nullptr; long v = strtol(value.c_str(), &end, 10); if (value.empty() || *end || v < r.from || v > r.to) return false; r.write((int)v); done = true; } else for (size_t i = 0; i < r.choices.size() && !done; i++) if (same(value, r.choices[i])) { r.write((int)i); done = true; } if (!done) return false; ports = !strncmp(r.name, "keyboard_", 9); }
       if (!done) { bool pad = !n.compare(0, 4, "pad."); int t = pad || !n.compare(0, 4, "key.") ? target_of(n) : -1; if (t < 0 || !used_here(t) || !list_from(value, pad ? config.pad[t] : config.key[t], pad)) return false; }

@@ -115,4 +115,12 @@
  ('state.cpp', '(method - 0x1980) >> 3) + half * 2', '(method - 0x1980) >> 3)', 'decode'),
  ('state.cpp', 'f, 0, 0, 1);', 'f, 0, 0, 0);', 'decode'),
  ('state.cpp', 'if (slot < kProgram) program[slot]', 'program[slot & 511]', 'decode'),
+ ('decode.cpp', 'o.lowest = r.low; low = r.low + base;', 'o.lowest = r.low; low = r.low;', 'decode'),
+ ('decode.cpp', '(!r.cuts || (strip && cut == 0xFFFF))', '(!r.cuts || strip)', 'decode'),
+ ('decode.cpp', '(!r.cuts || (strip && cut == 0xFFFF))', '(!r.cuts || cut == 0xFFFF)', 'decode'),
+ ('decode.cpp', 'o.restart = r.cuts; o.count = r.cuts ? total : trim(total); } else r = {};', 'o.restart = r.cuts; o.count = total; } else r = {};', 'decode'),
+ ('decode.cpp', 'trim(total); } else r = {};', 'trim(total); }', 'decode'),
+ ('decode.cpp', 'h = 0xFFFF - least(', 'h = 0xFFFE - least(', 'decode'),
+ ('decode.cpp', 'if (!plain_list) o.indices.clear();', '', 'decode'),
+ ('decode.cpp', '_mm256_set1_epi32(0xF0)', '_mm256_set1_epi32(0x70)', 'decode'),
 ]

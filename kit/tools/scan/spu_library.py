@@ -21,4 +21,5 @@ for lib, base in ((x.split('=')[0], int(x.split('=')[1], 16)) for x in sys.argv[
             h = struct.unpack_from('>HHIIIIIHHHHHH', b, 16); ph = [struct.unpack_from('>8I', b, h[4] + 32 * i) for i in range(h[9])]
             p.update(entry=h[3], loads=[dict(at=x[2], file=x[1], bytes=x[4], memory=x[5], code=bool(x[6] & 1)) for x in ph if x[0] == 1])
         progs.append(p); print(p['image'], hex(p['va']), hex(p['size']))
+if not {'elf', 'policy'} <= {p['kind'] for p in progs}: sys.exit('no SPU programs were found in the libraries of this PS3 system software. Install the newest version in RPCS3 and set the game up again')
 json.dump(dict(programs=progs), open(out / 'index.json', 'w'), indent=1)

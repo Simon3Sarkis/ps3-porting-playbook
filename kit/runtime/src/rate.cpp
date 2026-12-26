@@ -4,6 +4,8 @@
 #include "game.h"
 #include "rt.h"
 #include "rate.h"
+#include "waits.h"
+#include <algorithm>
 #include <bit>
 #include <mutex>
 
@@ -13,6 +15,7 @@ static const Slow* slow_first() { static Slow s; const char* e = getenv("TMX_SLO
 static std::atomic<const Slow*>& slow() { static std::atomic<const Slow*> s{ slow_first() }; return s; }
 static s64 slowed(const Slow& s, s64 ticks) { return ticks < s.real ? s.real == INT64_MAX ? ticks : s.game - (s.real - ticks) / s.before : s.game + (ticks - s.real) / s.times; }
 s64 slowed(s64 ticks) { return slowed(*slow().load(), ticks); }
+bool time_is_slowed() { return slow().load()->real != INT64_MAX; }
 u32 time_slow() { const Slow& s = *slow().load(); if (s.times == 1 && s.before == 1) return 1; LARGE_INTEGER t; QueryPerformanceCounter(&t); return t.QuadPart < s.real ? s.before : s.times; }
 void slow_set(u32 times) { LARGE_INTEGER t; QueryPerformanceCounter(&t); const Slow& s = *slow().load(); slow() = new Slow{ t.QuadPart, slowed(s, t.QuadPart), t.QuadPart < s.real ? s.before : s.times, times }; }   // a few times in a test
 static std::atomic<u32> wanted{ 30 }; std::atomic<u32> flips_asked{ 0 }, flips_shown{ 0 };
@@ -22,12 +25,33 @@ u32 rate_now() { return wanted; }
 // Only between two pictures, by the thread of the game: a step of the physics that began with one rate must end with it.
 void rate_set(u32 fps) { wanted = fps; code_state().on[FPS] = fps != 30; code_state().part = 1; if (game.rate_changed) game.rate_changed(fps); log(fps == 30 ? "30 pictures a second, by the game's own clock" : fps ? "up to %u pictures a second" : "as many pictures a second as possible, at most %u", fps ? fps : RATE_MOST); }
 bool rate_set(const char* text) { bool ok; u32 n = rate_from(text, ok); if (!ok) log("fps=%s is not a frame rate from 30 to %u, `display` or `unlimited`: 30 is used", text, RATE_MOST); rate_set(n); return ok; }
-void rate_start() { rate_set(getenv("TMX_FPS")); }
+void rate_start() { { const char* e = getenv("TMX_SOUND_RING"); code_state().on[RING] = e && atoi(e) == 16; } rate_set(getenv("TMX_FPS")); }
+static std::mutex ask_lock; static std::string ask_text; static int ask_vsync = -1; static std::atomic<bool> ask_there;
+void rate_ask(const char* text, int vsync) { std::lock_guard l(ask_lock); if (vsync >= 0) ask_vsync = vsync; ask_text = text; ask_there = true; }
+void rate_turn() { if (!ask_there) return; std::string t; { std::lock_guard l(ask_lock); t.swap(ask_text); ask_there = false; if (ask_vsync >= 0) _putenv_s("TMX_VSYNC", ask_vsync ? "1" : "0"); ask_vsync = -1; } rate_set(t.c_str()); }
+// Even motion, for a game that calls moment_begins() at the start of each of its pictures; without that every picture is shown at once. Car and camera in a picture stand where they were when the picture before it began: `moment_before`. To the eye they move evenly if every picture comes out the same time after its moment.
+// The delay is what 46 of the last 48 pictures needed until the card was done, at most 5 ms more than the middle one, and it changes by .2 ms a picture at most, unless it is wrong by more than 3 ms. Who comes later than that is shown at once.
+static double moment, moment_before; static std::atomic<double> moments[64];
+static double clock_now() { return (double)micros() / 1e6; }
+static std::atomic<bool> moments_told; void moment_begins() { moments_told = true; moment_before = moment; moment = clock_now(); }
+void rate_asked(u32 number) { moments[number % 64] = moment_before; }
+double rate_moment(u32 number) { static const bool even = [] { const char* e = getenv("TMX_EVEN_PACE"); return !e || strcmp(e, "0"); }(); return wanted == 30 || !moments_told ? 0 : !even ? 0 : moments[number % 64].load(); }
+void rate_hold(double from) {                                          // only one thread asks
+    static double late[48], delay; static u32 n; double now = clock_now(), l = now - from; if (!(l > 0 && l < .1)) return; late[n++ % 48] = l; if (n < 48) return;
+    double s[48]; std::copy(late, late + 48, s); std::sort(s, s + 48); double d = std::min(s[46], s[24] + .005); delay = std::abs(d - delay) > .003 ? d : delay + std::clamp(d - delay, -.0002, .0002);
+    double at = from + delay; if (at - now > .0008) sleep_micros((u64)((at - now) * 1e6) - 700); while (clock_now() < at) _mm_pause();
+}
+static std::atomic<u64> wish{ 0 };                                     // (until, in ms of micros()) << 16 | pictures a second
+void rate_wish(u32 most, u32 milliseconds) { wish = most ? (micros() / 1000 + std::min(milliseconds, 10000u)) << 16 | std::clamp(most, 30u, 1000u) : 0; }
+static u64 give_way(u64 step, u64 now) {                              // microseconds from picture to picture: those of the limit, or of a wish for fewer pictures
+    static double given, before; static u64 last; if ((double)step != before) given = 0; before = (double)step; u64 w = wish; double want = w && now / 1000 < w >> 16 ? std::max((double)step, 1e6 / (double)(w & 0xFFFF)) : (double)step, time = std::min((double)(now - last) / 1e6, .1); last = now;
+    if (given <= 0 || want >= given) given = want; else given = std::max(want, given / (1 + .1 * time)); return (u64)given;
+}
 // The thread of the graphics commands, before the game hears that the picture is shown. The next picture is due one step after the last was due, or now if that has passed: a late picture does not make the next one short.
 void rate_wait() {
-    flips_shown++; static u64 due; u32 n = wanted; if (n == 30) { due = 0; return; } u64 now = micros(); u64 step = n ? 1000000 / n : 1000000 / RATE_MOST;
+    flips_shown++; static u64 due; u32 n = wanted; if (n == 30) { due = 0; return; } u64 now = micros(); u64 step = n ? 1000000 / n : 1000000 / RATE_MOST; step = give_way(step, now);
     if (due > now + step) due = now;                                  // the rate was raised, or the clock is another
-    if (due > now) { if (due - now > 1500) sleep_micros(due - now - 1000); while ((now = micros()) < due) _mm_pause(); }
+    if (due > now) { if (due - now > 1500) sleep_micros(due - now - 1000); static const bool few = processors() <= 8; while ((now = micros()) < due) { _mm_pause(); if (few) SwitchToThread(); } }
     due = (now > due + step / 2 ? now : due) + step;
 }
 void (*test_call)(Ppu& c, u8* m, u32 at) = nullptr;                   // tests: places of the group TEST

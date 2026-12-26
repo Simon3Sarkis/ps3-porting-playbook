@@ -204,6 +204,11 @@ In the first game a frame of 52.5 ms was one row of SPU stages, 40 ms of it on t
 3. **Waits:** which hand-overs poll with a sleep? A `usleep(40)` really took about 515 microseconds for us.
 
 ## 9. Speed at the console's own rate
+**First ask whether the game's thread and the drawing thread really run beside each other.** Do this as soon as the game draws, before you make anything faster:
+1. Slow one of them down on purpose: `TMX_SLOW_DRAW=NS` makes each draw so many nanoseconds longer. Then make the game's main thread longer by the same time. If **both** make the frame longer, they work one after the other, and no work on either alone helps much. Our second game was like that: its main thread waited for the answers of the last frame's visibility tests. Using the last answer and asking again at once brought 7.79 ms to 6.19 ms per frame (`marked`, `asked` and `reported` in `kit/runtime/src/game.h`).
+2. Measure one game alone, at the rate it will be played, and write down the card's state (`nvidia-smi`: pstate, memory clock). A strong card with little to do saves power, and then everything the drawing thread writes into the card's own memory takes about twice as long. `TMX_RING=ram` keeps the vertices in the PC's memory instead: 7.5 ms to 4.6 ms of drawing in one place. Several test games at once keep the card awake and hide this.
+3. `TMX_SKIP_DRAW=SECONDS` stops drawing after that time and shows the most that can be won on that side.
+
 
 In the order that helped us:
 1. Quicker translated SPU code: registers in variables, ordinary floats assumed and checked. 2.4 times faster with AVX2, 3.1 times with AVX-512.

@@ -1,12 +1,12 @@
 """Runs recorded SPU jobs of the game again and compares everything they do with the recording:  python tests/spu/jobs.py [FILES] [settings of jobs.cpp]
-    --lib FILE        the translated programs, default build/spu/spu.lib        --include DIR   where tmx/spu.h is, default runtime/include        --out DIR   default build/tests/spu/jobs
+    --lib FILE        the translated programs, default build/spu_every/spu.lib (TMX_OUT=build/spu_every TMX_FLAGS=-DTMX_SPU_EVERY_CHANNEL python tools/build_spu.py: every channel goes through the test)        --include DIR   where tmx/spu.h is, default runtime/include        --out DIR   default build/tests/spu/jobs
     --loops           with the native loops of the game (natives.txt), and only the first program that has one unless --only says otherwise
     --mutate          does the comparison notice mistakes? The programs are compiled again with a mistake in spu.h or in the generated code
 FILES: default build/capture/jobs/some*.jobs. some*: single jobs of every program; picture*: every job of whole pictures. --time 20 measures, --only 14,24 takes some programs, --interpret interprets."""
 import concurrent.futures as cf, os, shutil, subprocess, sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools')); import where; K = where.enter(); SRC = where.sources(K); CL = where.CLANG_CL
-FLAGS = '-nologo -std:c++20 -O2 -EHsc -arch:AVX2 -clang:-ffp-contract=off -clang:-frounding-math -D_CRT_SECURE_NO_WARNINGS -DNOMINMAX -Wno-unused-label'.split()
+FLAGS = '-nologo -std:c++20 -O2 -EHsc -arch:AVX2 -clang:-ffp-contract=off -clang:-frounding-math -D_CRT_SECURE_NO_WARNINGS -DTMX_SPU_EVERY_CHANNEL -DNOMINMAX -Wno-unused-label'.split()
 def take(args, name, default):
     if name not in args: return default
     i = args.index(name); v = args[i + 1]; del args[i:i + 2]; return v
@@ -48,7 +48,7 @@ def one_mistake(n, files, out, lib):
     exe = build(o, o / 'include', lib, sorted(Path('generated/spu').glob(f'p{p:02}_*.cpp'))); r = subprocess.run([str(exe), *files, '--abi', '--only', str(p)], capture_output=True, text=True, env=dict(os.environ, TMX_SPU_NARROW='1'))
     return n, next((l for l in r.stdout.splitlines() if l.startswith(('DIFFERENT', 'HANGS'))), ''), r.returncode in (1, 5) and ('DIFFERENT' in r.stdout or 'HANGS' in r.stdout)
 if __name__ == '__main__':
-    a = sys.argv[1:]; lib = take(a, '--lib', 'build/spu/spu.lib'); include = take(a, '--include', K / 'runtime/include'); out = Path(take(a, '--out', 'build/tests/spu/jobs')); files = [x for x in a if x.endswith('.jobs')]; a = [x for x in a if not x.endswith('.jobs')]
+    a = sys.argv[1:]; lib = take(a, '--lib', 'build/spu_every/spu.lib'); include = take(a, '--include', K / 'runtime/include'); out = Path(take(a, '--out', 'build/tests/spu/jobs')); files = [x for x in a if x.endswith('.jobs')]; a = [x for x in a if not x.endswith('.jobs')]
     files = files or [str(p) for p in sorted(Path('build/capture/jobs').glob('some*.jobs'))]
     if not files: sys.exit('no recordings in build/capture/jobs')
     if '--mutate' in a:

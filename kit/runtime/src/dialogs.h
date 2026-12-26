@@ -5,6 +5,7 @@
 #include <functional>
 
 namespace tmx::rt {
+namespace trophies { struct Card; }                                   // trophies.h
 struct Lock { SRWLOCK& l; explicit Lock(SRWLOCK& x) : l(x) { AcquireSRWLockExclusive(&l); } ~Lock() { ReleaseSRWLockExclusive(&l); } Lock(const Lock&) = delete; };
 enum class Buttons { NONE, OK, YES_NO };                              // NONE: stays until it is closed by the program
 enum class Answer { NONE, YES, NO, CANCEL };                          // NONE: not answered yet. The OK button counts as YES
@@ -23,6 +24,9 @@ inline Answer dialog_ask(const Dialog& d) { return dialog_wait(dialog_open(d)); 
 void dialog_progress(u32 id, u32 bar, u32 percent);
 void dialog_close(u32 id);
 void notice(const std::string& text, u32 colour = 0);                 // a small text at the edge of the picture that nobody has to answer: a trophy (0xRRGGBB, the colour of its cup), "saving"
+void notice_card(std::shared_ptr<const trophies::Card> card);         // a trophy with its picture, name and text
+extern bool (*cards_wait)();                                           // may be set by whoever needs the screen for itself (photo mode): as long as it says true these messages wait, and stand their whole time afterwards
+void notice_stays(const std::string& text);                           // one that stays until another one takes its place; "" = away with it
 
 // ---- between dialogs.cpp and player.cpp
 extern std::atomic<bool> player_decides;                              // somebody sits in front of the window: no dialog answers itself
@@ -30,7 +34,7 @@ extern std::atomic<u32> dialog_changes;                               // counted
 extern std::atomic<bool> dialogs_give_up;                             // the program ends: every dialog is cancelled
 u32 dialog_in_front(Dialog& d);                                       // the one to show, 0 = none: the oldest that wants an answer, else the newest
 void dialog_answer(u32 id, Answer a, const std::u16string& typed = {});
-struct Notice { std::string text; u32 colour; u64 until; }; std::vector<Notice> notices_now();                 // those still to be seen, the oldest first
+struct Notice { std::string text; u32 colour; u64 until; std::shared_ptr<const trophies::Card> card = {}; }; std::vector<Notice> notices_now();                 // those still to be seen, the oldest first
 void player_start(bool window);                                       // player.cpp; before the window opens
 bool saves_running();                                                 // saves.cpp: a saved game is being read or written
 

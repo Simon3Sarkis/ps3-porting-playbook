@@ -55,3 +55,4 @@ longest_name = 100                               ; letters of the longest path o
 
 ; [threads]
 ; second_cache = main
+; sound = NAME NAME                               ; threads that deliver sound in time (the sound engine, the films' mixer): they go before other programs

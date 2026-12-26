@@ -9,8 +9,16 @@ bool rate_set(const char* text);                                      // the set
 u32 rate_now();                                                       // pictures a second, 0 = unlimited
 void rate_set(u32 fps);                                               // also while the game runs
 void rate_start();
+void rate_turn();                                                      // the game's own thread, between two pictures (gcm.cpp: when it asks for a flip): takes what rate_ask() left
+void rate_ask(const char* text, int vsync = -1);                       // from any thread: rate_set by the game's own thread, before its next picture. vsync: 0 or 1, for `display`; -1: as it is
 void rate_wait();
+void rate_wish(u32 most, u32 milliseconds);                            // from any thread: at most so many pictures a second for that long from now (10 s at the most); 0: the wish ends. Down at once, up again by a tenth in a second
+void rate_asked(u32 number);                                          // the thread of the game: the command that shows picture `number` goes into the queue
+void moment_begins();                                                 // the game itself, at the start of each of its pictures: only then the next two do anything
+double rate_moment(u32 number);                                       // the moment of the game that picture `number` shows, 0: show it at once
+void rate_hold(double moment);                                        // the picture of that moment is ready: comes back when it is to be shown
 extern std::atomic<u32> flips_asked, flips_shown;                      // written into the queue of the graphics chip by the game; carried out
 s64 slowed(s64 ticks);                                                // tests: the processor's clock with TMX_SLOW taken into account
+bool time_is_slowed();
 void slow_set(u32 times);                                              // tests: from now on
 }

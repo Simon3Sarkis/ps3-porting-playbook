@@ -1,0 +1,3 @@
+[('services', '(s64)(s32)A(1) * 60000000)', '(s64)(s32)A(1) * 1000000)', 'latercalls'), ('services', '(y - 1980) << 25', '(y - 1900) << 25', 'latercalls'), ('services', 'std::filesystem::remove_all(f.path(), x);', 'std::filesystem::remove(f.path(), x);', 'latercalls'),
+ ('saves', 'st32(m + A(1), 1); put_text(A(1) + 4, "Player", 64); } return OK;', 'st32(m + A(1), 0); put_text(A(1) + 4, "Player", 64); } return OK;', 'latercalls'), ('pads', 'mice.exchange(true)', 'mice.load()', 'latercalls'),
+ ('spu_threads', 'else if (kind == 2) for (u32 j = 0; j + 4 <= size; j += 4) st32(t.ls + at + j, from); }', '}', 'rawimage'), ('spu_threads', 'if (entry & 3 || entry >= LS) return EINVAL_;', '', 'rawimage')]

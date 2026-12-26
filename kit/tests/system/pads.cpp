@@ -1,5 +1,6 @@
 // The console's controllers with pretended ones behind the input layer, keys, and the console's keyboard; and the music library's answers. Nothing here moves a real motor or listens to a real key. The input layer itself is tested in tests/input.
 #include "test.h"
+#include "pause_self.h"
 #include "pads.h"
 #include "game.h"
 #include "input.h"
@@ -15,7 +16,7 @@ void player_drives(bool on) {
 static const bool in_menu = [] { player_drives(false); return true; }();
 static std::vector<u32> made; static u32 plug(input::Kind k) { u32 id = input::pretend(k); CHECK(id); made.push_back(id); return id; } static void unplug(u32 id) { input::pretend_gone(id); std::erase(made, id); }
 static void fresh(Ppu& c, bool keys = true) {  // as after the start of the game, with no controller
-    if (!info) { info = mem(128); data = mem(136); act = mem(8); } pad_host.in_front = [] { return front.load(); }; while (!made.empty()) unplug(made[0]); L(cellPadEnd); CHECK(!L(cellPadInit, 7)); input::release_keys(); CHECK(input::set("keyboard_player", "off")); CHECK(input::set("keyboard_player", keys ? "player 1" : "off")); CHECK(input::set("key_steering", "0")); CHECK(soon([&] { return input::connected() == (keys ? 1u : 0u); })); L(cellPadGetInfo2, info); L(cellPadGetInfo2, info);
+    if (!info) { info = mem(128); data = mem(136); act = mem(8); } pad_host.in_front = [] { return front.load(); }; while (!made.empty()) unplug(made[0]); CHECK(soon([] { for (auto& d : input::devices()) if (d.id) return false; return true; })); L(cellPadEnd); CHECK(!L(cellPadInit, 7)); input::release_keys(); CHECK(input::set("keyboard_player", "off")); CHECK(input::set("keyboard_player", keys ? "player 1" : "off")); CHECK(input::set("key_steering", "0")); CHECK(soon([&] { return input::connected() == (keys ? 1u : 0u); })); L(cellPadGetInfo2, info); L(cellPadGetInfo2, info);
 }
 static void pad_connect(Ppu& c) {
     fresh(c, false); front = false; CHECK(L(cellPadInit, 7) == 0xFFFFFFFF80121103ull); CHECK(status(c, 0) == 0); CHECK(rd(info) == 7 && rd(info + 4) == 0 && rd(info + 8) == 0); CHECK(L(cellPadGetData, 0, data) == 0xFFFFFFFF80121107ull);
@@ -56,7 +57,15 @@ static void pad_rumble(Ppu& c) {
     g[act] = 1; g[act + 1] = 100; for (int i = 0; i < 50; i++) { CHECK(!L(cellPadSetActDirect, 1, act)); Sleep(1); } CHECK(soon([&] { return motor(b) == (100u * 257 << 16 | 65535); })); CHECK(motor(a) == 0); CHECK(input::pretend_feedback(b).count == 1);   // sent once, not for every frame
     g[act] = 0; g[act + 1] = 255; L(cellPadSetActDirect, 1, act); CHECK(soon([&] { return motor(b) == 0xFFFF0000; })); front = false; L(cellPadGetInfo2, info); CHECK(soon([&] { return motor(b) == 0; })); L(cellPadSetActDirect, 1, act); Sleep(50); CHECK(motor(b) == 0); front = true; L(cellPadSetActDirect, 1, act); CHECK(soon([&] { return motor(b) == 0xFFFF0000; }));
     g[act + 5] = 1; CHECK(L(cellPadSetActDirect, 1, act) == 0xFFFFFFFF80121102ull); g[act + 5] = 0; CHECK(L(cellPadSetActDirect, 4, act) == 0xFFFFFFFF80121107ull); CHECK(L(cellPadSetActDirect, 1, 0) == 0xFFFFFFFF80121102ull);
-    pads_quiet(); CHECK(motor(b) == 0); g[act + 1] = 9; L(cellPadSetActDirect, 1, act); CHECK(soon([&] { return motor(b) == 9u * 257 << 16; })); CHECK(!L(cellPadEnd)); CHECK(soon([&] { return motor(b) == 0; })); fresh(c);
+    pads_quiet(false); CHECK(motor(b) == 0); g[act + 1] = 9; L(cellPadSetActDirect, 1, act); Sleep(700); CHECK(motor(b) == 0); input::pretend_quiet_never(); CHECK(soon([&] { return motor(b) == 9u * 257 << 16; })); CHECK(!L(cellPadEnd)); CHECK(soon([&] { return motor(b) == 0; })); fresh(c);
+}
+static void pad_send(Ppu& c) {  // a press that a click stands for; and buttons that are kept from the game for a question
+    fresh(c, false); front = true; u32 p = plug(input::DUALSHOCK_4); CHECK(soon([&] { return status(c, 0) == 1; })); auto now = [&] { L(cellPadClearBuf, 0); CHECK(!L(cellPadGetData, 0, data)); return value(2) | value(3) << 16; }; CHECK(soon([&] { return now() == 0; }));
+    pads_send(PAD_LEFT); CHECK(now() == 0x80); CHECK(now() == 0x80); Sleep(90); CHECK(now() == 0); CHECK(now() == 0); pads_send(PAD_CIRCLE); Sleep(300); CHECK(now() == 0x200000); Sleep(90); CHECK(now() == 0);      // once each, and also for a game that looks late
+    auto hold = [&](int code, bool on) { input::pretend_button(p, input::PAD_CODE + code, on ? 255 : 0); Sleep(40); }; pads_guarded(); pads_guard(1u << PAD_START); hold(6, true); CHECK(now() == 0 && now() == 0); CHECK(pads_guarded() == 1u << PAD_START); now(); CHECK(!pads_guarded()); hold(0, true); CHECK(now() == 0x400000); hold(0, false); Sleep(320); CHECK(now() == 0);      // the wish is over, but the button is still down: it stays away
+    hold(6, false); now(); hold(6, true); CHECK(now() == 8); hold(6, false); CHECK(now() == 0 && !pads_guarded());
+    // the press that goes on after a lost controller: not for the game while its pause menu is open, for it would choose something there; without the pause it is a press like any other
+    const PauseHost was = pause_host; for (bool paused : { true, false }) { pause_host = { [] { return false; }, paused ? [] { return true; } : [] { return false; }, [] {} }; input::host.lost(0, true); if (paused) CHECK(soon([] { return pause_holds(); })); hold(0, true); input::host.lost(0, false); CHECK(soon([] { return !pause_holds(); })); if (paused) CHECK(now() == 0 && now() == 0); else CHECK(now() == 0x400000); hold(0, false); now(); CHECK(now() == 0); hold(0, true); CHECK(now() == 0x400000); hold(0, false); now(); } pause_host = was; unplug(p); fresh(c);
 }
 static void console_keyboard(Ppu& c) {
     u32 i = mem(160), d = mem(160); CHECK(L(cellKbGetInfo, i) == 0xFFFFFFFF80121004ull); CHECK(L(cellKbEnd) == 0xFFFFFFFF80121004ull); CHECK(L(cellKbInit, 0) == 0xFFFFFFFF80121002ull); CHECK(!L(cellKbInit, 1)); CHECK(L(cellKbInit, 1) == 0xFFFFFFFF80121003ull); CHECK(!L(cellKbSetCodeType, 0, 0)); CHECK(L(cellKbSetCodeType, 0, 2) == 0xFFFFFFFF80121002ull);
@@ -69,4 +78,4 @@ static void music(Ppu& c) {
     for (int i = 0; i < 2; i++) { if (i) CHECK(!L(cellMusicInitialize2SystemWorkload, 0, f, 77, p, p, 0)); else CHECK(!L(cellMusicInitialize2, 0, 40, f, 77)); hear(1, 0); CHECK(!L(cellMusicSelectContents2)); hear(3, 1); CHECK(!L(cellMusicSetPlaybackCommand2, 1, 0)); hear(4, 0x8002C104); CHECK(!L(cellMusicSetPlaybackCommand2, 0, 0)); hear(4, 0); CHECK(L(cellMusicSetPlaybackCommand2, 7, 0) == 0xFFFFFFFF8002C102ull);
         c.f[1] = 0.25; CHECK(!L(cellMusicSetVolume2)); hear(5, 0); CHECK(!L(cellMusicGetVolume2, p)); CHECK(rd(p) == 0x3E800000); CHECK(!L(cellMusicFinalize2)); hear(2, 0); CHECK(!L(cellMusicFinalize2)); L(cellSysutilCheckCallback); CHECK(heard.empty()); }
 }
-static Test t1("padconnect", pad_connect), t2("paddata", pad_data), t3("padkeys", pad_keys), t4("padrumble", pad_rumble), t6("keyboard", console_keyboard), t7("music", music);
+static Test t1("padconnect", pad_connect), t2("paddata", pad_data), t3("padkeys", pad_keys), t4("padrumble", pad_rumble), t8("padsend", pad_send), t6("keyboard", console_keyboard), t7("music", music);

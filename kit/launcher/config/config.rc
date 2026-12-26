@@ -1,0 +1,8 @@
+#include "../src/resources.h"
+ID_ICON ICON "icon/game.ico"
+ID_FONT_TITLE RCDATA "fonts/Anton-Regular.ttf"
+1 24 "launcher.manifest"
+1 VERSIONINFO
+FILEVERSION 0,2,0,0
+PRODUCTVERSION 0,2,0,0
+{ BLOCK "StringFileInfo" { BLOCK "040904b0" { VALUE "FileDescription", "My Game Configuration" VALUE "ProductName", "My Game, test 3" VALUE "FileVersion", "test 3" VALUE "ProductVersion", "test 3" VALUE "OriginalFilename", "My Game Configuration.exe" } } BLOCK "VarFileInfo" { VALUE "Translation", 0x409, 1200 } }

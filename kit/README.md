@@ -5,12 +5,12 @@ The kit holds what every game needs. It never names a game. A game hands over li
 | Folder | What |
 |---|---|
 | `tools` | translators (`ppu`, `spu`), search tools (`scan`), names of system calls (`nid`), build scripts, `where.py` |
-| `runtime` | the console on the PC: system calls, SPUs, sound, films, renderer |
+| `runtime` | the console on the PC: system calls, SPUs, sound, films, renderer. `runtime/parts`: parts that a game takes into its own `src` when it has what they need |
 | `launcher` | setup, menu over the game, release |
 | `tests` | tests of all that |
 | `third_party` | headers of others |
 | `template` | an empty game: copy it to begin a new one |
-| `docs` | `INTERFACE.md`: what a game supplies, every name of `game.txt`, every function, the lists, a new game in ten steps. `STILL_OF_TM.md`: what of the first game is still in here, who takes it out, and what a game cannot do yet. The guides (`PLAYBOOK.md`, `LESSONS.md`) are at the top of the repository |
+| `docs` | `CHANGES.md`: what is new. `INTERFACE.md`: what a game supplies, every name of `game.txt`, every function, the lists, a new game in ten steps. `STILL_OF_TM.md`: what of the first game is still in here, who takes it out, and what a game cannot do yet. The guides (`PLAYBOOK.md`, `LESSONS.md`) are at the top of the repository |
 
 `tools/where.py` is the only file that knows places of a PC (compiler, shader tools). A compiler in `tools/llvm` is taken first, then Visual Studio 2022.
 

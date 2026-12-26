@@ -1,4 +1,4 @@
-// The port's own mouse pointer and the files inside the program (launcher.rc): used by the launcher and by the menu over the game.
+// The port's own mouse pointer and the files inside the program (launcher.rc): used by the launcher and in the game's own menus.
 #include "pointer.h"
 #include "raster.h"
 #include "../overlay/cursor.h"

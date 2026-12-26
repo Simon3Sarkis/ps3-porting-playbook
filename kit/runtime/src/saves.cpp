@@ -2,6 +2,7 @@
 // A saved game is a folder user/dev_hdd0/home/00000001/savedata/NAME with PARAM.SFO and the game's files, not encrypted. An operation works on a copy in
 // memory; at the end everything is written to NAME~new, then the folders change places. Whenever the PC stops, the old or the new state is complete.
 #include "dialogs.h"
+#include "launcher_channel.h"
 #include <algorithm>
 #include <set>
 
@@ -45,8 +46,10 @@ static bool good_file(const std::string& s) { size_t dot = s.find('.'); return g
 static std::wstring folder(const std::string& name) { std::wstring w; if (u64 r = host_path(kSaves + name, true, w)) stop("the folder for saved games cannot be used: %llX", r); return w; }
 static bool rename(const std::wstring& a, const std::wstring& b) { for (int i = 0; i < 50; i++) { if (MoveFileExW(a.c_str(), b.c_str(), MOVEFILE_WRITE_THROUGH)) return true; if (!there(a)) return false; Sleep(20); } return false; }   // a virus scanner may still look at a new file for a moment
 static std::string plain(const wchar_t* w) { std::string s; for (; *w; w++) s += *w < 128 ? (char)*w : '?'; return s; }
+bool save_is_link(DWORD attributes, DWORD tag) { return attributes & FILE_ATTRIBUTE_REPARSE_POINT && IsReparseTagNameSurrogate(tag); }      // a junction or symbolic link. Not every reparse point: the folders of OneDrive are such too, and they are the real ones
 // Removes a folder of a saved game. What the player put there (folders, files with other names) goes to `heir` if there is one, and otherwise stays, folders at least
 static bool drop(const std::wstring& dir, const std::wstring& heir = L"") {
+    WIN32_FIND_DATAW self; if (const HANDLE s = FindFirstFileW(dir.c_str(), &self); s != INVALID_HANDLE_VALUE) if (FindClose(s); save_is_link(self.dwFileAttributes, self.dwReserved0)) { log("a folder of a saved game is a link: only the link goes, what lies behind it stays"); return RemoveDirectoryW(dir.c_str()); }      // a player keeps it elsewhere, perhaps in a folder that several PCs share
     for (int i = 0; there(dir); i++) {
         if (i == 50) { log("a folder of a saved game cannot be removed (Windows error %lu)", GetLastError()); return false; } if (i) Sleep(20); WIN32_FIND_DATAW d; HANDLE h = FindFirstFileW((dir + L"/*").c_str(), &d); if (h == INVALID_HANDLE_VALUE) continue; bool kept = false;
         do { std::wstring n = d.cFileName, p = dir + L"/" + n; if (n == L"." || n == L"..") continue; bool folder = d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY, ours = !folder && (good_file(plain(d.cFileName)) || n == L"PARAM.SFO" || n == L"PARAM.PFD"); bool moved = false; for (std::wstring to = heir + L"/" + n; !ours && !heir.empty() && !moved; to += L"~") { moved = MoveFileExW(p.c_str(), to.c_str(), 0); if (!moved && !there(to)) break; } if (moved) continue;
@@ -81,6 +84,19 @@ struct Save {
     }
 };
 static std::vector<std::string> names() { std::set<std::string> v; WIN32_FIND_DATAW d; HANDLE h = FindFirstFileW((folder("") + L"/*").c_str(), &d); if (h == INVALID_HANDLE_VALUE) return {}; do if (d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) { std::string n = plain(d.cFileName); if (n.size() > 4 && (n.ends_with("~old") || n.ends_with("~new"))) n.resize(n.size() - 4); if (good_name(n, 32)) v.insert(n); } while (FindNextFileW(h, &d)); FindClose(h); return { v.begin(), v.end() }; }
+
+// ---- what was brought over from another place (launcher/src/bring_saves.cpp) lies beside the save as NAME~coming. It takes its place here, before the game reads anything; the own one that was there stays as NAME~kept.
+// RPCS3 notes otherwise which files are secure: "*NAME" is a number, 1 or 0, ours are 16 bytes and only there when it is. Its own entries do not belong into ours
+void saves_take_over() {
+    WIN32_FIND_DATAW d; HANDLE h = FindFirstFileW((folder("") + L"/*~coming").c_str(), &d); if (h == INVALID_HANDLE_VALUE) return; std::vector<std::string> v; do { std::string n = plain(d.cFileName); n.resize(n.size() - 7); if (d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY && good_name(n, 32)) v.push_back(n); } while (FindNextFileW(h, &d)); FindClose(h);
+    for (auto& n : v) {
+        const std::wstring dir = folder(n), from = dir + L"~coming"; Bytes b; Sfo s; if (read_file(from + L"/PARAM.SFO", b) != FileState::READ || !unpack(b, s) || get(s, "SAVEDATA_DIRECTORY") != n) { log("saved game %s: what was brought over is not whole and stays where it is", n.c_str()); continue; }
+        for (auto i = s.begin(); i != s.end();) { const bool mark = i->first[0] == '*' && i->second.kind == NUMBER; if (mark && number(s, i->first.c_str())) i->second = { RAW, Bytes(16), 16 }; else if (mark || i->first.starts_with("RPCS3_")) { i = s.erase(i); continue; } ++i; }
+        b = pack(s); if (!write_file(from + L"/PARAM.SFO", b.data(), b.size()) || !recover(dir)) { log("saved game %s: what was brought over cannot be put in place", n.c_str()); continue; }
+        std::wstring kept; if (there(dir)) { int i = 1; do kept = dir + L"~kept" + std::to_wstring(i++); while (there(kept)); if (!rename(dir, kept)) { log("saved game %s is in use: what was brought over waits for the next start", n.c_str()); continue; } }
+        if (!rename(from, dir)) { log("saved game %s: what was brought over cannot be put in place (Windows error %lu)", n.c_str(), GetLastError()); if (!kept.empty()) rename(kept, dir); continue; } log("saved game %s was brought over%s", n.c_str(), kept.empty() ? "" : (", the one before is kept as " + plain(kept.substr(kept.rfind(L'/') + 1).c_str())).c_str());
+    }
+}
 
 // ---- the talk with the game: it is called back on its own thread with { result, progress, missing KB, text of an error, the game's own }
 static const u64 E_CBRESULT = 0xFFFFFFFF8002B401ull, E_ACCESS = 0xFFFFFFFF8002B402ull, E_PARAM = 0xFFFFFFFF8002B404ull, E_NOSPACE = 0xFFFFFFFF8002B405ull, E_BROKEN = 0xFFFFFFFF8002B406ull, E_FAILURE = 0xFFFFFFFF8002B407ull, E_BUSY = 0xFFFFFFFF8002B408ull; static const u32 CANCELLED = 1;
@@ -146,7 +162,7 @@ static u64 talk(Ppu& c, Request& q, const Paper& result, u32& dialog) {
 static std::atomic<bool> working;                                     // one operation at a time
 bool saves_running() { return working; }
 static u64 start(Ppu& c, Request q) {
-    if (working.exchange(true)) return E_BUSY; Paper result(20); st32(g + result.at + 16, q.user); u32 dialog = 0; u64 r = talk(c, q, result, dialog); if (dialog) dialog_close(dialog); if (r > CANCELLED) show_error(q, result.at, r); working = false; return r;
+    if (working.exchange(true)) return E_BUSY; Paper result(20); st32(g + result.at + 16, q.user); u32 dialog = 0; u64 r = talk(c, q, result, dialog); if (dialog) dialog_close(dialog); if (r > CANCELLED) show_error(q, result.at, r); if (!q.save && r == OK) channel::save_loaded(); working = false; return r;
 }
 #define DIR(i) (A(i) ? string_at(A(i), 33) : "")
 LIB(cellSaveDataAutoLoad2) { return start(c, { "load", false, true, DIR(1), 0, A(2), A(3), 0, A(4), A(5), A(7) }); }   // (version, folder*, errors, buffer*, stat, file, container, the game's own)
@@ -164,6 +180,7 @@ LIB(cellSaveDataDelete2) {  // the console lists what can be deleted; here one q
 // ---- cellUserInfo: one user, number 1
 static const u64 USER_BUSY = 0xFFFFFFFF8002C301ull, USER_PARAM = 0xFFFFFFFF8002C303ull; static const u32 NO_USER = 0x8002C304;
 LIB(cellUserInfoGetList) { if (!A(0) && (A(1) || !A(2))) return USER_PARAM; if (A(0)) st32(m + A(0), 1); if (A(1)) { memset(m + A(1), 0, 64); st32(m + A(1), 1); } if (A(2)) st32(m + A(2), 1); return OK; }
+LIB(cellUserInfoGetStat) { if (A(0) > 1) return (u64)(s64)(s32)NO_USER; if (A(1)) { st32(m + A(1), 1); put_text(A(1) + 4, "Player", 64); } return OK; }      // (number, 0 = who is signed in; { number, name[64] }*)
 LIB(cellUserInfoSelectUser_SetList) {  // ({ title*, cursor, count, users*, 0 }, callback, container, the game's own): the callback gets result and { number, name[64] }
     static std::atomic<u32> open; static u32 chosen; u32 s = A(0), f = A(1), user = A(3); if (!s || !f) return USER_PARAM; u32 n = std::min((u32)ld32(m + s + 8), 16u), list = (u32)ld32(m + s + 12); bool known = false; for (u32 i = 0; list && i < n; i++) known |= ld32(m + list + 4 * i) == 1;
     if (open && dialog_is_open(open)) return USER_BUSY; if (!chosen) chosen = library_memory.take(68, 16); memset(m + chosen, 0, 68);

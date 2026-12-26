@@ -1,15 +1,16 @@
-"""Looks at a finished release folder with the Python that is packed in it:  RELEASE/tools/python/python.exe -I -B -X utf8 check_release.py RELEASE [FOLDER_OF_THE_BUILDER ...]
+"""Looks at a finished release folder with the Python that is packed in it:  RELEASE/bin/tools/python/python.exe -I -B -X utf8 check_release.py RELEASE [FOLDER_OF_THE_BUILDER ...]
 Ends with code 1 and says what is wrong when
   - a script of the port wants a module that is not packed, or work cannot be spread over several processes (tools/spu/translate.py does that)
   - a program wants a DLL that is neither in the release nor part of every Windows
   - a header that the translated code is compiled with is not there
   - beside the one program lies anything that a player does not need to see
-  - a folder of the person who builds stands in a file, or something of the game"""
+  - a folder of the person who builds stands in a file, or something of the game
+  - a file of a maker of graphics cards is in it, whatever its name: the player gets those from the makers, inside the game. NVIDIA's small library that starts DLSS, linked into the program, is a WARNING: only for a test of your own, never for the public (--public makes it an error)"""
 import ast, importlib, re, struct, sys
 from pathlib import Path
-R = Path(sys.argv[1]).resolve() if __name__ == '__main__' else None; bad = []
+R = Path(sys.argv[1]).resolve() if __name__ == '__main__' else None; bad = []; public = '--public' in sys.argv
 PROGRAM = next((p.name for p in R.glob('*.exe')), 'no program') if R else ''      # its name is the game's (game.txt); there may be only one
-WINDOWS = set('kernel32 user32 gdi32 shell32 ole32 oleaut32 advapi32 dwmapi d2d1 dwrite winmm imm32 version setupapi cfgmgr32 ntdll ws2_32 bcrypt crypt32 msvcrt windowscodecs propsys shlwapi psapi combase uxtheme mswsock iphlpapi rpcrt4 secur32 dbghelp mfplat mfreadwrite mf mfuuid xinput9_1_0 hid dxgi userenv avrt'.split())
+WINDOWS = set('kernel32 user32 gdi32 shell32 ole32 oleaut32 advapi32 dwmapi d2d1 dwrite winmm imm32 version setupapi cfgmgr32 ntdll ws2_32 bcrypt winhttp crypt32 msvcrt windowscodecs propsys shlwapi psapi combase uxtheme mswsock iphlpapi rpcrt4 secur32 dbghelp mfplat mfreadwrite mf mfuuid xinput9_1_0 hid dxgi userenv avrt netapi32'.split())
 
 def twice(x): return 2 * x
 def imports(path):                                                    # what a script imports when it starts
@@ -28,8 +29,29 @@ def dlls(path):                                                       # the impo
     p = at(p)
     while (name := struct.unpack_from('<I', b, p + 12)[0]): o = at(name); yield b[o:b.index(b'\0', o)].decode().lower(); p += 20
 
+# ---- files of NVIDIA, Intel and AMD: by name, by who signed them, by the company in their version text
+MAKERS = {'NVIDIA': rb'nvidia corporation', 'Intel': rb'intel(?:\(r\))? corporation', 'AMD': rb'advanced micro devices'}
+NAMES = re.compile(r'^(?:_?nvngx|nvsdk|nvapi|sl\.|(?:lib)?xe(?:ss|ll|fx)|igxess|(?:lib)?(?:amd_)?(?:fidelityfx|ffx)|amdxc|(?:lib)?fsr)[\w.+-]*\.(?:dll|lib|a|exe|bin|so|sys)$', re.I)
+def parts(b):                                                         # (the signature, the version text) of a program file, both in small letters; UTF-16 is made plain
+    try:
+        pe = struct.unpack_from('<I', b, 60)[0]; opt = pe + 24; d = opt + (112 if struct.unpack_from('<H', b, opt)[0] == 0x20B else 96); at, n = struct.unpack_from('<II', b, d + 32); sign = b[at:at + n] if at and at + n <= len(b) else b''
+    except struct.error: sign = b''
+    said = b''
+    for m in re.finditer('VS_VERSION_INFO'.encode('utf-16-le'), b): said += b[m.start():m.start() + 4096]
+    return tuple(x.replace(b'\0', b'').lower() for x in (sign, said))
+def maker(name, b):                                                    # whose file it is, and how that was seen; None: nobody's of the three
+    if NAMES.match(name): return f'by its name {name}'
+    if b[:8] == b'!<arch>\n' and (m := re.search(rb'NVSDK_NGX_|xessVK|ffxCreateContext', b)): return f'a library with {m[0].decode()}'
+    if b[:2] != b'MZ': return None
+    sign, said = parts(b)
+    for who, w in MAKERS.items():
+        if re.search(w, sign): return f'signed by {who}'
+        if re.search(w, said): return f'its version text names {who}'
+    if name != 'Twisted Metal.exe' and ngx_inside(b): return "NVIDIA's library is linked into it"      # such as the connector that a player's PC makes for itself
+def ngx_inside(b): return b'libdev/NGX/' in b or b'failed to load NGXCore' in b      # NVIDIA's library, linked in: words of its own. Names of its functions are no sign, they stand in our own source text too, which the program carries
+
 def main():
-    tools = R / 'tools'; scripts = [p for d in ('ppu', 'scan', 'spu') for p in sorted((tools / d).glob('*.py'))]; own = {p.stem for p in scripts}
+    tools = R / 'bin/tools'; scripts = [p for d in ('ppu', 'scan', 'spu') for p in sorted((tools / d).glob('*.py'))]; own = {p.stem for p in scripts}
     if len(scripts) < 7: bad.append(f'only {len(scripts)} scripts are packed')
     for p in scripts:
         for m in imports(p):
@@ -61,15 +83,18 @@ def main():
             if not f: bad.append(f'{p.relative_to(R)} includes {n}, which is not packed')
             elif f not in seen: todo.append(f)
 
-    private = {v for a in sys.argv[2:] if len(a) > 3 for s in (a.rstrip('\\/').replace('\\', '/'), a.rstrip('\\/').replace('/', '\\')) for v in (s.lower().encode('utf8'), s.lower().encode('utf-16-le'))}
+    private = {v for a in sys.argv[2:] if len(a) > 3 and a != '--public' for s in (a.rstrip('\\/').replace('\\', '/'), a.rstrip('\\/').replace('/', '\\')) for v in (s.lower().encode('utf8'), s.lower().encode('utf-16-le'))}
     for p in (q for q in R.rglob('*') if q.is_file()):
         b = p.read_bytes(); low = b.lower()
+        if m := maker(p.name, b): bad.append(f'{p.relative_to(R)} is a file of a maker of graphics cards ({m}); the player gets those from the maker')
+        if p.name == 'Twisted Metal.exe' and ngx_inside(b):
+            t = "Twisted Metal.exe has NVIDIA's library for DLSS in it (nvsdk_ngx_s.lib)"; bad.append(t + ': not in a public release') if public else print('WARNING:', t + ". Allowed for a test of your own only; a public release must be built without third_party/dlss")
         for v in private:
             if v in low: i = low.index(v); bad.append(f'{p.relative_to(R)} names a folder of the builder: {b[i:i + 120]!r}'); break
-        if p.name in (PROGRAM, 'ppu.exe') and (m := re.search(rb'[A-Za-z]:[\\/](?:[\w .+()-]+[\\/])+[\w.+-]+\.(?:cpp|h|c|hpp|inc|pdb|obj)', b)): bad.append(f'{p.relative_to(R)} names a source file by its whole path: {m[0]!r}')
+        if p.name in (PROGRAM, 'Twisted Metal Configuration.exe', 'ppu.exe') and (m := re.search(rb'(?!C:/dvs/p4/build/sw/devrel/libdev/NGX/)[A-Za-z]:[\\/](?:[\w .+()-]+[\\/])+[\w.+-]+\.(?:cpp|h|c|hpp|inc|pdb|obj)', b)): bad.append(f'{p.relative_to(R)} names a source file by its whole path: {m[0]!r}')
         if re.search(r'\.(psarc|sprx|prx|elf|sdat|edat|unedat|self|xvag|bnk|obj|spv|pam|sfo|iso|pkg|pdb)$', p.name, re.I) or p.name in ('EBOOT.BIN', 'tmx_code.dll', 'made.txt', 'settings.ini') or p.name.lower().endswith('.spu.bin') or b[:4] in (b'SCE\0', b'\x7fELF', b'PSAR', b'NPD\0', b'\0PSF'): bad.append(f'{p.relative_to(R)} is not allowed in a release')
-    if (there := {p.name for p in R.iterdir()}) != (want := {PROGRAM, 'README.txt', 'recomplauncher.json', 'bin', 'licenses', 'tools'}): bad.append(f'a player shall see one program: {sorted(there - want)} is too much, {sorted(want - there)} is missing')
-    for f in ('libshaderc_shared.dll', 'gamecontrollerdb.txt', 'VERSION'):
+    if (there := {p.name for p in R.iterdir()}) != (want := {PROGRAM, 'Twisted Metal Configuration.exe', 'Twisted Metal - Guide.pdf', 'README.txt', 'recomplauncher.json', 'bin'}): bad.append(f'a player shall see the game, its settings and the guide: {sorted(there - want)} is too much, {sorted(want - there)} is missing')
+    for f in ('libshaderc_shared.dll', 'gamecontrollerdb.txt', 'VERSION', 'licenses/GPL-3.0.txt', 'licenses/GPL-3.0-additional-permission.txt'):
         if not (R / 'bin' / f).exists(): bad.append(f'bin/{f} is missing')
     for b in bad: print('NOT RIGHT:', b)
     print(f'{len(scripts)} scripts, {sum(1 for _ in R.rglob("*"))} files and folders looked at, {len(bad)} not right'); return 1 if bad else 0

@@ -25,7 +25,8 @@ struct Recipe {                                                       // the sam
 };
 static_assert(sizeof(Recipe) == 176 && sizeof(Recipe) % 8 == 0);
 struct Module { std::string glsl; bool vertex; u64 key; std::mutex lock; std::atomic<VkShaderModule> made{ VK_NULL_HANDLE }; std::atomic<bool> bad{ false }; };
-struct VertexPart { VertexShader info; Module module; }; struct FragmentPart { FragmentShader info; Module module; };
+struct VertexPart { VertexShader info; Module module; std::vector<Span> reads; };      // reads: vertex_constants of a program with this text
+ struct FragmentPart { FragmentShader info; Module module; };
 struct Pipe {
     PipeKey key; VertexPart* vs; FragmentPart* fs; std::atomic<VkPipeline> now{ VK_NULL_HANDLE }; VkPipeline linked = VK_NULL_HANDLE;                  // now: what a draw binds. linked: put together from general parts
     enum : u32 { NOTHING, MAKING, THERE, IMPOSSIBLE }; std::atomic<u32> exact{ NOTHING }; bool asked = false;

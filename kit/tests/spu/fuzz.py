@@ -105,12 +105,12 @@ def make(g, d, count):
     json.dump(dict(programs=ps), open(d / 'index.json', 'w')); json.dump(sizes, open(d / 'sizes.json', 'w'))
 def run(seed, programs, t, translator=ROOT / 'tools/spu', header=ROOT / 'runtime/include', jobs=8, seeds=12, only=False, runner=ROOT / 'runtime/src/spu_run.cpp'):
     """-> (what is wrong or '', the last line). only: AVX2 alone"""
-    make(random.Random(seed), t / 'images', programs); env = dict(os.environ, TMX_SIZES=str(t / 'images/sizes.json'), TMX_GEN=str(t / 'gen'), TMX_OUT=str(t / 'obj'), TMX_INC=str(header), TMX_RUN=str(runner)); env.update(TMX_WIDE='0') if only else None; env.pop('TMX_SPU_NARROW', None)
+    make(random.Random(seed), t / 'images', programs); env = dict(os.environ, TMX_SIZES=str(t / 'images/sizes.json'), TMX_GEN=str(t / 'gen'), TMX_OUT=str(t / 'obj'), TMX_INC=str(header), TMX_RUN=str(runner), TMX_FLAGS='-DTMX_SPU_EVERY_CHANNEL'); env.update(TMX_WIDE='0') if only else None; env.pop('TMX_SPU_NARROW', None)
     r = subprocess.run([sys.executable, Path(translator) / 'translate.py', t / 'images', t / 'gen'], capture_output=True, text=True, env=env)
     if r.returncode: return ('' if 'AssertionError' in r.stderr else 'FAILED, ') + 'translator: ' + r.stderr.strip().split('\n')[-1][:200], ''
     r = subprocess.run([sys.executable, ROOT / 'tools/build_spu.py', str(jobs)], capture_output=True, text=True, env=env)
     if r.returncode: return 'FAILED, does not compile: ' + ' '.join([l for l in (r.stdout + r.stderr).split('\n') if 'error' in l.lower()][:3] or [f'{r.returncode:X}', r.stdout[-200:], r.stderr[-200:]]), ''
-    r = subprocess.run([CL, '-nologo', '-std:c++20', '-O2', '-EHsc', '-arch:AVX2', '-clang:-ffp-contract=off', '-clang:-frounding-math', '-D_CRT_SECURE_NO_WARNINGS', '-Wno-deprecated-declarations', f'-I{header}', ROOT / 'tests/spu/real.cpp', t / 'obj/spu.lib', f'-Fe{t / "real.exe"}', f'-Fo{t}/', '-link', '-STACK:33554432'], capture_output=True, text=True)
+    r = subprocess.run([CL, '-nologo', '-std:c++20', '-O2', '-EHsc', '-arch:AVX2', '-clang:-ffp-contract=off', '-clang:-frounding-math', '-D_CRT_SECURE_NO_WARNINGS', '-DTMX_SPU_EVERY_CHANNEL', '-Wno-deprecated-declarations', f'-I{header}', ROOT / 'tests/spu/real.cpp', t / 'obj/spu.lib', f'-Fe{t / "real.exe"}', f'-Fo{t}/', '-link', '-STACK:33554432'], capture_output=True, text=True)
     if r.returncode: return 'FAILED, real.cpp does not compile: ' + r.stdout[-300:], ''
     wrong = ''; last = ''
     for narrow in ('1',) if only else ('', '1'):

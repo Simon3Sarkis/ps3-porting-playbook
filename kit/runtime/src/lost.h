@@ -9,10 +9,10 @@
 namespace tmx::rt { void log(const char* format, ...); }
 namespace tmx::rt::lost {
 struct Step { const char *what, *file; unsigned line; unsigned long long time, number; }; struct Given { unsigned at, size; unsigned long long time; };
-inline constexpr unsigned kSteps = 8192, kGiven = 64; inline Step steps[kSteps]; inline unsigned long long count, number = 1;          // the renderer's thread only. number: of the submission that is being recorded
+inline constexpr unsigned kSteps = 8192, kGiven = 64; inline Step steps[kSteps]; inline unsigned long long count, number = 1, tick;          // the renderer's thread only. number: of the submission that is being recorded; tick: the time when that began
 inline Given given[kGiven]; inline std::atomic<unsigned> given_count{ 0 };                                                              // any thread
 inline PFN_vkCmdSetCheckpointNV mark; inline PFN_vkGetQueueCheckpointData2NV marks; inline PFN_vkGetDeviceFaultInfoEXT fault;
-inline void step(VkCommandBuffer b, const char* what, const char* file, unsigned line) { steps[count % kSteps] = { what, file, line, GetTickCount64(), number }; if (mark) mark(b, (const void*)(uintptr_t)(count + 1)); count++; }
+inline void step(VkCommandBuffer b, const char* what, const char* file, unsigned line) { steps[count % kSteps] = { what, file, line, tick, number }; if (mark) mark(b, (const void*)(uintptr_t)(count + 1)); count++; }
 inline void given_back(unsigned at, unsigned size) { given[given_count++ % kGiven] = { at, size, GetTickCount64() }; }
 inline void say(const Step& s, unsigned long long now) { log("graphics: lost:     %s, %s:%u, %.3f s ago, submission %llu", s.what, s.file, s.line, (double)(now - s.time) / 1000, s.number); }
 // really: the device is lost (only then the driver may be asked). done: the last submission that the card is known to have finished. says: the timeline's number, far beyond everything sent when the device is lost
@@ -20,6 +20,7 @@ inline void tell(VkDevice device, VkQueue queue, unsigned long long done, bool r
     unsigned long long now = GetTickCount64(), first = count > kSteps ? count - kSteps : 0, open = count; while (open > first && steps[(open - 1) % kSteps].number > done) open--;
     log("graphics: lost: the card has finished submission %llu, %llu is being recorded; %llu commands since then", done, number, count - open);
     if (done + 1 >= number) log("graphics: lost:   everything that was sent had ended; submission %llu never reached the card", number); else log("graphics: lost:   the card was at work on submissions %llu to %llu; %llu never reached it", done + 1, number - 1, number);
+    if (open < count) if (const unsigned long long age = now - steps[open % kSteps].time; true) log("graphics: lost:   the oldest of them was begun %.3f s ago%s", (double)age / 1000, really && age < 1500 ? ": too short for a hang of ours that Windows ends after 2 s. Either this work made a fault at once, or the card was reset because of another program" : "");
     if (says >= number) log("graphics: lost:   the timeline says %llX, a number that was never sent: that is how a loss looks", says);
     struct Sum { const Step* s; unsigned n; }; std::vector<Sum> sums; for (unsigned long long i = open; i < count; i++) { const Step& s = steps[i % kSteps]; bool there = false; for (Sum& x : sums) if (x.s->line == s.line && !strcmp(x.s->file, s.file) && x.s->number == s.number) { x.n++; there = true; break; } if (!there && sums.size() < 200) sums.push_back({ &s, 1 }); }
     log("graphics: lost:   not finished, by submission (%u kinds):", (unsigned)sums.size()); for (size_t i = 0; i < sums.size() && i < 40; i++) log("graphics: lost:     submission %llu: %u x %s, %s:%u", sums[i].s->number, sums[i].n, sums[i].s->what, sums[i].s->file, sums[i].s->line);
@@ -29,8 +30,9 @@ inline void tell(VkDevice device, VkQueue queue, unsigned long long done, bool r
     if (!really) return;
     if (marks) { unsigned m = 0; marks(queue, &m, nullptr); std::vector<VkCheckpointData2NV> d(m); for (auto& x : d) x = { VK_STRUCTURE_TYPE_CHECKPOINT_DATA_2_NV, nullptr, 0, nullptr }; marks(queue, &m, d.data()); for (unsigned i = 0; i < m; i++) { unsigned long long k = (uintptr_t)d[i].pCheckpointMarker; log("graphics: lost:   the card %s mark %llu of %llu:", d[i].stage & VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT ? "finished" : "began", k, count); if (k && k <= count && k > first) say(steps[(k - 1) % kSteps], now); } }
     if (!fault) { log("graphics: lost:   the driver cannot say more (no VK_EXT_device_fault)"); return; }
-    VkDeviceFaultCountsEXT c{ VK_STRUCTURE_TYPE_DEVICE_FAULT_COUNTS_EXT, nullptr, 0, 0, 0 }; if (fault(device, &c, nullptr) < 0) { log("graphics: lost:   the driver says nothing"); return; } c.vendorBinarySize = 0; std::vector<VkDeviceFaultAddressInfoEXT> a(c.addressInfoCount); std::vector<VkDeviceFaultVendorInfoEXT> v(c.vendorInfoCount);
-    VkDeviceFaultInfoEXT f{}; f.sType = VK_STRUCTURE_TYPE_DEVICE_FAULT_INFO_EXT; f.pAddressInfos = a.data(); f.pVendorInfos = v.data(); if (fault(device, &c, &f) < 0) return; log("graphics: lost:   the driver says: %.255s", f.description);
+    VkDeviceFaultCountsEXT c{ VK_STRUCTURE_TYPE_DEVICE_FAULT_COUNTS_EXT, nullptr, 0, 0, 0 }; VkResult r = fault(device, &c, nullptr); int tries = 0; for (; r < 0 && tries < 10; tries++) { Sleep(50); c = { VK_STRUCTURE_TYPE_DEVICE_FAULT_COUNTS_EXT, nullptr, 0, 0, 0 }; r = fault(device, &c, nullptr); }      // the driver may still be collecting it
+    if (r < 0) { log("graphics: lost:   the driver says nothing (%d, asked %d times in half a second)", (int)r, tries + 1); return; } if (!c.addressInfoCount && !c.vendorInfoCount) log("graphics: lost:   the driver knows of no address and no code of its own"); c.vendorBinarySize = 0; std::vector<VkDeviceFaultAddressInfoEXT> a(c.addressInfoCount); std::vector<VkDeviceFaultVendorInfoEXT> v(c.vendorInfoCount);
+    VkDeviceFaultInfoEXT f{}; f.sType = VK_STRUCTURE_TYPE_DEVICE_FAULT_INFO_EXT; f.pAddressInfos = a.data(); f.pVendorInfos = v.data(); if (r = fault(device, &c, &f); r < 0) { log("graphics: lost:   the driver takes it back (%d)", (int)r); return; } log("graphics: lost:   the driver says: %.255s", f.description);
     for (unsigned i = 0; i < c.addressInfoCount && i < 16; i++) log("graphics: lost:     address %llX (to within %llX), kind %d (1: read, 2: write, 3: execution, 4 to 6: where the program stood)", (unsigned long long)a[i].reportedAddress, (unsigned long long)a[i].addressPrecision, (int)a[i].addressType);
     for (unsigned i = 0; i < c.vendorInfoCount && i < 16; i++) log("graphics: lost:     %.255s: code %llX, data %llX", v[i].description, (unsigned long long)v[i].vendorFaultCode, (unsigned long long)v[i].vendorFaultData);
 }
@@ -50,6 +52,7 @@ inline void begin(VkDevice d, const Wish& w) {
 #define vkCmdDraw(...) TMX_STEP(vkCmdDraw, __VA_ARGS__)
 #define vkCmdDrawIndexed(...) TMX_STEP(vkCmdDrawIndexed, __VA_ARGS__)
 #define vkCmdDispatch(...) TMX_STEP(vkCmdDispatch, __VA_ARGS__)
+#define vkCmdDispatchIndirect(...) TMX_STEP(vkCmdDispatchIndirect, __VA_ARGS__)
 #define vkCmdCopyImage(...) TMX_STEP(vkCmdCopyImage, __VA_ARGS__)
 #define vkCmdCopyBuffer(...) TMX_STEP(vkCmdCopyBuffer, __VA_ARGS__)
 #define vkCmdCopyImageToBuffer(...) TMX_STEP(vkCmdCopyImageToBuffer, __VA_ARGS__)

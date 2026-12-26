@@ -39,6 +39,9 @@ int main(int argc, char** argv) {
         const bool made = strstr(p.name, "_made"); u32 at = p.relocatable ? 0x4000 + 0x80 * n : 0; memset(image, 0, kSize);
         if (p.kind) memcpy(image + (p.relocatable ? at : p.lo), d.data(), d.size()); else for (u32 k = 0; k < ld16(&d[44]); k++) { const u8* q = &d[ld32(&d[28]) + 32 * k]; if (ld32(q) == 1) memcpy(image + ld32(q + 8), &d[ld32(q + 4)], ld32(q + 16)); }
         u32 R = 0x20000; for (bool free = false; !free;) { free = true; for (u32 x = R; x < R + 0x8000 && free; x += 16) if (ld64(image + x) || ld64(image + x + 8)) free = false; if (!free) R += 0x1000; if (R > 0x35000) return 2; }  // random data goes where the program has nothing
+        // Two programs of the sound engine (CLOSELY in tools/spu/translate.py) hand over only what somebody reads, and count on the rules of the SPU's C: with made-up registers and pointers in the middle of a function they are in a
+        // state that no way leads to, and differ there without being wrong. They have their own test, made-up calls on real local stores that knows these rules: tests/spu/replay/calls.cpp
+        if (!p.kind && p.kept_count) continue;
         for (u32 pc = p.lo; pc < p.hi; pc += 4) if (SpuFn* fn = p.table[(pc - p.lo) >> 2]) if (seen++ % parts == part) { bool once = false; for (int go = 0; go < 6; go++) {
             for (V& r : start) { u32 k = rnd() % 8; if (k < 4) { u32 x = R + (rnd() & 0x7FF0); r = _mm_set_epi32((int)x, (int)x + 16, (int)(rnd() & 63), 1); } else if (k < 6) r = _mm_set1_epi32((int)(rnd() & 31)); else r = _mm_set_epi32((int)(0x3F000000 + (rnd() & 0x1FFFFFF)), (int)(0xBF000000 + (rnd() & 0xFFFFFF)), 0x3F800000, (int)rnd()); }
             // r60 to r63, r75: where fuzz.py's functions keep their return address. So most runs that begin in the middle come back too; a job's function

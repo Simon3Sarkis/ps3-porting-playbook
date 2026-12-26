@@ -10,10 +10,11 @@ struct WindowHooks {
     bool (*cover)(u32 width, u32 height, Cover& out);                 // the graphics thread, before every picture and at least about ten times a second while the game shows none. false: nothing lies over the picture
     bool (*may_close)();                                              // the graphics thread, again and again after the player has closed the window; true: the program may end now
     void (*shown)() = nullptr;                                               // the graphics thread, after every new picture of the game (not when the last one is shown again)
+    void (*toggled)(bool full) = nullptr;                                    // the window's thread: the player has pressed Alt+Enter (or F11)
     bool (*held)() = nullptr;                                                // true: the game is to stand still behind the menu
 };
-extern WindowHooks window_hooks;
-bool window_is_full();
+extern WindowHooks window_hooks; extern std::atomic<u64> game_held;      // grows while the game stands still behind the menu: it is not frozen
+bool window_is_full(); void window_change(int full, u32 width, u32 height);        // while it is there, from any thread. full: -1 = as it is; width 0: as it is
 // The window may be there before the renderer: window_open makes it, device_start takes it over. Until the first picture (window_drawn) window_paint paints it, on the window's thread. window_asked: the player wants it closed
 bool window_open(bool full, u32 width, u32 height); bool window_drawn(); bool window_asked(); extern void (*window_paint)(HWND, HDC, int width, int height);
 extern void (*window_closes)();                                       // once closing was asked and the window is hidden, on its thread: gcm.cpp stops the preparation of the shaders

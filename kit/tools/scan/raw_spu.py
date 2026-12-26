@@ -22,9 +22,19 @@ class Elf:
             a, b = max(va, s.lo), min(va + size, s.hi)
             if a < b: s.words.update(zip(range(a, b, 4), struct.unpack_from(f'>{(b - a) // 4}I', d, off + a - va)))
 def find(elf):
+    """Each beginning is followed for itself: one inside a loop knows less than what comes into the loop from in front of it, and would take that away where the two meet"""
+    W = elf.words; first = {a for a, w in W.items() if w >> 26 == 15 and (w & 0xFFFF) >> 8 == 0xE0}; found = {}; gone = {}
+    for a in sorted(first):
+        f, g = follow(elf, first, a); gone.update(g)
+        for x in f:
+            y = found.get(x.at)
+            if y and y.offset != x.offset and min(x.offset, y.offset) < 0x40000: x = max(x, y, key=lambda z: z.offset)      # one way says a register, the other one the beginning of the local store: the register is written down, and the runtime stops loudly if the address is none
+            found[x.at] = x
+    return sorted(found.values()), sorted(gone.items())
+def follow(elf, first, begin):
     """-> [Found], [(address, word) where such an address goes into memory or a call]"""
     W = elf.words; found = {}; gone = {}; signed = lambda x: x - 0x10000 if x & 0x8000 else x; MASK = 0xFFFFFFFF; known = lambda v: v >> 24 == 0xE0
-    state = {}; todo = [a for a, w in W.items() if w >> 26 == 15 and (w & 0xFFFF) >> 8 == 0xE0]; first = set(todo)
+    state = {}; todo = [begin]
     def meet(at, r):
         if at not in W: return
         if at not in state: state[at] = dict(r); todo.append(at); return

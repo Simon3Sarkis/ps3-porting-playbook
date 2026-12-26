@@ -7,8 +7,10 @@
 // - A raw SPU is a SpuThread without a group: the PPU works it by hand, through registers. Its local store is guest memory at E0000000 + number * 100000, see "raw SPUs" below.
 // - A waiting SPU looks for a moment, rests for a while (waits.h), then sleeps on `poke`. Conditional stores and transfers into the line wake it; a plain PPU store is seen within 1 ms.
 #include <tmx/spu.h>
+#include "game.h"
 #include "rt.h"
 #include "waits.h"
+#include "sound_watch.h"
 #include <algorithm>
 #pragma comment(lib, "synchronization.lib")
 
@@ -32,8 +34,9 @@ struct SpuThread {
     bool reserved; u32 line, version, same; alignas(32) u8 kept[128];
     u32 mask, latched, windows; u64 dec_from; u32 dec_value; bool dec_armed;
     SRWLOCK lock; std::deque<u32> in; u32 out, sig[2]; bool out_full, sig_full[2]; u32 sig_or; u32 ports[64];   // lock: what other threads change
-    volatile LONG poke; std::atomic<u32> sleeps_on; std::atomic<bool> dying; const char* volatile doing; u64 moved, commands;
+    volatile LONG poke; volatile bool sleeps; volatile u64 poked_at; std::atomic<u32> sleeps_on; std::atomic<bool> dying; const char* volatile doing; u64 moved, commands;
     volatile u64 idle, idle_from;                                     // for TMX_STATS: ticks in which the program only waited, and since when it does now (0: it works)
+    struct Sent { u32 pc, link, op, lsa, ea, size, tag, when; } sent[256]; u32 sent_count;     // the last transfers, for looking into a stop. when: the processor's own counter in steps of 4096 (to ask Windows or Linux for the time cost 4 % of an SPU's work); milliseconds in the file
     u64 code_map[4];                                                  // a bit for every KB of local store in which code of a loaded program lies
 };
 struct Group {
@@ -49,7 +52,15 @@ static SpuThread* made[64]; static std::atomic<u32> made_count; static std::vect
 std::atomic<u32> line_sleepers;
 struct AllLocked { AllLocked() { AcquireSRWLockExclusive(&all_lock); } ~AllLocked() { ReleaseSRWLockExclusive(&all_lock); } };
 struct Shared { SpuThread& t; explicit Shared(SpuThread& x) : t(x) { AcquireSRWLockExclusive(&t.lock); } ~Shared() { ReleaseSRWLockExclusive(&t.lock); } };
-static void poke(SpuThread& t) { InterlockedIncrement(&t.poke); WakeByAddressAll((void*)&t.poke); }
+// How a task gets to an SPU that sleeps. Counted for TMX_STATS: sleeps, how many of them somebody ended, and how long the thread then took until it ran
+static struct Handover { std::atomic<u64> sleeps, woken, ticks, worst, rests; } handover;
+static const bool counted = getenv("TMX_STATS") != nullptr;
+static void poke(SpuThread& t) { if (counted && t.sleeps && !t.poked_at) t.poked_at = __rdtsc(); InterlockedIncrement(&t.poke); WakeByAddressAll((void*)&t.poke); }
+std::string spu_handover() {
+    static u64 was[4]; static u64 at; const u64 s = handover.sleeps, w = handover.woken, k = handover.ticks, r = handover.rests, worst = handover.worst.exchange(0), now = micros(); std::string x; char b[200];
+    if (at) { const double sec = (double)(now - at) / 1e6; snprintf(b, sizeof b, "a second: %.0f rests, %.0f sleeps, %.0f woken by somebody, who then ran after %.1f us (at most %.0f)", (double)(r - was[3]) / sec, (double)(s - was[0]) / sec, (double)(w - was[1]) / sec, w > was[1] ? (double)(k - was[2]) / (double)(w - was[1]) / ticks_per_micro : 0., (double)worst / ticks_per_micro); x = b; }
+    was[0] = s; was[1] = w; was[2] = k; was[3] = r; at = now; return x;
+}
 static void idles(SpuThread& t) { if (!t.idle_from) t.idle_from = __rdtsc(); }
 static void works(SpuThread& t) { if (u64 x = t.idle_from) { t.idle = t.idle + (__rdtsc() - x); t.idle_from = 0; } }
 struct Idle { SpuThread& t; explicit Idle(SpuThread& x) : t(x) { idles(t); } ~Idle() { works(t); } };
@@ -58,12 +69,17 @@ std::string spu_load() {                                              // how muc
     for (u32 i = 0, n = made_count; i < n && i < 64; i++) if (SpuThread* t = made[i]) { u64 from = t->idle_from, x = t->idle + (from && from < now ? now - from : 0); if (at && t->host && t->moved) { snprintf(b, sizeof b, "%s%s %.0f %%", s.empty() ? "" : ", ", t->name, 100 - 100 * std::clamp((double)(s64)(x - was[i]) / (now - at), 0.0, 1.0)); s += b; } was[i] = x; } at = now; return s;
 }
 const char* spu_name() { return mine ? mine->name : nullptr; }
+u64 sound::engine_idle() {                                            // SPU5 is the sound engine's
+    static const double per_micro = ticks_per_micro; u64 now = __rdtsc(); for (u32 i = 0, n = made_count; i < n && i < 64; i++) if (SpuThread* t = made[i]; t && !strncmp(t->name, "SPU5", 4)) { u64 from = t->idle_from; return (u64)((t->idle + (from && from < now ? now - from : 0)) / per_micro); } return 0;
+}
 
 // ---- lines
 void line_changed(u32 ea, u32 size) {                                 // called after a store when line_sleepers is not 0
     for (u32 i = 0, n = made_count; i < n; i++) if (SpuThread* t = made[i]) { u32 l = t->sleeps_on; if (l != ~0u && l + 128 > ea && l < ea + size) poke(*t); }
 }
-TM_INLINE void changed(u32 ea, u32 size) { if (line_sleepers.load(std::memory_order_relaxed)) line_changed(ea, size); }
+// Who sleeps on a line says so first and looks at the line once more then; who writes must have written before looking for sleepers. The fence for that stands here, 10 ns for a transfer. At the sleeper FlushProcessWriteBuffers, which interrupts every core of the PC each time, stays until the fences alone have been reviewed: TMX_FLUSH=0 leaves it out (no difference in speed was measured)
+static const bool flush_way = [] { const char* e = getenv("TMX_FLUSH"); return !e || *e != '0'; }();
+TM_INLINE void changed(u32 ea, u32 size) { if (!flush_way) _mm_mfence(); if (line_sleepers.load(std::memory_order_relaxed)) line_changed(ea, size); }
 TM_INLINE void copy_line(u8* to, const u8* from) { for (u32 i = 0; i < 128; i += 16) _mm_store_si128((V*)(to + i), _mm_load_si128((const V*)(from + i))); }
 static bool same_line(const u8* a, const u8* b) { __m256i x = _mm256_setzero_si256(); for (u32 i = 0; i < 128; i += 32) x = _mm256_or_si256(x, _mm256_xor_si256(_mm256_loadu_si256((const __m256i*)(a + i)), _mm256_loadu_si256((const __m256i*)(b + i)))); return _mm256_testz_si256(x, x); }
 static u32 read_line(u32 ea, u8* to) { for (;;) { u32 v = line_read(ea); copy_line(to, g + ea); _ReadWriteBarrier(); if (*(volatile u32*)&line_version(ea) == v) return v; } }
@@ -89,16 +105,34 @@ static void put_always(u32 ea, const u8* from) {
 
 // ---- which translated program is in local store. Known by where its bytes come from; whatever overwrites other code makes that code unknown,
 // and unknown code is interpreted, so a mistake here costs time only.
-static u32 image_low = ~0u, image_high; static u64 image_map[16];     // a bit for every 64 KB of guest memory (modulo 64 MB) in which an image lies
+static u32 image_low = ~0u, image_high; static std::vector<u8> image_page;     // for every 4 KB of guest memory from image_low on: 0 no program's code lies in it, k + 1 that of program k alone, 255 several
 static bool maps_code(const SpuThread& t, u32 at, u32 size) { for (u32 k = at >> 10, e = (at + size - 1) >> 10; k <= e; k++) if (t.code_map[k >> 6] >> (k & 63) & 1) return true; return false; }
-static bool maps_image(u32 ea, u32 size) { if (ea >= image_high || ea + size <= image_low) return false; for (u32 k = ea >> 16, e = (ea + size - 1) >> 16; k <= e; k++) if (image_map[k >> 6 & 15] >> (k & 63) & 1) return true; return false; }
-static void map_code(SpuThread& t) { memset(t.code_map, 0, sizeof t.code_map); for (u32 k = 0; k < t.c.loaded_count; k++) { auto& l = t.c.loaded[k]; for (u32 i = 0; i < l.program->run_count; i++) for (u32 a = l.program->runs[i][0] + l.bias, b = l.program->runs[i][1] + l.bias, x = a >> 10; a < b && x <= (b - 1) >> 10 && x < 256; x++) t.code_map[x >> 6] |= 1ull << (x & 63); } }
+static bool maps_image(u32 ea, u32 size) { if (ea >= image_high || ea + size <= image_low) return false; for (u32 k = (std::max(ea, image_low) - image_low) >> 12, e = (std::min(ea + size, image_high) - 1 - image_low) >> 12; k <= e; k++) if (image_page[k]) return true; return false; }
+static void map_code(SpuThread& t) {
+    memset(t.code_map, 0, sizeof t.code_map);
+    for (u32 k = 0; k < t.c.loaded_count; k++) { auto& l = t.c.loaded[k]; for (u32 i = 0; i < l.program->run_count; i++) {
+        u32 a = std::max(l.program->runs[i][0] + l.bias, l.lo), b = std::min(l.program->runs[i][1] + l.bias, l.hi); if (a >= b || a >= LS) continue;    // only what is left of it: after a large program most of local store would count as code for good, and every transfer be looked at
+        u32 x = a >> 10, y = std::min((b - 1) >> 10, 255u);
+        for (u32 w = x >> 6; w <= y >> 6; w++) t.code_map[w] |= (w == x >> 6 ? ~0ull << (x & 63) : ~0ull) & (w == y >> 6 ? ~0ull >> (63 - (y & 63)) : ~0ull); } }
+}
 static bool touches_code(const SpuProgram& p, u32 bias, u32 at, u32 size, u32& from, u32& to) { for (u32 i = 0; i < p.run_count; i++) { from = std::max(at, p.runs[i][0] + bias); to = std::min(at + size, p.runs[i][1] + bias); if (from < to) return true; } return false; }
-static void code_arrives(SpuThread& t, u32 at, u32 ea, u32 size) {    // before the copy
-    struct Map { SpuThread& t; ~Map() { map_code(t); } } map{ t }; Spu& c = t.c; const SpuProgram* p = nullptr; u32 bias = 0, a, b;
+u32 spu_place(const SpuProgram& p) { return game.spu_place ? game.spu_place(p) : p.guest; }
+struct ImageAt { u32 begin, size; }; static std::vector<ImageAt> images;                     // where in guest memory the code of every program stands (as in kSpuList), side by side: they are looked through for every piece of code
+static u32 image_of(u32 ea, u32 size) {                                // the one program whose code can lie there, ~0: several can, or none does
+    u32 r = 0; for (u32 k = (std::max(ea, image_low) - image_low) >> 12, e = (std::min(ea + size, image_high) - 1 - image_low) >> 12; k <= e; k++) if (u32 x = image_page[k]) { if (x == 255 || (r && r != x)) return ~0u; r = x; } return r - 1;
+}
+static u64 loaded_sum(const Spu& c) { u64 h = c.loaded_count; for (u32 k = 0; k < c.loaded_count; k++) { auto& l = c.loaded[k]; h = (h ^ (u64)(uintptr_t)l.program ^ (u64)l.bias << 40) * 0x9E3779B97F4A7C15 ^ h >> 29; h = (h ^ l.lo ^ (u64)l.hi << 32) * 0x9E3779B97F4A7C15 ^ h >> 29; } return h; }
+static void code_arrives(SpuThread& t, u32 at, u32 ea, u32 size) {    // before the copy. Mostly it is the same job once more, and nothing changes
+    if (ea < image_high && ea + size > image_low) if (u32 i = image_of(ea, size); i != ~0u) {       // the same program where it stands already, and nothing else there: everything below would only take it out and put it back
+        const SpuProgram& q = *kSpuList[i]; u32 bias = at - (ea - images[i].begin) - q.lo; bool there = false, alone = true;
+        if (ea < images[i].begin + images[i].size && ea + size > images[i].begin && (!bias || (q.relocatable && !(bias & 15)))) {
+            u32 its = 0; for (u32 k = 0; k < t.c.loaded_count; k++) { auto& l = t.c.loaded[k]; if (l.program == &q && l.bias == bias) { if (at >= l.lo && at + size <= l.hi) there = true, its = k; } else if (l.lo < at + size && l.hi > at) alone = false; }
+            if (there && alone) { t.c.loaded[its].used = ++t.c.clock; return; } }
+    }
+    struct Map { SpuThread& t; u64 was; ~Map() { if (loaded_sum(t.c) != was) map_code(t); } } map{ t, loaded_sum(t.c) }; Spu& c = t.c; const SpuProgram* p = nullptr; u32 bias = 0, a, b;
     if (ea < image_high && ea + size > image_low) for (u32 i = 0; i < kSpuProgramCount && !p; i++) {
         if (!spu_is_ours(i)) continue;
-        const SpuProgram& q = *kSpuList[i]; u32 begin = q.guest + q.file; if (ea >= begin + (q.hi - q.lo) || ea + size <= begin) continue;
+        u32 begin = images[i].begin; if (ea >= begin + images[i].size || ea + size <= begin) continue; const SpuProgram& q = *kSpuList[i];
         u32 shift = at - (ea - begin) - q.lo; if (!shift || (q.relocatable && !(shift & 15))) { p = &q; bias = shift; } else { static std::atomic<bool> said[256]; if (!said[i & 255].exchange(true)) log("%s: program %s arrives at %X, not where it was linked: interpreted if it runs there", t.name, q.name, at); }   // also said when a transfer reads past the end of another program
     }
     for (u32 k = 0; k < c.loaded_count; k++) {
@@ -106,8 +140,8 @@ static void code_arrives(SpuThread& t, u32 at, u32 ea, u32 size) {    // before 
         u32 lo = std::max(at, l.lo), hi = std::min(at + size, l.hi); bool equal = true; for (u32 i = 0; i < l.program->run_count && equal; i++) { a = std::max(lo, l.program->runs[i][0] + l.bias); b = std::min(hi, l.program->runs[i][1] + l.bias); if (a < b && memcmp(t.ls + a, g + ea + (a - at), b - a)) equal = false; }
         if (!equal) { u32 n = c.loaded_count; spu_overwritten(c, k, at, at + size); if (c.loaded_count < n) k--; }
     }
-    if (p) for (u32 k = 0; k < c.loaded_count; k++) if (auto& l = c.loaded[k]; l.program == p && l.bias == bias && at <= l.hi && at + size >= l.lo) { l.lo = std::max(p->lo + bias, std::min(l.lo, at)); l.hi = std::min(p->hi + bias, std::max(l.hi, at + size)); return; }   // more of it, or a part that had been overwritten
-    if (p && touches_code(*p, bias, at, size, a, b)) spu_load(c, p, p->relocatable ? bias : 0);
+    if (!p) return; bool joins = false; for (u32 k = 0; k < c.loaded_count; k++) { auto& l = c.loaded[k]; joins |= l.program == p && l.bias == bias && at <= l.hi && at + size >= l.lo; }      // more of it, or a part that had been overwritten
+    if (joins || touches_code(*p, bias, at, size, a, b)) spu_load(c, p, p->relocatable ? bias : 0, at, at + size);      // only what has arrived counts: a program comes in several pieces, and until the last one is there something else stands in its place
 }
 
 // ---- for a fault hunt: TMX_WATCH=ADDRESS:BYTES,... (hexadecimal) logs every access of an SPU to these places of main memory, with what is there afterwards. The first 100,000
@@ -129,6 +163,9 @@ static void copy(u8* to, const u8* from, u32 n) {                     // ascendi
     for (; n >= 32; n -= 32, to += 32, from += 32) _mm256_storeu_si256((__m256i*)to, _mm256_loadu_si256((const __m256i*)from)); if (n) _mm_storeu_si128((V*)to, _mm_loadu_si128((const V*)from));
 }
 static void signal(SpuThread& t, u32 k, u32 x) { { Shared s(t); t.sig[k] = t.sig_or >> k & 1 && t.sig_full[k] ? t.sig[k] | x : x; t.sig_full[k] = true; } poke(t); }
+}
+namespace tmx { static void keep_beside_log(const rt::SpuThread& t); }
+namespace tmx::rt {
 // Local store of a raw SPU, its own too, by its address in main memory. The one it belongs to may be running: what it holds for code is looked at when it starts, not here
 static void transfer_raw(SpuThread& t, bool put, u32 lsa, u32 ea, u32 n) {
     u32 k = (ea - RAW_AT) / RAW_STEP, o = ea % RAW_STEP; if (ea >= 0xF0000000) stop("%s: transfer to %X, an SPU of its group: a raw SPU has none (at %X)", t.name, ea, t.c.at); if (k >= RAW_COUNT || !raws[k].made) stop("%s: transfer to %X, no such raw SPU (at %X)", t.name, ea, t.c.at);
@@ -138,15 +175,22 @@ static void transfer_raw(SpuThread& t, bool put, u32 lsa, u32 ea, u32 n) {
 }
 static void transfer(SpuThread& t, bool put, u32 lsa, u32 eah, u32 ea, u32 n) {
     if (!n) return; lsa &= LS - 1; bool whole = !((lsa | ea | n) & 15) && n <= 0x4000, part = n < 16 && !(n & (n - 1)) && !(ea & (n - 1)) && ((lsa ^ ea) & 15) == 0;
-    if ((!whole && !part) || lsa + n > LS || eah) stop("%s: transfer of %X bytes between %X and %X_%08X, which the console refuses (at %X)", t.name, n, lsa, eah, ea, t.c.at);
+    if ((!whole && !part) || lsa + n > LS || eah) keep_beside_log(t), stop("%s: transfer of %X bytes between %X and %X_%08X, which the console refuses (at %X)", t.name, n, lsa, eah, ea, t.c.at);
     t.moved += n; u8* there = g + ea;
     if (ea >= RAW_AT) {                                               // the local store and signal registers of the group's threads, from F0000000 on
         if (ea < 0xF0000000 || t.raw) { transfer_raw(t, put, lsa, ea, n); return; }
         u32 k = (ea >> 20) & 0xFF, o = ea & 0xFFFFF; if (k >= t.group->count || !t.group->t[k]) stop("%s: transfer to %X, no such SPU", t.name, ea); SpuThread& o_ = *t.group->t[k];
         if (put && n == 4 && (o == 0x5400C || o == 0x5C00C)) { signal(o_, o == 0x5C00C, (u32)ld32(t.ls + lsa)); return; } if (o + n > LS) stop("%s: transfer to %X, which is not local store", t.name, ea); there = o_.ls + o;
+        if (put && maps_code(o_, o, n)) { static std::atomic<bool> told; if (!told.exchange(true)) log("%s writes %X bytes over code of %s, at %X", t.name, n, o_.name, o); }
         if (put) copy(there, t.ls + lsa, n); else copy(t.ls + lsa, there, n); return;
     }
-    if (put) { copy(there, t.ls + lsa, n); _ReadWriteBarrier(); WATCH(t, "writes", ea, n); changed(ea, n); } else { if (n >= 64 && (maps_code(t, lsa, n) || maps_image(ea, n))) code_arrives(t, lsa, ea, n); copy(t.ls + lsa, there, n); WATCH(t, "reads", ea, n); }
+    if (put) { copy(there, t.ls + lsa, n); _ReadWriteBarrier(); WATCH(t, "writes", ea, n); changed(ea, n); } else {
+#ifdef TMX_LOOK_ALWAYS                                                // for the test "spuarrivals": without the maps the same must come out
+        code_arrives(t, lsa, ea, n);
+#else
+        if (maps_code(t, lsa, n) || maps_image(ea, n)) code_arrives(t, lsa, ea, n);
+#endif
+        copy(t.ls + lsa, there, n); WATCH(t, "reads", ea, n); }
 }
 static bool run_list(SpuThread& t, u32 tag, Command& k) {             // false: it stopped at a stall mark, k is what remains
     while (k.size >= 8) {
@@ -157,7 +201,7 @@ static bool run_list(SpuThread& t, u32 tag, Command& k) {             // false: 
     return true;
 }
 static void command(SpuThread& t, u32 op) {
-    op &= 0xFF; Command k{ op, t.mfc.lsa, t.mfc.eah, t.mfc.eal, t.mfc.size }; u32 tag = t.mfc.tag & 31; t.commands++; u32 ea = k.eal & ~127u; if (op != 0xD0) { t.same = 0; works(t); }
+    op &= 0xFF; Command k{ op, t.mfc.lsa, t.mfc.eah, t.mfc.eal, t.mfc.size }; u32 tag = t.mfc.tag & 31; t.commands++; u32 ea = k.eal & ~127u; if (op != 0xD0) { t.same = 0; works(t); t.sent[t.sent_count++ & 255] = { t.c.at, spu::w0(t.c, 0), op, k.lsa, k.eal, k.size, tag, (u32)(__rdtsc() >> 12) }; }
     switch (op) {
     case 0xD0: {
         if (k.eah || ea >= 0xF0000000) stop("%s: reservation at %X_%08X", t.name, k.eah, ea); alignas(32) u8 now[128]; const u8* there = g + ea; u32 v = read_line(ea, now); const bool was = t.reserved, at_line = was && t.line == ea, as_it_was = at_line && t.version == v && same_line(now, t.kept);
@@ -191,14 +235,16 @@ static u32 pending(SpuThread& t, u32 of) {
     return x & of;
 }
 void spu_sleep(SpuThread& t, LONG seen, bool on_line, u64 us) {       // until poked, at most `us` (0 = no limit); may return early. seen: t.poke from before the caller looked for the last time, or a poke in between would be lost
-    if (on_line) { t.sleeps_on = t.line; line_sleepers++; FlushProcessWriteBuffers(); }   // after this every processor's stores so far can be seen, and later ones see that we sleep
+    if (on_line) { t.sleeps_on = t.line; line_sleepers++; if (flush_way) FlushProcessWriteBuffers(); }   // after this every processor's stores so far can be seen, and later ones see that we sleep
+    if (counted) { t.poked_at = 0; t.sleeps = true; handover.sleeps++; }
     if (!t.dying && !(on_line && line_lost(t))) WaitOnAddress((volatile VOID*)&t.poke, &seen, 4, us ? (DWORD)std::max<u64>(1, us / 1000) : INFINITE);
+    if (counted) { t.sleeps = false; if (const u64 from = t.poked_at) { const u64 d = __rdtsc() - from; handover.woken++; handover.ticks += d; if (d > handover.worst) handover.worst = d; } }
     if (on_line) { t.sleeps_on = ~0u; line_sleepers--; }
 }
-static const u64 patience = processors() >= 16 ? 200 : 20;            // microseconds to rest before sleeping: a resting thread keeps its processor, and with few of them that may be the one the awaited thread needs
+static const u64 patience = [] { const char* e = getenv("TMX_PATIENCE"); return e ? strtoull(e, nullptr, 10) : processors() >= 16 ? 200ull : 20ull; }();            // microseconds to rest before sleeping: a resting thread keeps its processor, and with few of them that may be the one the awaited thread needs
 template <class F> static void wait_until(SpuThread& t, const char* what, bool line, bool dec, F ready) {   // ready() is asked by this thread only
     for (int i = 0; i < 40; i++) { if (ready()) return; for (int k = 0; k < 8; k++) _mm_pause(); }
-    Idle rests(t); t.doing = what; {                                                 // others poke this thread from here on; a store that just misses that is seen at the next look
+    Idle rests(t); if (counted) handover.rests++; t.doing = what; {                                                 // others poke this thread from here on; a store that just misses that is seen at the next look
         struct On { SpuThread& t; bool on; On(SpuThread& x, bool y) : t(x), on(y) { if (on) { t.sleeps_on = t.line; line_sleepers++; } } ~On() { if (on) { t.sleeps_on = ~0u; line_sleepers--; } } } on(t, line && t.reserved);
         if (rest_until(&t.poke, patience, [&] { return t.dying.load(std::memory_order_relaxed) || ready(); }) && !t.dying) { t.doing = nullptr; return; }
     }
@@ -237,7 +283,10 @@ static void end_thread(SpuThread& t) {                                // by the 
 static void tell_to_die(Group& o, SpuThread* but) { for (u32 i = 0; i < o.count; i++) if (o.t[i] && o.t[i] != but) { o.t[i]->dying = true; poke(*o.t[i]); } }
 static DWORD WINAPI spu_main(void* p) { ULONG keep = 1 << 16; SetThreadStackGuarantee(&keep);      // so that a stack that is used up can still be told (failure.cpp: crash)
    
-    SpuThread& t = *(SpuThread*)p; mine = &t; wchar_t w[48]; swprintf_s(w, L"%hs", t.name); SetThreadDescription(GetCurrentThread(), w); place_thread(true); spu::enter_spu_float_mode(); spu_run(t.c, t.ls, t.entry, kSpuExit); end_thread(t); return 0;
+    SpuThread& t = *(SpuThread*)p; mine = &t; wchar_t w[48]; swprintf_s(w, L"%hs", t.name); SetThreadDescription(GetCurrentThread(), w); place_thread(true); place_own(strncmp(t.name, "raw", 3) ? t.name : nullptr);
+    // TMX_SPU_FIRST=1: these threads before all others. They wake sooner then (16 to 25 us instead of 50, 4 threads), but push aside the main and the drawing thread: a picture took 10.5 instead of 9.6 ms
+    { const char* e = getenv("TMX_SPU_FIRST"); if (e && *e == '1') SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST); }
+    spu::enter_spu_float_mode(); spu_run(t.c, t.ls, t.entry, kSpuExit); end_thread(t); return 0;
 }
 static SpuThread* thread_of(u32 id) { auto i = groups.find(id & ~7u); return i == groups.end() || (id & 7) >= i->second->count ? nullptr : i->second->t[id & 7]; }   // all_lock held
 static Group* group_of(u32 id) { auto i = groups.find(id); return i == groups.end() ? nullptr : i->second; }
@@ -245,9 +294,11 @@ static Group* group_of(u32 id) { auto i = groups.find(id); return i == groups.en
 static SpuThread* another(u8* ls) {                                   // all_lock held
     SpuThread* t = new (_aligned_malloc(sizeof(SpuThread), 64)) SpuThread{}; t->ls = ls; if (!t->ls || made_count == 64) stop("no room for another SPU thread"); InitializeSRWLock(&t->lock); t->sleeps_on = ~0u; made[made_count] = t; made_count++; return t;
 }
-static void find_images() {                                           // all_lock held
-    if (image_low == ~0u) for (u32 i = 0; i < kSpuProgramCount; i++) if (spu_is_ours(i)) { image_low = std::min(image_low, kSpuList[i]->guest); image_high = std::max(image_high, kSpuList[i]->guest + kSpuList[i]->bytes); for (u32 x = kSpuList[i]->guest >> 16; x <= (kSpuList[i]->guest + kSpuList[i]->bytes) >> 16; x++) image_map[x >> 6 & 15] |= 1ull << (x & 63); const SpuProgram& q = *kSpuList[i];
-        for (u32 k = 0; k < q.repair_count; k++) if (u32 there = 0; const int r = spu_repair(q, k, g, there)) { if (r < 0) stop("%s: at %X stands %08X, not %08X: the repair does not fit", q.name, q.guest + q.repairs[k].at, there, q.repairs[k].was); log("%s: a mistake of the game at %X is put right", q.name, q.guest + q.repairs[k].at); } }
+static void find_images() {                                           // all_lock held. Only the programs of the game's program that runs, and those of the console's libraries (spu_is_ours)
+    if (image_low != ~0u) return; images.resize(kSpuProgramCount);
+    for (u32 i = 0; i < kSpuProgramCount; i++) if (spu_is_ours(i)) { images[i].begin = spu_place(*kSpuList[i]) + kSpuList[i]->file; images[i].size = kSpuList[i]->hi - kSpuList[i]->lo; image_low = std::min(image_low, images[i].begin); image_high = std::max(image_high, images[i].begin + images[i].size); }
+    for (u32 i = 0; i < kSpuProgramCount; i++) if (spu_is_ours(i)) { const SpuProgram& q = *kSpuList[i]; for (u32 k = 0; k < q.repair_count; k++) if (u32 there = 0; const int r = spu_repair(q, k, g, there)) { if (r < 0) stop("%s: at %X stands %08X, not %08X: the repair does not fit", q.name, q.guest + q.repairs[k].at, there, q.repairs[k].was); log("%s: a mistake of the game at %X is put right", q.name, q.guest + q.repairs[k].at); } }
+    if (image_high > image_low) { image_page.resize(((image_high - 1 - image_low) >> 12) + 1); for (u32 i = 0; i < kSpuProgramCount; i++) if (images[i].size) for (u32 x = (images[i].begin - image_low) >> 12; x <= (images[i].begin + images[i].size - 1 - image_low) >> 12; x++) image_page[x] = image_page[x] || i >= 254 ? 255 : (u8)(i + 1); }
 }
 SYS(170, spu_thread_group_create) {  // (id*, threads, priority, { name length, name, type, container })
     u32 n = A(1), a = A(3); s32 p = (s32)A(2); if (!n || n > 8 || p < 0 || p > 255) return EINVAL_; u32 kind = (u32)ld32(m + a + 8); AllLocked l; Group* o = new Group{}; o->id = group_ids; group_ids += 0x100; o->count = n; o->priority = p; o->kind = kind; o->state = Group::EMPTY;
@@ -378,6 +429,7 @@ SYS(160, raw_spu_create) {                                            // (number
     memset(&t.c, 0, sizeof t.c); t.c.ls = t.ls; t.c.thread = &t; memset(t.code_map, 0, sizeof t.code_map); fresh(t); t.in.clear(); t.out_full = t.sig_full[0] = t.sig_full[1] = false; t.sig_or = 0; t.group = nullptr; t.raw = &r; t.id = at; t.status = 0; snprintf(t.name, sizeof t.name, "raw SPU %u", k);
     r.runs = false; r.made = true; st32(m + A(0), k); log("raw SPU %u is made, its local store at %X", k, at); return OK;
 }
+SYS(153, raw_spu_set_int_stat) { AllLocked l; if (A(0) >= RAW_COUNT || !raws[A(0)].made) return ESRCH_; return A(1) > 2 ? EINVAL_ : OK; }      // (number, class, bits): the bits are taken back. No interrupt of a raw SPU is ever reported here, so there is none to take back
 SYS(161, raw_spu_destroy) {
     u32 k = A(0); if (k >= RAW_COUNT) return ESRCH_; AllLocked l; RawSpu& r = raws[k]; if (!r.made) return ESRCH_; Gate in(r); if (r.runs) return EBUSY_; raw_said(r); raw_ends(r); r.made = false; VirtualFree(g + RAW_AT + k * RAW_STEP, LS, MEM_DECOMMIT);      // new memory is all zeros
     log("raw SPU %u is given back", k); return OK;
@@ -389,6 +441,13 @@ LIB(sys_spu_image_import) {
     auto add = [&](u32 kind, u32 to, u32 size, u32 from) { u32 s = list + 24 * k++; st32(m + s, kind); st32(m + s + 4, to); st32(m + s + 8, size); st32(m + s + 16, from); };
     for (u32 i = 0; i < n; i++, ph += 32) { u32 kind = (u32)ld32(m + ph), off = (u32)ld32(m + ph + 4), va = (u32)ld32(m + ph + 8), fs = (u32)ld32(m + ph + 16), ms = (u32)ld32(m + ph + 20); if (kind == 1) { if (fs) add(1, va, fs, at + off); if (ms > fs) add(2, va + fs, ms - fs, 0); } else if (kind == 4) add(4, 0, fs, at + off); }
     st32(m + A(0), 0); st32(m + A(0) + 4, (u32)ld32(e + 24)); st32(m + A(0) + 8, list); st32(m + A(0) + 12, k); return OK;
+}
+// An image goes into the local store of a raw SPU, and the SPU will begin at its entry: a game that calls this writes only the run control afterwards. (number, image*)
+LIB(sys_raw_spu_image_load) {
+    const u32 k = A(0); if (k >= RAW_COUNT || !A(1)) return EINVAL_; AllLocked l; RawSpu& r = raws[k]; if (!r.made) return ESRCH_; Gate in(r); if (r.runs) stop("raw SPU %u gets an image while it runs", k); SpuThread& t = *r.t; const u32 entry = (u32)ld32(m + A(1) + 4), n = (u32)ld32(m + A(1) + 12); u32 s = (u32)ld32(m + A(1) + 8);
+    for (u32 i = 0; i < n; i++) { const u32 kind = (u32)ld32(m + s + 24 * i), at = (u32)ld32(m + s + 24 * i + 4), size = (u32)ld32(m + s + 24 * i + 8); if ((kind == 1 || kind == 2) && (at & 3 || (u64)at + size > LS)) return EINVAL_; } if (entry & 3 || entry >= LS) return EINVAL_;
+    raw_ends(r); for (u32 i = 0; i < n; i++, s += 24) { const u32 kind = (u32)ld32(m + s), at = (u32)ld32(m + s + 4), size = (u32)ld32(m + s + 8), from = (u32)ld32(m + s + 16); if (kind == 1) { code_arrives(t, at, from, size); memcpy(t.ls + at, g + from, size); } else if (kind == 2) for (u32 j = 0; j + 4 <= size; j += 4) st32(t.ls + at + j, from); }
+    r.npc = entry; r.has_npc = true; log("raw SPU %u: an image in %u parts is loaded, it begins at %X", k, n, entry); return OK;
 }
 static SRWLOCK images_lock = SRWLOCK_INIT; static std::map<u32, u32> image_files;   // list of segments -> the file they are in, for images opened from a file
 LIB(sys_spu_image_close) {
@@ -484,7 +543,7 @@ void spu_write_channel(Spu& c, u8*, u32 k, u32 x) {
 }
 // The game's own code on an SPU has given up (an assertion of its authors). Why is in its memory, and that is gone with the program: 256 KB of local store, then the 128 registers as the PC keeps them
 bool rt::spu_keep(const void* store, const void* registers, const char* path) { FILE* o = fopen(path, "wb"); if (!o) return false; bool all = fwrite(store, 1, LS, o) == LS && fwrite(registers, 16, 128, o) == 128; return !fclose(o) && all; }
-static void keep_beside_log(const SpuThread& t) { static std::atomic<bool> once; const char* l = getenv("TMX_LOG"); if (!l || once.exchange(true)) return; std::string p = std::string(l) + ".spu.bin"; if (spu_keep(t.ls, t.c.r, p.c_str())) log("%s: its memory is in %s. Parts of the game are in that file: please never pass it on", t.name, p.c_str()); }
+static void keep_beside_log(const SpuThread& t) { static std::atomic<bool> once; const char* l = getenv("TMX_LOG"); if (!l || once.exchange(true)) return; std::string p = std::string(l) + ".spu.bin"; bool kept = spu_keep(t.ls, t.c.r, p.c_str()); if (FILE* o = kept ? fopen(p.c_str(), "ab") : nullptr) { const u32 x[] = { t.mfc.lsa, t.mfc.eah, t.mfc.eal, t.mfc.size, t.mfc.tag, 0, t.c.at, t.sent_count }; fwrite(x, 4, 8, o); const u32 now = (u32)(__rdtsc() >> 12); const u64 ms = micros() / 1000; for (auto e : t.sent) { e.when = e.op ? (u32)(ms - (u64)((now - e.when) * 4096.0 / ticks_per_micro / 1000)) : 0; fwrite(&e, sizeof e, 1, o); } fclose(o); } if (kept) log("%s: its memory is in %s. Parts of the game are in that file: please never pass it on", t.name, p.c_str()); }
 u32 spu_stop(Spu& c, u8*, u32 signal, u32 next) {
     SpuThread& t = *(SpuThread*)c.thread;
     if (t.raw && (signal == 0x101 || signal == 0x102)) {              // how a program ends. A raw SPU just stops with it; its status would say so, but nobody can ask for that yet

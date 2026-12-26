@@ -17,6 +17,7 @@
 #include <string>
 #include <vector>
 
+namespace tmx { struct SpuProgram; }
 namespace tmx::rt {
 // lv2 error numbers as they arrive in r3. The file system uses the same ones.
 enum Error : u64 {
@@ -130,7 +131,8 @@ extern u32 sdk_version;
 // ---- SPU threads
 extern u32 raw_spus;                                                  // how many raw SPUs the game asked for when it began (system call 169)
 extern std::atomic<u32> line_sleepers; void line_changed(u32 ea, u32 size);   // to be called behind a store that an SPU may wait for, when line_sleepers is not 0
-const char* spu_name(); std::string spu_load(); void report_spus(FILE* f); bool spu_keep(const void* store, const void* registers, const char* path);   // spu_keep: local store and registers to a file
+const char* spu_name(); std::string spu_load(); std::string spu_handover(); void report_spus(FILE* f); bool spu_keep(const void* store, const void* registers, const char* path);   // spu_keep: local store and registers to a file
+u32 spu_place(const struct tmx::SpuProgram& p);                                   // where it lies in the version of the game that runs (GameFunctions::spu_place)
 
 // ---- reports
 void log(const char* format, ...);                                    // a line with time and thread

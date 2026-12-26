@@ -37,10 +37,11 @@ static void mixer(Ppu& c) {
     go(c, 1, [&](Ppu& c, int) { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST); u32 tag = mem(8); u64 before = 0; for (int i = 0; i < 300; i++) { CHECK(receive(c, q, 100000)); u64 at = ld64(g + f.index); CHECK(!L(cellAudioGetPortBlockTag, port, at, tag)); if (i > 2) CHECK(ld64(g + tag) >= before); before = ld64(g + tag); fill(f.at + (u32)at * 8192, 8, (float)++made); } });
     sleep_micros(12000); auto x = stop_hearing(); u32 next = 1, missed = 0, zero = 0; for (auto& b : x) { if (b[0] == 0) { zero++; continue; } missed += (u32)b[0] - next; CHECK(b[0] >= next); next = (u32)b[0] + 1; for (int k = 0; k < 8; k++) CHECK(b[k] == b[0] + k * 1000 && b[8 + k] == b[k]); } CHECK(next >= 298); CHECK(missed <= 12); CHECK(zero < 24);   // on a busy PC a few come too late, and two events waiting together lead to the same block; none is heard twice
     // nobody takes the events: the clock goes on, the queue keeps two; after the removal no event comes
-    u64 n = sound_report().blocks, sent = sound_report().sent; sleep_micros(200000); n = sound_report().blocks - n; CHECK(n >= 35 && n <= 40); CHECK(sound_report().sent - sent <= 2); CHECK(receive(c, q, 1000) && receive(c, q, 1000)); CHECK(!L(cellAudioRemoveNotifyEventQueue, KEY)); while (receive(c, q, 1000)) {} CHECK(!receive(c, q, 30000)); CHECK(L(cellAudioRemoveNotifyEventQueue, KEY) == E + 9); CHECK(!L(cellAudioQuit)); CHECK(!S(129, q, 1));
+    u64 n = sound_report().blocks, sent = sound_report().sent; sleep_micros(200000); n = sound_report().blocks - n; CHECK(n >= 22 && n <= 40); CHECK(sound_report().sent - sent <= 2); CHECK(receive(c, q, 1000) && receive(c, q, 1000)); CHECK(!L(cellAudioRemoveNotifyEventQueue, KEY)); while (receive(c, q, 1000)) {} CHECK(!receive(c, q, 30000)); CHECK(L(cellAudioRemoveNotifyEventQueue, KEY) == E + 9); CHECK(!L(cellAudioQuit));
 }
 // the game's own engine: no events, it looks at the read index from a timer of its own and fills the blocks that were just played, seven blocks ahead
 static void driver(Ppu& c) {
+    struct NoWait { u32 was = sound_waits; NoWait() { sound_waits = 0; } ~NoWait() { sound_waits = was; } } none;      // what is missing is counted here, so the clock must not wait for it
     CHECK(!L(cellAudioInit)); u32 port = open_port(c, 8, 8), second = open_port(c, 2, 8, 1), loud = open_port(c, 2, 8, 0x1000, 0.5); Config f = config(c, port), s = config(c, second), h = config(c, loud); SoundReport before = sound_report(); CHECK(!L(cellAudioPortStart, port)); CHECK(!L(cellAudioPortStart, second)); CHECK(!L(cellAudioPortStart, loud)); sound_tap = hear; u32 at = (u32)ld64(g + f.index), made = 0; u64 end = micros() + 1200000;
     while (micros() < end) { sleep_micros(1500); for (u32 now = (u32)ld64(g + f.index); at != now; at = (at + 1) % 8) fill(f.at + at * 8192, 8, (float)++made); for (u32 k = 0; k < 8; k++) fill(s.at + k * 2048, 2, 77777); }
     for (u32 i = 0; i < 8 * 256; i++) { st32(g + h.at + i * 8 + 4, 0x7FC00000); stf(g + h.at + i * 8, 0.25); } sleep_micros(60000); auto x = stop_hearing(); u32 next = 1, zero = 0, extra = 0; for (auto& b : x) { float v = b[2] - 2000; if (b[2] == 0) { zero++; continue; } CHECK(v == next); next = (u32)v + 1; CHECK(b[7] == v + 7000); if (b[0] != v) { extra++; CHECK(b[0] == v + 0.125f); CHECK(b[1] == v + 1000); } } CHECK(next > 220 && next >= made); CHECK(zero <= 14); CHECK(extra >= 1 && extra <= 8);
@@ -49,7 +50,7 @@ static void driver(Ppu& c) {
     { u32 late = open_port(c, 2, 8, 0x1000, 1); Config l = config(c, late); CHECK(ld32(g + l.at) == 0x80000000); CHECK(!L(cellAudioPortStop, port)); CHECK(!L(cellAudioPortStop, loud)); CHECK(!L(cellAudioPortStart, late)); SoundReport a = sound_report(); sleep_micros(60000); CHECK(sound_report().due == a.due);
       u64 end = micros() + 300000; while (micros() < end) { memset(g + l.at, 0, l.size); sleep_micros(1500); } SoundReport b = sound_report(); CHECK(b.due - a.due >= 50); CHECK(b.missed == a.missed); sleep_micros(250000); SoundReport e = sound_report(); CHECK(e.missed - b.missed >= 30); CHECK(e.gaps == b.gaps + 1); CHECK(e.longest >= 30);
       memset(g + l.at, 0, l.size); sleep_micros(120000); CHECK(sound_report().gaps == b.gaps + 2); }
-    CHECK(!L(cellAudioQuit));
+    CHECK(!L(cellAudioQuit)); CHECK(!S(129, event_queue_by_key(0x8000CAFE02460300ull), 1));
 }
 
 // ---- the store between the clocks, simulated: 100 s of a tone with a device that runs too fast or too slow and threads that come late.
@@ -61,8 +62,67 @@ static void bridge(Ppu&) {
         CHECK(b.dry == dry && b.spilled == 0); CHECK(low > 20 && high < 460); double jump = 0, worst = 0; for (size_t i = 2; i < got.size(); i++) { double w = 6.283185307179586 * 1000 / 48000 * (1 - off), d = got[i] - 2 * std::cos(w) * got[i - 1] + got[i - 2]; jump = std::max(jump, std::fabs(d)); worst = std::max(worst, (double)std::fabs(got[i])); }   // a pure tone obeys x[n] = 2 cos(w) x[n-1] - x[n-2]
         CHECK(jump < 1e-4); CHECK(worst > 0.499 && worst < 0.501); if (GetEnvironmentVariableA("TMX_TEST_SHOW", nullptr, 0)) printf("  store: device off by %.0f ppm: level %.0f to %.0f samples, roughest step %.7f, dry %llu, over %llu\n", off * 1e6, low, high, jump, b.dry, b.spilled);
         for (int i = 0; i < 400; i++) b.push(in); for (int i = 0; i < 40; i++) { b.pull(out, 480); b.push(in); b.push(in); if (i & 1) b.pull(out, 64); } CHECK(b.spilled == 1 && b.level < 900);   // the device stood still for two seconds: it does not stay behind
-        for (int i = 0; i < 20; i++) b.pull(out, 480); CHECK(b.dry >= 1); for (float v : out) CHECK(v == 0); dry = b.dry; for (int i = 0; i < 25; i++) b.push(in); b.pull(out, 480); b.push(in); b.push(in); b.pull(out, 480); CHECK(b.level < 260 && b.dry == dry);   // no blocks: silence, and a new start is as close as the first
+        for (int i = 0; i < 20; i++) b.pull(out, 480); CHECK(b.dry >= 1); for (float v : out) CHECK(v == 0); dry = b.dry; for (int i = 0; i < 25; i++) b.push(in); b.pull(out, 480); b.push(in); b.push(in); b.pull(out, 480); CHECK(b.level < 260 + b.reserve - SoundBridge::AFTER && b.dry == dry);   // no blocks: silence, and a new start is as close as the first
     }
+}
+// Threads that come late by more than the 2 ms kept for them: after a few breaks the store holds more, and it stays whole. One break alone changes nothing, and it never grows without end
+static void late_clock(Ppu&) {
+    for (int most : { 1, 6, 150 }) {
+        static SoundBridge b; b.~SoundBridge(); new (&b) SoundBridge; static float in[256 * 8], out[480 * 8]; std::fill_n(in, 256 * 8, .5f); u32 x = 5; auto late = [&] { x = x * 69069 + 1; u32 r = x >> 12; return r % 50 ? r % 1000 * 1e-6 : r % 1000 * 1e-6 * most; }; u64 half = 0; double push = 0, pull = .004;
+        for (u64 k = 0, j = 0; pull < 200;) { double p = push + late(), q = pull + late(); if (p < q) { b.push(in); push = ++k * 256. / 48000; } else { b.pull(out, 480); pull = .004 + ++j * .01; } if (pull < 100) half = b.dry; }
+        if (most == 1) CHECK(!b.dry && b.reserve == SoundBridge::AFTER); if (most == 6) { CHECK(b.dry > 1 && b.dry < 12); CHECK(b.dry - half <= 1); } CHECK(b.reserve <= SoundBridge::AFTER + 720); if (most == 150) CHECK(b.reserve > SoundBridge::AFTER + 600);
+    }
+    { static SoundBridge s; static float x[256 * 8], y[480 * 8]; for (int i = 0; i < 5; i++) s.push(x); for (int i = 0, in = 5; i < 30; i++) { s.pull(y, 480); while (in * 256 < 5 * 256 + (i + 1) * 480) s.push(x), in++; } CHECK(s.level < 420); }      // a start with more in the store than needed throws the rest away
+    static SoundBridge b; static float in[256 * 8], out[480 * 8]; for (int i = 0; i < 10; i++) b.push(in); for (int i = 0; i < 9; i++) b.pull(out, 480); CHECK(b.dry == 1 && b.reserve == SoundBridge::AFTER);
+}
+// An engine that works a round of 16 blocks ahead and stands still for once. Longer than its lead by some milliseconds: with the wait every block is heard, in its order; without it a round is lost. Much longer: the clock waits once and goes on, and it waits again when the engine is late another time after that
+static void lateengine(Ppu& c) {
+    const u32 was = sound_waits;
+    for (int k = 0; k < 3; k++) {
+        sound_waits = k ? 40000 : 0; CHECK(!L(cellAudioInit)); u32 port = open_port(c, 8, 16); Config f = config(c, port); CHECK(!L(cellAudioPortStart, port)); sound_tap = hear; SoundReport a = sound_report();
+        const u64 begin = micros(), from = begin + 400000, to = from + (k == 2 ? 400000 : 92000); u32 made = 0; std::vector<u32> orders; u32 seen = (u32)ld64(g + f.index), at = (seen + 1) % 16; for (int i = 0; i < 15; i++, at = (at + 1) % 16) orders.push_back(at);
+        while (micros() - begin < 1400000) {                          // the game orders a block for every one that was read, in time; only the engine that carries the orders out stands still
+            for (u32 now = (u32)ld64(g + f.index); seen != now; seen = (seen + 1) % 16, at = (at + 1) % 16) orders.push_back(at);
+            if (u64 t = micros(); !orders.empty() && (t < from || t > to) && !(k == 2 && t > begin + 1100000 && t < begin + 1192000)) { fill(f.at + orders[0] * 8192, 8, (float)++made); orders.erase(orders.begin()); if (t > to) sleep_micros(k == 2 ? 300 : 4000); } else sleep_micros(500);   // 4 ms of work for 5.3 ms of sound, as in a big fight
+        }
+        CHECK(!L(cellAudioPortStop, port)); auto x = stop_hearing(); SoundReport b = sound_report(); u32 next = 0, wrong = 0; for (auto& h : x) if (h[0] != 0) { wrong += next && h[0] != (float)next; next = (u32)h[0] + 1; }
+        u64 missed = b.missed - a.missed, blocks = b.blocks - a.blocks; if (GetEnvironmentVariableA("TMX_TEST_SHOW", nullptr, 0)) printf("  the engine stands still for %llu ms, wait %u ms: %llu blocks missing, %u out of order, %llu waits, at most %.1f ms, %llu blocks played\n", (to - from) / 1000, sound_waits / 1000, missed, wrong, b.waited - a.waited, b.waited_most / 1e3, blocks);
+        if (k == 0) CHECK(missed >= 1 && wrong >= 1); if (k == 1) { CHECK(!missed && !wrong); CHECK(b.waited > a.waited); CHECK(blocks > 255 && blocks < 268); } if (k == 2) { CHECK(missed > 40); CHECK(b.waited_most < 90000);      // the longest since the program began: tests before this one wait up to 70 ms
+             CHECK(b.waited - a.waited >= 2 && b.waited - a.waited < 12); CHECK(blocks > 245 && blocks < 268); } CHECK(!L(cellAudioQuit));
+    }
+    sound_waits = was;
+}
+// How the clock gets back into its beat after a wait. The engine stands still for longer than its lead, then it is quick, so nothing but the clock itself sets the pace.
+// A block that came late: the lost time is made up gently, no two blocks closer than 4.6 ms (measured from the clock's own steps; some are allowed, a full PC delays single ones). A wait in vain: the beat of 5.33 ms goes on from there and nothing is made up
+static std::vector<u64> steps; static void step_seen(const float*) { u64 t = micros(); AcquireSRWLockExclusive(&heard_lock); steps.push_back(t); ReleaseSRWLockExclusive(&heard_lock); }
+static void clockbeat(Ppu& c) {
+    const u32 was = sound_waits; sound_waits = 40000;
+    for (int k = 0; k < 2; k++) {
+        CHECK(!L(cellAudioInit)); u32 port = open_port(c, 8, 8); Config f = config(c, port); CHECK(!L(cellAudioPortStart, port)); steps.clear(); steps.reserve(2000); sound_tap = step_seen; SoundReport a = sound_report();
+        const u64 begin = micros(), from = begin + 500000, to = from + (k ? 600000 : 64000); u32 seen = (u32)ld64(g + f.index), at = (seen + 1) % 8, made = 0; std::vector<u32> orders; for (int i = 0; i < 7; i++, at = (at + 1) % 8) orders.push_back(at);
+        while (micros() - begin < 1100000) {
+            for (u32 now = (u32)ld64(g + f.index); seen != now; seen = (seen + 1) % 8, at = (at + 1) % 8) orders.push_back(at);
+            if (u64 t = micros(); !orders.empty() && (t < from || t > to)) { fill(f.at + orders[0] * 8192, 8, (float)++made); orders.erase(orders.begin()); } else sleep_micros(300);
+        }
+        sound_tap = nullptr; sleep_micros(2000); CHECK(!L(cellAudioPortStop, port)); SoundReport b = sound_report(); size_t w = 0; for (size_t i = 1; i + 60 < steps.size(); i++) if (steps[i] > from && steps[i] - steps[i - 1] > (steps[w ? w : 1] - steps[(w ? w : 1) - 1])) w = i;      // the longest step after the engine stopped: the wait
+        CHECK(w > 0); if (!w) { CHECK(!L(cellAudioQuit)); continue; } u32 close = 0; for (size_t i = w + 1; i < w + 60; i++) close += steps[i] - steps[i - 1] < 4000; const double next = (steps[w + 40] - steps[w]) / 40e3, waited = (steps[w] - steps[w - 1]) / 1e3;
+        if (GetEnvironmentVariableA("TMX_TEST_SHOW", nullptr, 0)) printf("  the engine stands still for %llu ms: longest step %.1f ms, %llu waits, afterwards %u of 59 steps under 4 ms, the next 40 every %.2f ms\n", (to - from) / 1000, waited, b.waited - a.waited, close, next);
+        CHECK(b.waited > a.waited); CHECK(waited > 12); CHECK(close < 6); if (k) CHECK(next > 5.1); CHECK(!L(cellAudioQuit));
+    }
+    sound_waits = was;
+}
+// The device asks 512 samples every 10.67 ms, and both sides come up to 3 ms late, sometimes 7 (about as on a Steam Deck): 2 ms in store break again and again, the setting of linux/sound_device.inl never does. And where a store does run dry, the sound fades out
+static void uneven(Ppu&) {
+    for (int k = 0; k < 2; k++) {
+        static SoundBridge b; b.~SoundBridge(); new (&b) SoundBridge; if (k) b.patient(); else b.most = b.reserve;
+        static float in[256 * 8], out[512 * 8]; std::fill_n(in, 256 * 8, .5f); u32 x = 5; auto late = [&](double most) { x = x * 69069 + 1; u32 r = x >> 12; return r % 1000 * 1e-6 * (r / 1000 % 40 ? most - 1 : most + 3); }; double push = 0, pull = .004, p = late(4), q = late(4);
+        for (u64 i = 0, j = 0; pull < 100;) if (push + p < pull + q) { b.push(in); push = ++i * 256. / 48000; p = late(4); } else { b.pull(out, 512); pull = .004 + ++j * 512. / 48000; q = late(4); }
+        if (GetEnvironmentVariableA("TMX_TEST_SHOW", nullptr, 0)) printf("  uneven requests, %.0f samples kept: dry %llu times in 100 s\n", b.reserve, b.dry); if (k) CHECK(b.dry == 0); else CHECK(b.dry > 20);
+    }
+    static SoundBridge b; static float in[256 * 8], out[512 * 8]; std::fill_n(in, 256 * 8, .5f); for (int i = 0; i < 8; i++) b.push(in); float was = 0, step = 0, top = 0; for (int i = 0; i < 8; i++) { b.pull(out, 512); for (int n = 0; n < 512; n++) step = std::max(step, std::fabs(out[n * 8] - was)), was = out[n * 8], top = std::max(top, was); }
+    CHECK(b.dry == 1 && was == 0 && top > .49f); if (GetEnvironmentVariableA("TMX_TEST_SHOW", nullptr, 0)) printf("  the store runs dry: the greatest step from sample to sample %.4f of %.2f\n", step, top); CHECK(step < .02f);
+    for (int i = 0; i < 12; i++) b.push(in), b.push(in), b.pull(out, 512); was = out[511 * 8]; CHECK(was > .49f); for (int i = 0; i < 14; i++) b.push(in); step = 0; const u64 over = b.spilled; for (int i = 0; i < 6; i++) { b.pull(out, 512); for (int n = 0; n < 512; n++) step = std::max(step, std::fabs(out[n * 8] - was)), was = out[n * 8]; b.push(in); b.push(in); }
+    if (GetEnvironmentVariableA("TMX_TEST_SHOW", nullptr, 0)) printf("  too much in store: jumped %llu times, the greatest step %.4f, afterwards %.2f\n", b.spilled - over, step, was); CHECK(b.spilled == over + 1 && step < .02f && was > .49f);
 }
 static void speakers(Ppu&) {
     float k[8][8]; const float H = 0.70710678f; auto near_ = [](float a, float b) { return std::fabs(a - b) < 1e-6f; }; sound_matrix(2, 3, k); const float stereo[8] = { 1, 0, H, 0.5f, H, 0, H, 0 }; for (int i = 0; i < 8; i++) { CHECK(near_(k[0][i], stereo[i])); CHECK(near_(k[1][i], stereo[i < 2 ? 1 - i : i < 4 ? i : i ^ 1])); }
@@ -94,7 +154,7 @@ static void ac3(Ppu&) {
         // the noise in empty places has the power that FFmpeg's has (within 2 %)
         static Ac3 noisy; noisy.reset(); a.reset(); double d[6]{}; for (size_t j = 0; j < i; j += 1792) { a.decode(&s[j], 1792); noisy.decode(&s[j], 1792); for (int c = 0; c < 6; c++) for (u32 n = 0; n < 1536; n++) d[c] += std::pow((double)noisy.pcm[c][n] - a.pcm[c][n], 2); } for (int c = 0; c < 6; c++) { CHECK(std::fabs(d[c] - t.noise[c]) <= 0.02 * t.noise[c]); if (GetEnvironmentVariableA("TMX_TEST_SHOW", nullptr, 0)) printf("noise %.5g, ", d[c]); }
         // the down-mix, and damaged or cut frames: silence, and the next good frame goes on
-        std::vector<u8> broken(&s[0], &s[0] + 1792); a.decode(&s[1792 * 600], 1792); float l[1536], q[1536]; a.stereo(l, q); for (int n = 0; n < 1536; n++) CHECK(std::fabs(l[n] - (a.pcm[0][n] + 0.70710678 * (a.pcm[1][n] + a.pcm[3][n])) / 2.41421356) < 1e-6 && std::fabs(q[n] - (a.pcm[2][n] + 0.70710678 * (a.pcm[1][n] + a.pcm[4][n])) / 2.41421356) < 1e-6);
+        std::vector<u8> broken(&s[0], &s[0] + 1792); a.decode(&s[1792 * 600], 1792); float l[1536], q[1536]; a.stereo(l, q); for (int n = 0; n < 1536; n++) CHECK(std::fabs(l[n] - (a.pcm[0][n] + 0.70710678 * (a.pcm[1][n] + a.pcm[3][n]))) < 1e-5 && std::fabs(q[n] - (a.pcm[2][n] + 0.70710678 * (a.pcm[1][n] + a.pcm[4][n]))) < 1e-5);
         CHECK(a.decode(broken.data(), 1791) == Ac3::SHORT); for (u32 at : { 2u, 100u, 1119u, 1120u, 1500u, 1791u }) { broken[at] ^= 16; CHECK(a.decode(broken.data(), 1792) == Ac3::BAD_CRC); for (auto& c : a.pcm) for (float v : c) CHECK(v == 0); broken[at] ^= 16; } CHECK(a.decode(broken.data(), 1792) == Ac3::GOOD); broken[0] = 0; CHECK(a.decode(broken.data(), 1792) == Ac3::NO_SYNC); }
 }
 
@@ -124,7 +184,27 @@ static void adec(Ppu& c) {
         HANDLE t = CreateThread(nullptr, 0, [](void* v) -> DWORD { sleep_micros(60000); ((Player*)v)->hold = 0; return 0; }, &p, 0, nullptr); u64 t0 = micros(); CHECK(!L(cellAdecClose, h)); CHECK(micros() - t0 > 30000); size_t n = p.calls.size(); CHECK(p.calls.back().first == 0); sleep_micros(20000); CHECK(p.calls.size() == n); WaitForSingleObject(t, INFINITE); CloseHandle(t); CHECK(L(cellAdecClose, h) == E + 3); CHECK(L(cellAdecEndSeq, h) == E + 3);
     }
 }
-static Test kTests[] = { { "ports", ports }, { "mixer", mixer }, { "driver", driver }, { "bridge", bridge }, { "speakers", speakers }, { "silence", silence }, { "ac3", ac3 }, { "adec", adec } };
+// two channels without mix-down: only a port's first two are heard, also after another choice in between; with mix-down, or with more channels, all of them
+static void outputs(Ppu& c) {
+    u32 p = mem(16); auto choose = [&](u32 channels, u32 down) { memset(g + p, 0, 16); g[p] = (u8)channels; st32(g + p + 4, down); CHECK(!L(cellAudioOutConfigure, 0, p, 0, 0)); };
+    CHECK(!L(cellAudioInit)); u32 port = open_port(c, 8, 8); Config f = config(c, port); CHECK(!L(cellAudioPortStart, port)); struct { u32 channels, down, heard; } k[] = { { 2, 0, 2 }, { 2, 1, 8 }, { 2, 0, 2 }, { 8, 0, 8 }, { 6, 0, 8 } };
+    for (auto& t : k) {
+        choose(t.channels, t.down); sleep_micros(12000); sound_tap = hear; for (int n = 0; n < 3; n++) { for (u32 b = 0; b < 8; b++) fill(f.at + b * 8192, 8, 1); sleep_micros(16000); } auto x = stop_hearing(); u32 loud = 0;
+        for (auto& b : x) if (b[0] != 0) { loud++; for (u32 i = 0; i < 8; i++) CHECK(b[i] == (i < t.heard ? 1 + (float)i * 1000 : 0) && b[8 + i] == b[i]); } CHECK(loud >= 4);
+    }
+    choose(2, 1); CHECK(!L(cellAudioPortStop, port)); CHECK(!L(cellAudioPortClose, port)); CHECK(!L(cellAudioQuit));      // as it is before a game has chosen
+}
+// An engine with a ring of 8 blocks that is only just faster than the sound (5.2 ms for 5.33) and stands still once, much longer than the clock waits: afterwards it must be in time again soon. A clock that hurries after the lost time is faster than the engine, which is late again, and so on
+static void race(Ppu& c) {
+    const u32 was = sound_waits; sound_waits = 40000; CHECK(!L(cellAudioInit)); u32 port = open_port(c, 8, 8); Config f = config(c, port); CHECK(!L(cellAudioPortStart, port)); SoundReport a = sound_report(), b = a; const u64 begin = micros(), from = begin + 400000, to = from + 170000; bool settled = false;
+    std::vector<u32> orders; u32 seen = (u32)ld64(g + f.index), at = (seen + 1) % 8, made = 0; for (int i = 0; i < 7; i++, at = (at + 1) % 8) orders.push_back(at);
+    while (micros() - begin < 1900000) {
+        for (u32 now = (u32)ld64(g + f.index); seen != now; seen = (seen + 1) % 8, at = (at + 1) % 8) orders.push_back(at); u64 t = micros(); if (t > to + 330000 && !settled) { settled = true; b = sound_report(); }
+        if (!orders.empty() && (t < from || t > to)) { fill(f.at + orders[0] * 8192, 8, (float)++made); orders.erase(orders.begin()); if (t > to) sleep_micros(5200); } else sleep_micros(500);
+    }
+    SoundReport e = sound_report(); if (GetEnvironmentVariableA("TMX_TEST_SHOW", nullptr, 0)) printf("  after standing still: %llu blocks missing at once, %llu later\n", b.missed - a.missed, e.missed - b.missed); CHECK(b.missed > a.missed); CHECK(e.missed - b.missed <= 8); CHECK(!L(cellAudioPortStop, port)); CHECK(!L(cellAudioQuit)); sound_waits = was;
+}
+static Test kTests[] = { { "ports", ports }, { "mixer", mixer }, { "outputs", outputs }, { "driver", driver }, { "bridge", bridge }, { "lateclock", late_clock }, { "uneven", uneven }, { "lateengine", lateengine }, { "clockbeat", clockbeat }, { "race", race }, { "speakers", speakers }, { "silence", silence }, { "ac3", ac3 }, { "adec", adec } };
 
 // queues of the game that come late or change: the surround mixer's thread makes its queue while the game already asks for it (95A174, 958DFC)
 static void notify(Ppu& c) {

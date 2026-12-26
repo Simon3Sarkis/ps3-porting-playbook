@@ -13,8 +13,8 @@ If you use another toolkit, most of the guides still apply: the hard parts are w
 
 | | What is in it |
 |---|---|
-| [`kit/`](kit/README.md) | **The toolkit:** translators for the PS3's main and helper processors, the system layer, the Vulkan renderer, sound, films, saves, controllers, setup window, tests, and an empty game to start from |
-| [`features/`](features/README.md) | The simple one-folder installation, the Configuration program outside the game, DLSS, FSR, XeSS, HDR, photo mode, any frame rate, trophies, RecompLauncher support and more: working code from our first port that still has to be moved into the toolkit |
+| [`kit/`](kit/README.md) | **The toolkit:** translators for the PS3's main and helper processors, the system layer, the Vulkan renderer, DLSS, FSR 3, FSR 4 and XeSS, HDR and colours, any frame rate, trophies, sound, films, saves, controllers, a first setup window, tests, and an empty game to start from. What is new: [`kit/docs/CHANGES.md`](kit/docs/CHANGES.md) |
+| [`features/`](features/README.md) | What isn't in the toolkit yet: the simple one-folder installation, saves from RPCS3 and support for several versions of a game; and examples of the parts a game brings itself (picture effects, camera, view distance, photo mode) |
 | [PLAYBOOK.md](PLAYBOOK.md) | The way from the disc to a release in steps 0 to 15, each with "done when", tests and what went wrong |
 | [INSTALL_AND_SETTINGS.md](INSTALL_AND_SETTINGS.md) | How players install the game (one folder, one button), the settings program outside the game, why both are simple, and how to give your game the same |
 | [UPSCALING.md](UPSCALING.md) | How DLSS, FSR and XeSS get into a port, and what their licences allow |
@@ -27,11 +27,11 @@ If you use another toolkit, most of the guides still apply: the hard parts are w
 
 **Honest first:** this is not a button that turns a disc into a PC game. Each game needs work of its own, usually a lot of it.
 
-- Twisted Metal's program was rebuilt from this toolkit and is the same, and the second port started from it.
+- **Since the evening of 25 December 2026 it holds what both ports have learned.** Twisted Metal 1.0.0 translates with it to exactly the same program and plays; the second port runs with it at the same speed as with its own copy. HDR, the upscalers and photo mode were tested in Twisted Metal itself, not yet again from this toolkit, and nobody independent has reviewed the joined toolkit yet.
 - Without a game, the sources compile and the tests that need no game pass. Nothing is drawn without a real game.
 - Windows is the main system. The Linux and Steam Deck side is not in `kit/` yet; it is in Twisted Metal's source (`steam-deck/`).
 - Some menu, controller and setup files still carry things of Twisted Metal. [`kit/docs/STILL_OF_TM.md`](kit/docs/STILL_OF_TM.md) lists them all, and what a game can't do yet.
-- The newest features sit in `features/` and have to be taken over by hand for now.
+- The one-folder installation sits in `features/` and has to be taken over by hand for now.
 
 ## What you need
 
@@ -76,7 +76,7 @@ Read CLAUDE.md here, then STATE.md and PLAN.md in [FOLDER OF THE PORT]. Tell me 
 **To add DLSS, FSR and XeSS** (once the game's effects run on the graphics card)
 
 ```text
-Read UPSCALING.md and features/upscaling. Tell me first which of the inputs it needs my game already has (colour before the film curve, depth, motion, a mask for smoke) and how we get the missing ones. Then start with FSR 3, prove it with recorded scenes, and add the others after that. Never accept a maker's licence for me and never put NVIDIA's or Intel's files into the project.
+Read UPSCALING.md and features/README.md. Tell me first which of the inputs it needs my game already has (colour before the film curve, depth, motion, a mask for smoke) and how we get the missing ones. Then start with FSR 3, prove it with recorded scenes, and add the others after that. Never accept a maker's licence for me and never put NVIDIA's or Intel's files into the project.
 ```
 
 **For a second opinion** (in a fresh session that knows nothing of the work)

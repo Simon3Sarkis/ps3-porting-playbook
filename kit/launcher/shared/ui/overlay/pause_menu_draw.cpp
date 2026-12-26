@@ -710,6 +710,8 @@ void Painter::Glyph(ImDrawList* list, const PromptGlyph& glyph, const Rect& box,
     list->AddCircle(ImVec2(x, y), a * 1.15f, color, 28, line);
   } else if (glyph.shape == Shape::kSquare) {
     list->AddRect(ImVec2(x - a, y - a), ImVec2(x + a, y + a), color, 0.0f, 0, line);
+  } else if (glyph.shape == Shape::kTriangle) {
+    list->AddTriangle(ImVec2(x, y - a * 1.3f), ImVec2(x + a * 1.2f, y + a * 0.8f), ImVec2(x - a * 1.2f, y + a * 0.8f), color, line);
   }
 }
 
@@ -805,11 +807,19 @@ void Painter::Draw(ImDrawList* list, const State& state, float presence) const {
         return;
       }
       shapes(focused ? style.setting_focused_part : style.setting_part, box.box);
-      Row(list, box, focused ? style.setting_focused : style.setting,
-          focused ? style.value_focused : style.value,
+      TextLook label = focused ? style.setting_focused : style.setting;
+      TextLook value = focused ? style.value_focused : style.value;
+      const bool grey = !page[i].grey.empty();
+      if (grey) {
+        label.color = Faded(label.color, 0.35f);
+        value.color = Faded(value.color, 0.35f);
+        label.glow = value.glow = 0;
+      }
+      Row(list, box, label, value,
           focused ? style.restart_focused : style.restart,
           focused ? lit : Accents{style.arrow, style.track, style.mark}, page[i].is_key,
-          state.Changed(page[i]), page[i].index, int(page[i].choices.size()), Align::kLeft, s);
+          state.Changed(page[i]), page[i].index, grey ? 1 : int(page[i].choices.size()),
+          Align::kLeft, s);
     };
     for (size_t i = 0; i < l.settings_rows.size() && i < page.size(); ++i) {
       if (!state.in_settings() || i != state.focused_setting()) {

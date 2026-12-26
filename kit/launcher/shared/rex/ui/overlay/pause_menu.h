@@ -98,6 +98,11 @@ class PauseMenuSettings {
     // A key binding: choosing it waits for a key or mouse button; `choices` holds the one text
     // shown.
     bool is_key = false;
+    // Why the row can't be used now (another setting has taken it over): drawn dark, left and right
+    // do nothing, and this is its help. Empty = it can be used.
+    std::string grey;
+    // Not saved yet, for a menu in a window of its own (State::AsWindow), whose Rows() know it.
+    bool changed = false;
   };
   virtual ~PauseMenuSettings() = default;
 
@@ -160,7 +165,8 @@ struct PauseMenuTexts {
   std::string apply_title = "Apply changes?";
   std::string apply_text = "Your new settings are not in use yet.";
   std::string apply_restart_text = "These take effect the next time the game starts:";
-  std::string apply = "Apply";
+  std::string apply = "Apply";      // the prompt that asks the question at any time
+  std::string apply_yes = "Apply";  // the question's answer
   std::string discard = "Discard";
   std::string restart_needed = "Restart needed";
   std::string restart_help = "Takes effect the next time the game starts.";

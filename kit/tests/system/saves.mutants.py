@@ -1,4 +1,6 @@
 [  # planted mistakes for saves.cpp, trophies.cpp and dialogs.cpp
+    ('saves', 'if (FindClose(s); save_is_link(self.dwFileAttributes, self.dwReserved0))', 'if (FindClose(s); false)', 'savecrash'),
+    ('saves', 'attributes & FILE_ATTRIBUTE_REPARSE_POINT && IsReparseTagNameSurrogate(tag)', '(attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0', 'savecrash'),
     ('saves', 'bool fresh = there(dir + L"~new");', 'bool fresh = false;', 'savecrash'),
     ('saves', 'if (had) rename(old, dir); drop(fresh); return false; }\n        if (std::wstring k; had','if (had) rename(old, dir); drop(fresh); return false; } return true;\n        if (std::wstring k; had', 'savegame'),
     ('saves', 'make_folders(fresh); Bytes b = pack(sfo);', 'drop(dir); make_folders(fresh); Bytes b = pack(sfo);', 'savecrash'),

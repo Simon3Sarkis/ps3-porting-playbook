@@ -50,7 +50,7 @@ static void read_imports(Image& m) {
     }
 }
 
-// A switch: an offset is loaded with `lwzx` or `lwax`, added to the table's address and moved to CTR. The table lies right behind
+// A switch: an offset is loaded with `lwzx` or `lwax`, or in code that was not optimised with `add` and a plain `lwz x,0(sum)`, added to the table's address and moved to CTR. The table lies right behind
 // the bctr in every one of them, whatever register or TOC its address came from. It ends at the first word that is no offset
 // to nearby code: what follows is an instruction, and those are far larger numbers.
 static bool read_table(const Image& m, u32 at, Table& t) {
@@ -58,7 +58,8 @@ static bool read_table(const Image& m, u32 at, Table& t) {
     if (k + 48 <= at) return false;
     bool sum = false, load = false;
     for (u32 a = k - 4; a >= m.text && a + 80 > at; a -= 4) {
-        u32 w = m.w(a); if (f_op(w) != 31) continue;
+        u32 w = m.w(a); if (sum && f_op(w) == 32 && !f_imm(w)) { for (u32 b = a - 4; b >= m.text && b + 16 >= a; b -= 4) if (f_op(m.w(b)) == 31 && f_xo(m.w(b)) == 266 && f_d(m.w(b)) == f_a(w)) load = true; if (load) break; }
+        if (f_op(w) != 31) continue;
         if (!sum) sum = f_xo(w) == 266 && f_d(w) == f_d(m.w(k)); else if (f_xo(w) == 23 || f_xo(w) == 341) { load = true; break; }
     }
     if (!load) return false;

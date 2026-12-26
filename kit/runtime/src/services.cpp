@@ -34,6 +34,7 @@ LIB(cellDiscGameGetBootDiscInfo) {
     std::map<std::string, std::string> t; std::map<std::string, u32> n; load_sfo(paths.disc + "/PS3_GAME/PARAM.SFO", t, n); memset(m + A(0), 0, 32); put_text(m, A(0), t["TITLE_ID"], 10); st32(m + A(0) + 12, n["PARENTAL_LEVEL"]); return OK;
 }
 LIB(cellGameBootCheck) { read_sfo(); if (A(0)) st32(m + A(0), 1); if (A(1)) st32(m + A(1), update()); put_size(m, A(2)); if (A(3)) put_text(m, A(3), "", 32); content = "/dev_bdvd/PS3_GAME"; return OK; }  // from the disc; attribute 1: with an update installed
+LIB(cellGameGetBootGameInfo) { if (!A(0)) return 0xFFFFFFFF8002CB07ull; st32(m + A(0), 1); if (A(1)) put_text(m, A(1), "", 32); if (A(2)) st32(m + A(2), 0); return OK; }      // (kind*, folder*, data*): 1 = from the disc, then there is no folder; a game also knows 4, from HOME. The number of the error is from memory: CELL_GAME_ERROR_PARAM
 LIB(cellGamePatchCheck) { if (!update()) { log("cellGamePatchCheck: the game has no update"); return 0xFFFFFFFF8002CB27ull; } read_sfo(); put_size(m, A(0)); content = "/dev_hdd0/game/" + title; return OK; }      // CELL_GAME_ERROR_NOTPATCH: the number is from memory, no game has asked yet
 // Data the game keeps for itself: a folder counts from the moment it has a PARAM.SFO, which is written when the game says that the folder is complete
 static std::string wanted; static bool creating, nothing_there; static std::map<std::string, std::string> created; static std::map<std::string, u32> created_numbers;
@@ -72,7 +73,7 @@ static u64 game_data_check(Ppu& c, u8* m, const char* who) {          // (versio
     put_text(m, par, t["TITLE"], 128); for (u32 i = 0; i < 20; i++) { char k[16]; snprintf(k, sizeof k, "TITLE_%02u", i); put_text(m, par + 128 + 128 * i, t[k], 128); } put_text(m, par + 0xA80, t["TITLE_ID"], 10); put_text(m, par + 0xA8C, t["VERSION"], 6); st32(m + par + 0xA94, n["ATTRIBUTE"]); st32(m + par + 0xA98, n["PARENTAL_LEVEL"]);
     st32(m + par + 0xA9C + 256, ~0u); st32(m + par + 0xAA0 + 256, 0);        // { size of the folder, of what the system adds }, KB; -1: not counted
     log("%s \"%s\": %s", who, name.c_str(), have ? "there" : "new"); guest_call(c, f, { result, get, set }); s32 r = (s32)ld32(m + result); u32 p = (u32)ld32(m + set);
-    if (r == 1) return 1;
+    if (r == 1) return OK;                                            // "leave it as it is" is no failure: a game of 2008 answers 1 whenever its folder is there, and takes everything but 0 from here for a broken one
     if (r < 0 && r >= -4) { log("%s: the game's function answers with error %d (%u KB are missing)", who, r, (u32)ld32(m + result + 4)); return GAMEDATA_CBRESULT; }
     if (r) stop("%s: the game's function answers %d, which is not known", who, r);
     if (!p) { if (!have) log("%s: a new folder, but no parameters for it", who); return have ? OK : GAMEDATA_PARAM; }
@@ -82,6 +83,7 @@ static u64 game_data_check(Ppu& c, u8* m, const char* who) {          // (versio
     write_sfo(dir); created.clear(); created_numbers.clear(); log("%s: %s is %s", who, dir.c_str(), have ? "kept" : "made"); return host_path(dir + "/PARAM.SFO", false, w) || GetFileAttributesW(w.c_str()) == INVALID_FILE_ATTRIBUTES ? GAMEDATA_ACCESS : OK;
 }
 LIB(cellGameDataCheckCreate) { return game_data_check(c, m, "cellGameDataCheckCreate"); }
+LIB(cellGameDataExitBroken) { stop("the game says that its data on the hard disk are broken (cellGameDataExitBroken)"); }      // the console shows a message and ends the game
 LIB(cellGameDataCheckCreate2) { return game_data_check(c, m, "cellGameDataCheckCreate2"); }      // the same but for how it takes its memory (from memory)
 static const u64 GAME_NO_SUCH_ID = 0xFFFFFFFF8002CB25ull;
 static const std::map<u32, const char*> kNumbers{ { 102, "PARENTAL_LEVEL" }, { 103, "RESOLUTION" }, { 104, "SOUND_FORMAT" } }, kTexts{ { 0, "TITLE" }, { 100, "TITLE_ID" }, { 101, "VERSION" }, { 105, "PS3_SYSTEM_VER" }, { 106, "APP_VER" } };   // 1 to 21: the title in one language
@@ -109,7 +111,12 @@ LIB(cellSysutilGetSystemParamInt) {
     auto i = k.find(A(0)); if (i == k.end()) stop("cellSysutilGetSystemParamInt: setting %X is not known", A(0)); st32(m + A(1), i->second); return OK;   // US English, French or Spanish, cross confirms, month/day/year, no parental lock, vibration on
 }
 LIB(cellSysutilGetSystemParamString) { if (A(0) != 0x113 && A(0) != 0x131) stop("cellSysutilGetSystemParamString: setting %X is not known", A(0)); put_text(m, A(1), "Player", A(2)); return OK; }
-LIB(cellSysCacheMount) { std::wstring w; host_path("/dev_hdd1/cache/x", true, w); CreateDirectoryA(paths.user.c_str(), nullptr); CreateDirectoryA((paths.user + "/dev_hdd1").c_str(), nullptr); CreateDirectoryA((paths.user + "/dev_hdd1/cache").c_str(), nullptr); put_text(m, A(0) + 32, "/dev_hdd1/cache", 1055); return 1; }  // CELL_SYSCACHE_RET_OK_RELAYED: what was there is still there
+static std::atomic<bool> cache_mounted;
+LIB(cellSysCacheMount) { cache_mounted = true; std::wstring w; host_path("/dev_hdd1/cache/x", true, w); CreateDirectoryA(paths.user.c_str(), nullptr); CreateDirectoryA((paths.user + "/dev_hdd1").c_str(), nullptr); CreateDirectoryA((paths.user + "/dev_hdd1/cache").c_str(), nullptr); put_text(m, A(0) + 32, "/dev_hdd1/cache", 1055); return 1; }  // CELL_SYSCACHE_RET_OK_RELAYED: what was there is still there
+
+LIB(cellSysCacheClear) {  // the files in the game's cache on the hard disk go, the folder stays: 0. Without a mount before: CELL_SYSCACHE_ERROR_NOTMOUNTED (the number is from memory)
+    if (!cache_mounted) return 0xFFFFFFFF8002BC05ull; std::wstring w; if (host_path("/dev_hdd1/cache/x", true, w)) return OK; std::error_code e; u32 n = 0; for (auto& f : std::filesystem::directory_iterator(std::filesystem::path(w).parent_path(), e)) { std::error_code x; std::filesystem::remove_all(f.path(), x); n++; } if (n) log("cellSysCacheClear: %u files and folders of the cache are gone", n); return OK;
+}
 
 // ---- cellRtc: ticks are microseconds since the year 1
 static u64 now_tick() { FILETIME f; GetSystemTimePreciseAsFileTime(&f); return ((u64)f.dwHighDateTime << 32 | f.dwLowDateTime) / 10 + 504911232000000000ull / 10; }  // 1601 after 1
@@ -119,6 +126,13 @@ LIB(cellRtcGetTick) { u32 p = A(0); s64 d = days((s64)ld16(m + p), (s64)ld16(m +
 LIB(cellRtcSetTick) {
     u32 p = A(0); u64 t = ld64(m + A(1)), us = t % 1000000, s = t / 1000000 % 86400; s64 z = (s64)(t / 86400000000ull) + 306, e = z / 146097, o = z - e * 146097, y = (o - o / 1460 + o / 36524 - o / 146096) / 365, n = o - (365 * y + y / 4 - y / 100), k = (5 * n + 2) / 153, mo = k < 10 ? k + 3 : k - 9;
     st16(m + p, (u32)(y + e * 400 + (mo <= 2))); st16(m + p + 2, (u32)mo); st16(m + p + 4, (u32)(n - (153 * k + 2) / 5 + 1)); st16(m + p + 6, (u32)(s / 3600)); st16(m + p + 8, (u32)(s / 60 % 60)); st16(m + p + 10, (u32)(s % 60)); st32(m + p + 12, (u32)us); return OK;
+}
+LIB(cellRtcGetCurrentClock) {  // (time*, minutes): the time of Greenwich and so many minutes more
+    static Native* set = find_library("cellRtcSetTick"); if (!A(0)) return 0xFFFFFFFF80010601ull; const u32 at = A(0), box = library_memory.take(8, 8); st64(m + box, now_tick() + (u64)((s64)(s32)A(1) * 60000000)); c.r[3] = at; c.r[4] = box; const u64 r = set(c, m); library_memory.give(box); return r;
+}
+LIB(cellRtcGetDosTime) {  // (time*, DOS time*): years from 1980 on, seconds in steps of two
+    const u32 p = A(0), y = (u32)ld16(m + p); if (y < 1980 || y > 2107) { st32(m + A(1), y < 1980 ? 0 : 0xFF9FBF7D); return 0xFFFFFFFF80010621ull; }
+    st32(m + A(1), (y - 1980) << 25 | (u32)ld16(m + p + 2) << 21 | (u32)ld16(m + p + 4) << 16 | (u32)ld16(m + p + 6) << 11 | (u32)ld16(m + p + 8) << 5 | (u32)ld16(m + p + 10) >> 1); return OK;
 }
 LIB(cellRtcTickAddMicroseconds) { st64(m + A(0), ld64(m + A(1)) + A64(2)); return OK; }
 LIB(cellRtcTickAddDays) { st64(m + A(0), ld64(m + A(1)) + (u64)((s64)(s32)A(2) * 86400000000ll)); return OK; }

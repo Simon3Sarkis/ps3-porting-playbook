@@ -69,7 +69,7 @@ FittedText FitText(const TextMeasure& measure, std::string_view text, float size
 
 // The device the prompts are for (rex::input::InputFamily's order).
 enum class PromptDevice : uint8_t { kKeyboard, kXbox, kPlayStation, kNintendo, kSteam };
-enum class PromptButton : uint8_t { kAccept, kBack, kChange, kPage, kDefaults, kClear };
+enum class PromptButton : uint8_t { kAccept, kBack, kChange, kPage, kDefaults, kClear, kApply };
 struct Prompt {
   PromptButton button;
   std::string text;
@@ -84,6 +84,7 @@ struct PromptGlyph {
     kCross,  // PlayStation's symbols
     kCircle,
     kSquare,
+    kTriangle,
     kBumper,  // LB, R1 ...
     kDpad,    // the d-pad, left and right marked
   };
@@ -169,10 +170,21 @@ class State {
 
   // `motion` off: no fade, no slide.
   void Open(std::vector<PauseMenuRow> rows, bool motion, double now);
+  // The menu is a program's window, not something over a game: changes wait until they are saved or the
+  // window closes, whichever row has the focus; choosing a row does not close it; the question comes at
+  // the end only. Call it before Open.
+  void AsWindow() { window_ = true; }
   // New rows while it is open: the focus stays on the same id.
   void SetRows(std::vector<PauseMenuRow> rows);
   // The game closes it: no action, pending settings dropped.
   void Close(double now);
+  // The player closes it from outside (its key): as Close(), but with pending settings the question
+  // comes first, once; it closes after the answer.
+  void AskToClose(double now);
+  // The settings were changed by somebody else: shows them as they are now.
+  void Refresh();
+  // Other words, for the next opening.
+  void SetTexts(const PauseMenuTexts& texts) { texts_ = texts; }
 
   // Time passing: the fade, held directions. True if the picture changed.
   bool Tick(double now);
@@ -267,6 +279,7 @@ class State {
     bool close = false;
     bool choose = false;  // the row is chosen, not only focused
     size_t row = 0;
+    bool stay = false;    // nowhere: only the question was asked
   };
 
   bool Takes() const { return phase_ == Phase::kOpen; }
@@ -279,6 +292,8 @@ class State {
   void Tab(int step);
   void Jump(bool last);
   void Defaults();
+  void Apply();
+  void EnterValues();
   void ChooseRow(double now);
   void Resume(double now);
   void BeginClose(double now);
@@ -312,6 +327,7 @@ class State {
 
   Phase phase_ = Phase::kClosed;
   bool motion_ = true;
+  bool window_ = false;
   double phase_since_ = 0.0;
   bool fade_done_ = false;
   std::vector<PauseMenuRow> rows_;

@@ -1,6 +1,6 @@
 """Every test of the renderer: python ../kit/tests/gpu/run.py [TEST ...]            builds (8 jobs at most) and runs them side by side, under a minute when nothing has to be built
 python ../kit/tests/gpu/run.py --mutate [decode|surfaces|shaders|rsx] [FIRST LAST]    plants the mistakes of *.mutants.py one at a time in a copy; the tests have to notice every one
-Tests: decode surfaces holes window steps keys check rsx shader replay lost gone. Needs MSYS2's libshaderc and validation layer; no window is ever shown. A test needs no game files except keys, check, replay, shader and decode's frames (build/capture)."""
+Tests: decode mirror surfaces holes window present refuse steps keys check rsx shader replay lost gone. Needs MSYS2's libshaderc and validation layer; no window is ever shown. A test needs no game files except keys, check, replay, shader and decode's frames (build/capture)."""
 import ast, os, re, shutil, struct, subprocess, sys, time, zlib
 MAY_HANG = os.environ.get('TMX_MAY_HANG') == '1'   # planted mistakes that run on the real card have reset it (22 December 2026): surfaces, shaders, speed and shader --mutations only if a frozen PC does not matter
 from concurrent.futures import ThreadPoolExecutor
@@ -9,13 +9,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools')); import w
 CL = where.CLANG_CL; MSYS = str(where.SHADER_TOOLS)
 FLAGS = '-nologo -std:c++20 -O2 -EHsc -arch:AVX2 -clang:-ffp-contract=off -clang:-frounding-math -D_CRT_SECURE_NO_WARNINGS -w'.split() + [f'-I{K}/runtime/include', f'-I{K}/third_party', '-Ibuild/made', '-I.']
 ENV = dict(os.environ, VK_ADD_LAYER_PATH=MSYS, TMX_SHADERC=MSYS + '/libshaderc_shared.dll', TMX_HIDDEN_WINDOW='1')
-GAME = ['game_file', 'game_text']                                      # what stands in game.txt; surfaces.cpp asks for the title
+GAME = ['game_file', 'game_text', 'upscale']                                      # what stands in game.txt; surfaces.cpp asks for the title
 PROGRAMS = {  # its own files, files of the runtime. window_test and keys take surfaces.cpp and shaders.cpp in with #include
-    'decode': (['decode_test'], ['decode', 'state']), 'surfaces': (['surfaces_test', 'decode_stub'], [*GAME, 'surfaces', 'direct', 'shelf', 'vk', 'state']), 'window': (['window_test'], [*GAME, 'decode', 'direct', 'shelf', 'vk', 'state']),
-    'speed': (['speed_test'], ['decode', 'shaders', 'state']), 'lost': (['lost_test'], []), 'gone': (['gone_test'], [*GAME, 'decode', 'direct', 'shelf', 'vk', 'state']), 'direct': (['direct_test'], [*GAME, 'rsx', 'pipes', 'programs', 'surfaces', 'direct', 'shelf', 'shaders', 'decode', 'vk', 'state']), 'holes': (['holes_test'], [*GAME, 'rsx', 'pipes', 'programs', 'surfaces', 'direct', 'shelf', 'shaders', 'decode', 'vk', 'state']),
-    'steps': (['steps'], ['shaders', 'vk', 'state']), 'keys': (['keys'], ['state']), 'check': (['check'], ['shaders', 'state']), 'rsx': (['rsx_test'], ['rsx', 'pipes', 'programs', 'shelf', 'vk', 'state']),
-    'shader': (['shader_test', 'reference'], ['shaders', 'vk', 'state']), 'replay': (['replay'], [*GAME, 'rsx', 'pipes', 'programs', 'surfaces', 'direct', 'shelf', 'shaders', 'decode', 'vk', 'state'])}
-TAKES_IN = {'window_test': 'surfaces', 'gone_test': 'surfaces', 'keys': 'shaders'}
+    'decode': (['decode_test'], ['decode', 'state']), 'surfaces': (['surfaces_test', 'decode_stub'], [*GAME, 'surfaces', 'direct', 'shelf', 'mirror', 'relay', 'vk', 'state']), 'window': (['window_test'], [*GAME, 'decode', 'direct', 'shelf', 'mirror', 'relay', 'vk', 'state']),
+    'refuse': (['refuse_test'], [*GAME, 'decode', 'direct', 'shelf', 'mirror', 'relay', 'vk', 'state']), 'present': (['present_test'], [*GAME, 'decode', 'direct', 'shelf', 'mirror', 'relay', 'vk', 'state']), 'speed': (['speed_test'], ['decode', 'shaders', 'state']), 'lost': (['lost_test'], []), 'gone': (['gone_test'], [*GAME, 'decode', 'direct', 'shelf', 'mirror', 'relay', 'vk', 'state']), 'direct': (['direct_test'], [*GAME, 'rsx', 'pipes', 'programs', 'surfaces', 'direct', 'shelf', 'mirror', 'relay', 'shaders', 'decode', 'vk', 'state']), 'holes': (['holes_test'], [*GAME, 'rsx', 'pipes', 'programs', 'surfaces', 'direct', 'shelf', 'mirror', 'relay', 'shaders', 'decode', 'vk', 'state']),
+    'steps': (['steps'], ['shaders', 'vk', 'state']), 'mirror': (['mirror_test'], ['mirror']), 'relay': (['relay_test'], ['relay', 'vk']), 'keys': (['keys'], ['state']), 'check': (['check'], ['shaders', 'state']), 'rsx': (['rsx_test', 'without_effects'], ['rsx', 'pipes', 'programs', 'shelf', 'mirror', 'vk', 'state', 'upscale']),
+    'shader': (['shader_test', 'reference'], ['shaders', 'vk', 'state']), 'replay': (['replay'], [*GAME, 'rsx', 'pipes', 'programs', 'surfaces', 'direct', 'shelf', 'mirror', 'relay', 'shaders', 'decode', 'vk', 'state'])}
+TAKES_IN = {'window_test': 'surfaces', 'present_test': 'surfaces', 'refuse_test': 'surfaces', 'gone_test': 'surfaces', 'keys': 'shaders'}
 def cc(source, obj, first=None):
     r = subprocess.run([CL, *FLAGS, *([f'-I{first}'] if first else []), *SRC.includes, f'-I{T}', '-c', str(source), f'-Fo{obj}'], capture_output=True, text=True, errors='replace'); return r.returncode and r.stdout + r.stderr
 def link(exe, objs): r = subprocess.run([CL, '-nologo', *map(str, objs), f'-Fe{exe}', '-link', '-STACK:16777216', 'user32.lib', 'gdi32.lib', 'shell32.lib'], capture_output=True, text=True, errors='replace'); return r.returncode and r.stdout + r.stderr
@@ -69,9 +69,9 @@ def jobs(names):
     frames = sorted(s.glob('frame*.tmxf')); all_ = {
         'shader': [x('shader', '.', '--all'), *([x('shader', '.', '--mutations')] if MAY_HANG else []), x('shader', '.', '--all', '--seed', 3), x('shader', '.', '--general')],
         'replay': [('replay', f'frame {n} scale {z}', lambda n=n, z=z: replay(n, z)) for n in FRAMES for z in ((1, 2) if n in (1300, 2200) else (1,))],
-        'surfaces': [x('surfaces', 'random', seed, 1200, scale) for seed, scale in ((201, 1), (211, 1.5), (221, 2), (231, 3), (203, 1), (222, 2), (251, '2.6875x2'), (252, '4x2'), (253, '1.3x1.1'), (254, '3x2.2222223'))] + [x('surfaces', 'random', seed, 2500, 1, RESIZE='1') for seed in (261, 262, 263)] + [('surfaces', f'fixed {z}', lambda z=z: fixed(O / 'surfaces.exe', z, O / f'png{z}')) for z in (1, 1.5, 2)] + [x('surfaces', 'unwatched', 1), x('surfaces', 'sync'), x('surfaces', 'random', 241, 1200, 1, TMX_DEPTH32='1')],
-        'holes': [x('holes')], 'speed': [x('speed', shaders)], 'direct': [x('direct')], 'lost': [x('lost')], 'gone': [x('gone', n) for n in range(1, 9)],
-        'window': [x('window', 1), x('window', 2)], 'steps': [x('steps')], 'keys': [x('keys', shaders, O / 'keys_store')], 'check': [x('check', shaders, O / 'glsl', *frames)], 'rsx': [x('rsx')],
+        'surfaces': [x('surfaces', 'random', seed, 1200, scale) for seed, scale in ((201, 1), (211, 1.5), (221, 2), (231, 3), (203, 1), (222, 2), (251, '2.6875x2'), (252, '4x2'), (253, '1.3x1.1'), (254, '3x2.2222223'))] + [x('surfaces', 'random', seed, 2500, 1, RESIZE='1') for seed in (261, 262, 263)] + [x('surfaces', 'random', seed, n, scale, TMX_MIRROR='1', **e) for seed, n, scale, e in ((202, 1200, 1, {}), (206, 1200, 1, {}), (210, 1200, 1.5, {}), (211, 1200, 1.5, {}), (222, 1200, 2, {}), (231, 1200, 3, {}), (254, 1200, '3x2.2222223', {}), (263, 2500, 1, dict(RESIZE='1')), (270, 2500, 1, dict(RESIZE='1')))] + [('surfaces', f'fixed {z}', lambda z=z: fixed(O / 'surfaces.exe', z, O / f'png{z}')) for z in (1, 1.5, 2)] + [x('surfaces', 'unwatched', 1)] + [x('surfaces', 'scene', z) for z in (0.25, 0.5, 0.75, 1)] + [x('surfaces', 'sync'), x('surfaces', 'random', 241, 1200, 1, TMX_DEPTH32='1')],
+        'holes': [x('holes')], 'mirror': [x('mirror', i) for i in (1, 2, 3)], 'relay': [x('relay')], 'speed': [x('speed', shaders)], 'direct': [x('direct')], 'lost': [x('lost')], 'gone': [x('gone', n) for n in range(1, 9)],
+        'window': [x('window', 1), x('window', 2)], 'present': [x('present')], 'refuse': [x('refuse')], 'steps': [x('steps')], 'keys': [x('keys', shaders, O / 'keys_store')], 'check': [x('check', shaders, O / 'glsl', *frames)], 'rsx': [x('rsx')],
         'decode': [x('decode', 'hand')] + [x('decode', k, i, c) for i in (1, 2) for k, c in (('random', 2000), ('fuzz', 1500))] + [x('decode', 'frame', f) for f in frames]}
     return [j for n in all_ if n in names for j in all_[n]]
 def main(names):
@@ -87,7 +87,7 @@ def main(names):
 def mutate(which, first=0, last=10 ** 9):
     todo = []; missed = 0
     for w in which: todo += [(w, i, *m) for i, m in enumerate(ast.literal_eval((T / f'{w}.mutants.py').read_text(encoding='utf8')))][first:last]
-    build([n for n in ('decode', 'surfaces', 'window', 'holes', 'steps', 'keys', 'rsx', 'speed', 'direct', 'replay') if n in which or 'speed' in which and n in ('speed', 'direct', 'rsx', 'surfaces', 'holes', 'replay') or n in ('window', 'holes') and 'surfaces' in which or n in ('steps', 'keys') and 'shaders' in which])
+    build([n for n in ('decode', 'surfaces', 'window', 'present', 'refuse', 'holes', 'steps', 'keys', 'rsx', 'mirror', 'relay', 'speed', 'direct', 'replay') if n in which or n in ('mirror', 'relay') and 'rsx' in which or 'speed' in which and n in ('speed', 'direct', 'rsx', 'surfaces', 'holes', 'replay') or n in ('window', 'present', 'refuse', 'holes') and 'surfaces' in which or n in ('steps', 'keys') and 'shaders' in which])
     for n in {t.split()[0] for m in todo for t in m[5].split(' | ')} & ({'rsx', 'direct', 'speed'} if 'speed' in which else {'rsx'}):
         code, text = run(O / f'{n}.exe', [f'{CAP}/shaders'] if n == 'speed' else [], limit=100)
         if code: print(f'{n} fails without any mistake, so nothing can be said: {text[-300:]}'); return 1
@@ -100,7 +100,7 @@ def mutate(which, first=0, last=10 ** 9):
         for t in tests.split(' | '):
             n, *args = t.split(); n = 'surfaces' if n == 'png' else n
             if n not in done:                                        # only what the mistake is in is compiled again
-                if n in ('window', 'keys'): own = f'{PROGRAMS[n][0][0]}'; e = cc(T / f'{own}.cpp', d / f'{own}.obj', d); objs = [d / f'{own}.obj' if o.name == f't_{own}.obj' else o for o in objects(n)]
+                if n in ('window', 'present', 'refuse', 'keys'): own = f'{PROGRAMS[n][0][0]}'; e = cc(T / f'{own}.cpp', d / f'{own}.obj', d); objs = [d / f'{own}.obj' if o.name == f't_{own}.obj' else o for o in objects(n)]
                 else: e = 0 if (d / f'{stem}.obj').exists() else cc(d / file, d / f'{stem}.obj'); objs = [d / f'{stem}.obj' if o.name == f'{stem}.obj' else o for o in objects(n)]
                 e = e or link(d / f'{n}.exe', objs)
                 if e: return m, 'DOES NOT BUILD ' + e[:300]

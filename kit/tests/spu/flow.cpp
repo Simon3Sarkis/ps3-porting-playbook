@@ -5,7 +5,7 @@
 #include <cstdlib>
 #include <vector>
 using namespace tmx;
-namespace tmx { u32 spu_read_channel(Spu&, u8*, u32) { return 0; } u32 spu_channel_count(Spu&, u8*, u32) { return 1; } void spu_write_channel(Spu&, u8*, u32, u32) {} static int due; bool spu_event_due(Spu&, bool window) { return window && due && !--due; } u32 spu_stop(Spu&, u8*, u32, u32);  void spu_bad(Spu&, u32 pc, const char* w) { printf("bad %X %s\n", pc, w); exit(3); } }
+namespace tmx { u32 spu_read_channel(Spu&, u8*, u32) { return 0; } u32 spu_channel_count(Spu&, u8*, u32) { return 1; } void spu_write_channel(Spu&, u8*, u32, u32) {} void spu_command(Spu&, u8*, u32) {} static int due; bool spu_event_due(Spu&, bool window) { return window && due && !--due; } u32 spu_stop(Spu&, u8*, u32, u32);  void spu_bad(Spu&, u32 pc, const char* w) { printf("bad %X %s\n", pc, w); exit(3); } }
 static u32 most, now; static SPU_FN(down); static SPU_FN(spin); static SPU_FN(other); static SPU_FN(old); static SPU_FN(fresh); static bool resumed, replaces;
 static SpuFn* const ta[] = { down, nullptr, down, nullptr, spin, nullptr, nullptr, nullptr }; static SpuFn* const tb[] = { other, nullptr, other, nullptr };
 extern const SpuProgram pa = { "a", 0, 0x4000, 0x4020, 0x4000, false, 0, 0, ta }, pb = { "b", 1, 0, 0x10, 0, true, 0, 0, tb };

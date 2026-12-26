@@ -167,8 +167,10 @@ Ac3::Result Ac3::decode(const u8* p, u32 size) {
     float gain = info.dialnorm ? std::pow(10.0f, (float)((int)info.dialnorm - 31) / 20) : 1.0f; if (gain != 1) for (auto& c : pcm) for (float& x : c) x *= gain;   // dialogue level (7.6), 0 is reserved and means 31
     use.frames++; return GOOD;
 }
+// Not made smaller by 1 / (1 + c + s), which would keep every sum below 1 (7.8.2): the samples are floats and the game turns them down itself. Measured on two recordings of a PS3 (the second game): films are 0.55 to 0.65 times as loud as the game after
+// them, here 0.12 with that factor and 0.29 without it. What is still missing is not known
 void Ac3::stereo(float* left, float* right) const {
     static const float kCentre[4] = { 0.70710678f, 0.59460356f, 0.5f, 0.59460356f }, kBack[4] = { 0.70710678f, 0.5f, 0.0f, 0.5f };   // the reserved codes mean the middle value (5.4.2.4, 5.4.2.5)
-    float c = kCentre[info.cmixlev], s = kBack[info.surmixlev], all = 1 / (1 + c + s); for (u32 i = 0; i < SAMPLES; i++) { left[i] = all * (pcm[LEFT][i] + c * pcm[CENTRE][i] + s * pcm[LEFT_BACK][i]); right[i] = all * (pcm[RIGHT][i] + c * pcm[CENTRE][i] + s * pcm[RIGHT_BACK][i]); }
+    float c = kCentre[info.cmixlev], s = kBack[info.surmixlev], all = 1; for (u32 i = 0; i < SAMPLES; i++) { left[i] = all * (pcm[LEFT][i] + c * pcm[CENTRE][i] + s * pcm[LEFT_BACK][i]); right[i] = all * (pcm[RIGHT][i] + c * pcm[CENTRE][i] + s * pcm[RIGHT_BACK][i]); }
 }
 }

@@ -37,6 +37,31 @@ struct Place {                                                        // PlaceOb
     static Place put(u32 depth, u32 id, const string& name, float x, float y, float sx, float sy, float alpha) { Place p; p.flags = 2 | 4 | 8 | (name.empty() ? 0 : 32); p.depth = depth; p.id = id; p.name = name; p.x = lroundf(x * 20); p.y = lroundf(y * 20); p.scale = true; p.a = lroundf(sx * 65536); p.d = lroundf(sy * 65536); p.has_mul = true; p.mul[3] = lroundf(alpha * 256); return p; }
     static Place fade(u32 depth, float alpha) { Place p; p.flags = 1 | 8; p.depth = depth; p.has_mul = true; p.mul[3] = lroundf(alpha * 256); return p; }
 };
+// ---- a function of ours for the class of the game's pages: where the buttons of a page stand, for the pointer (menu_mouse.cpp; menu_spots.h reads the answer and says its form). Written here as the movie's own kind of code
+struct Script {
+    Bytes d; void u8_(u32 v) { d.push_back((u8)v); } void u16_(u32 v) { u8_(v & 255); u8_(v >> 8 & 255); } void str(const string& s) { d.insert(d.end(), s.begin(), s.end()); u8_(0); }
+    Script& push(const string& s) { u8_(0x96); u16_((u32)s.size() + 2); u8_(0); str(s); return *this; } Script& push(int v) { u8_(0x96); u16_(5); u8_(7); for (int i = 0; i < 4; i++) u8_((u32)v >> 8 * i & 255); return *this; }
+    Script& op(std::initializer_list<int> v) { for (int x : v) u8_((u32)x); return *this; } Script& var(const string& n) { return push(n).op({ 0x1C }); } Script& of(const string& n) { return push(n).op({ 0x4E }); } Script& text(const string& n) { return push(n).op({ 0x47 }); }      // 1C the variable, 4E the member, 47 plus
+    size_t jump(int kind) { u8_((u32)kind); u16_(2); u16_(0); return d.size(); } void to(size_t from, size_t at) { int n = (int)at - (int)from; d[from - 2] = (u8)n; d[from - 1] = (u8)(n >> 8); }      // 99 always, 9D when true
+};
+Bytes places_script() {
+    enum { NOT = 0x12, SET = 0x1D, LOCAL = 0x3C, RETURN = 0x3E, PLUS = 0x47, LESS = 0x48, MEMBER = 0x4E, PUT = 0x4F, INC = 0x50, CALL = 0x52, JUMP = 0x99, IF = 0x9D }; Script f;
+    auto add = [&](auto what) { f.push("s").var("s"); what(); f.op({ PLUS }).text(",").op({ SET }); };                            // s = s + what + ","
+    auto bounds = [&](auto what) { f.push("b").var("_root").push(1); what(); f.push("getBounds").op({ CALL, LOCAL }); }; auto sides = [&](std::initializer_list<const char*> l) { for (const char* n : l) add([&] { f.var("b").of(n); }); };
+    auto each = [&](auto more, auto body) { f.push("i").push(0).op({ LOCAL }); size_t again = f.d.size(); f.var("i"); more(); f.op({ LESS, NOT }); size_t end = f.jump(IF); body(); f.push("s").var("s").text(";").op({ SET }); f.push("i").var("i").op({ INC, SET }); size_t back = f.jump(JUMP); f.to(back, again); f.to(end, f.d.size()); };
+    f.push("s").push("").op({ LOCAL }); each([&] { f.var("this").of("m_childNames").of("length"); }, [&] {
+        f.push("c").var("this").of("m_child").var("this").of("m_childNames").var("i").op({ MEMBER, MEMBER, LOCAL }); bounds([&] { f.var("c"); }); sides({ "xMin", "yMin", "xMax", "yMax" }); add([&] { f.var("c").of("_parent").of("_visible"); }); add([&] { f.var("c").of("_visible"); }); add([&] { f.var("c").of("enabled"); });
+        for (const char* side : { "tmxLeft", "tmxRight" }) for (bool inner : { false, true }) { bounds([&] { f.var("c"); if (inner) f.of("Button1"); f.of(side); }); sides({ "xMin", "xMax" }); } for (bool own : { true, false }) { bounds([&] { if (own) f.var("c").of("slider"); else f.var("this").var("this").of("m_childNames").var("i").op({ MEMBER }).text("Slider").op({ MEMBER }); }); sides({ "xMin", "xMax" }); } });
+    f.push("s").var("s").var("this").of("m_currentFocus").op({ PLUS }).text("|").op({ SET });
+    each([&] { f.push(8); }, [&] {                                      // the line with the pictures of the buttons: lgd1 to lgd6, then the two pictures that belong to no text
+        f.push("c").var("this").of("legend").push("lgd").var("i").op({ PLUS, MEMBER, LOCAL }); bounds([&] { f.var("c"); }); sides({ "xMin", "yMin", "xMax", "yMax" }); add([&] { f.var("c").of("_visible"); }); add([&] { f.var("c").of("DynText").of("text").of("length"); }); add([&] { f.var("c").of("xORcirImg").of("_currentframe"); }); });
+    for (const char* n : { "btn_tri", "triBtn" }) { f.push("c").var("this").of("legend").of(n).op({ LOCAL }); bounds([&] { f.var("c"); }); sides({ "xMin", "yMin", "xMax", "yMax" }); add([&] { f.var("c").of("_visible"); }); f.push("s").var("s").text(";").op({ SET }); }
+    f.var("s").op({ RETURN });
+    Script s; s.var("_global").of("EspPage").of("prototype").push(kPlaces); s.u8_(0x9B); s.u16_(5); s.str(""); s.u16_(0); s.u16_((u32)f.d.size()); s.d.insert(s.d.end(), f.d.begin(), f.d.end()); s.op({ PUT });
+    Script dim; for (const char* part : { "Button0", "Button1" }) dim.var("this").var("n").op({ MEMBER }).of(part).push("_alpha").var("a").op({ PUT });      // tmxDim(line, alpha): a line that cannot be used now
+    s.var("_global").of("EspPage").of("prototype").push("tmxDim"); s.u8_(0x9B); s.u16_(9); s.str(""); s.u16_(2); s.str("n"); s.str("a"); s.u16_((u32)dim.d.size()); s.d.insert(s.d.end(), dim.d.begin(), dim.d.end()); s.op({ PUT });
+    Script lit; lit.var("this").var("n").op({ MEMBER }).push("_alpha").push(100).op({ PUT }); s.var("_global").of("EspPage").of("prototype").push("tmxShow"); s.u8_(0x9B); s.u16_(7); s.str(""); s.u16_(1); s.str("n"); s.u16_((u32)lit.d.size()); s.d.insert(s.d.end(), lit.d.begin(), lit.d.end()); s.op({ PUT }); return s.d;      // tmxShow(line): fully there
+}
 }
 Bytes movie(const Bytes& file, string* why) {
     auto fail = [&](const string& s) { if (why) *why = s; return Bytes{}; }; if (file.size() < 32 || memcmp(file.data() + 1, "FX", 2) || (file[0] != 'C' && file[0] != 'G')) return fail("not a movie of this kind");
@@ -83,10 +108,13 @@ Bytes movie(const Bytes& file, string* why) {
         const Tag& t0 = *sprite[id]; Out s; s.raw(&d[t0.body], 4); for (auto& t : v) {
             if (Place p; !e.id && t.code == 26 && p.read(&d[t.body], t.n) && p.name == "legend" && p.flags & 4) { p.y += 26 * 20; s.tag(26, p.write()); continue; }       // the buttons' words make room for the sixth line
             s.raw(&d[t.at], t.body + t.n - t.at); if (t.code == 26 && w16(&d[t.body + 1]) == a.depth) { Place p; p.read(&d[t.body], t.n); p.depth = depth; if (p.flags & 4) p.y += step; if (p.flags & 32) p.name = e.name; s.tag(26, p.write()); } } changed[&t0] = s.d; }
+    int arrows = 0; for (auto& [id, t] : sprite) {                    // << and >> beside a value are pictures without a name: ours lets the function above find them
+        if (id == options || id == first) continue; bool any = false; Out s; s.raw(&d[t->body], 4); for (auto& k : kids(id)) { Place p; if (k.code == 26 && p.read(&d[k.body], k.n) && p.flags & 2 && !(p.flags & 32) && p.id == arrow.id && p.flags & 4 && p.a) { p.flags |= 32; p.name = p.a > 0 ? "tmxLeft" : "tmxRight"; s.tag(26, p.write()); any = true; arrows++; } else s.raw(&d[k.at], k.body + k.n - k.at); } if (any) changed[t] = s.d; }
+    if (arrows < 2) return fail("the values have no arrows");
     Out w; w.raw(d.data(), tags[0].at); const Tag* after = nullptr; for (auto& t : tags) if (t.code == 56 && w16(&d[t.body + 2]) == sound) after = &t; if (!after) return fail("no name for the sound page"); bool told = false;
     for (auto& t : tags) {
         if (&t == end_frame) { Place p = on; p.depth = stage_depth; p.id = page; p.name = kPage; w.tag(26, p.write()); } auto c = changed.find(&t); if (c != changed.end()) w.tag(39, c->second); else w.raw(&d[t.at], t.body + t.n - t.at); if (&t == after) w.raw(made.d.data(), made.d.size());
-        if (t.code == 59 && w16(&d[t.body]) == sound) { Bytes b(&d[t.body], &d[t.body] + t.n); b[0] = (u8)page; b[1] = (u8)(page >> 8); static_assert(sizeof kPage == sizeof "audioMenu"); for (size_t i = 2; i + sizeof kPage <= b.size(); i++) if (!memcmp(&b[i], "audioMenu", sizeof kPage)) { memcpy(&b[i], kPage, sizeof kPage); told = true; break; } w.tag(59, b); }       // the page's class
+        if (t.code == 59 && w16(&d[t.body]) == sound) { Bytes b(&d[t.body], &d[t.body] + t.n); b[0] = (u8)page; b[1] = (u8)(page >> 8); static_assert(sizeof kPage == sizeof "audioMenu"); for (size_t i = 2; i + sizeof kPage <= b.size(); i++) if (!memcmp(&b[i], "audioMenu", sizeof kPage)) { memcpy(&b[i], kPage, sizeof kPage); told = true; break; } if (b.back()) return fail("the sound page's class ends in another way"); b.pop_back(); Bytes more = places_script(); b.insert(b.end(), more.begin(), more.end()); b.push_back(0); w.tag(59, b); }       // the page's class, and the function for all pages
     }
     if (!told) return fail("the sound page has no class"); u32 n = (u32)w.d.size(); for (int i = 0; i < 4; i++) w.d[4 + i] = (u8)(n >> 8 * i); return w.d;
 }

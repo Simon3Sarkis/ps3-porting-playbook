@@ -7,9 +7,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools')); import w
 O = Path(os.environ.get('TMX_TEST_OUT', 'build/tests/system')); O.mkdir(parents=True, exist_ok=True); os.environ.update({k: '0' for k in ('SDL_JOYSTICK_HIDAPI', 'SDL_XINPUT_ENABLED', 'SDL_JOYSTICK_RAWINPUT', 'SDL_JOYSTICK_DIRECTINPUT', 'SDL_JOYSTICK_WGI', 'SDL_JOYSTICK_GAMEINPUT')}); os.environ['TMX_NULL_GPU'] = '1'   # nothing is drawn here: tests/gpu does that
 SDL = os.environ.get('TMX_SDL', f'{K.as_posix()}/launcher/third_party/sdl3')
 CL = where.CLANG_CL
-FLAGS = '-nologo -std:c++20 -O2 -EHsc -arch:AVX2 -clang:-frounding-math -D_CRT_SECURE_NO_WARNINGS -Wno-unused-lambda-capture -Wno-c++11-narrowing -Wno-deprecated-volatile -Wno-unused-value'.split() + [f'-I{SDL}/include', f'-I{K}/runtime/include', f'-I{K}/third_party', '-Ibuild/made', '-I.']
+FLAGS = '-nologo -std:c++20 -O2 -EHsc -arch:AVX2 -clang:-frounding-math -D_CRT_SECURE_NO_WARNINGS -Wno-unused-lambda-capture -Wno-c++11-narrowing -Wno-deprecated-volatile -Wno-unused-value'.split() + [f'-I{SDL}/include', f'-I{K}/runtime/include', f'-I{K}/third_party', f'-I{K}/third_party/fsr3/made', '-Ibuild/made', '-I.']
 OUT = (TEST / 'left_out.txt').read_text().split() if (TEST / 'left_out.txt').exists() else []      # sources of the game that the tests stand in for
-PARTS = [p.stem for p in SRC.glob('*.cpp') if p.stem not in ('main', 'modules', 'menu_book', 'menu_movie', *OUT)]; TESTS = [p.stem for p in sorted(TEST.glob('*.cpp'), key=lambda p: p.stem != 'system')]   # system first: its tests register first
+PARTS = [p.stem for p in SRC.glob('*.cpp') if p.stem not in ('main', 'modules', 'menu_book', 'menu_movie', 'menu_calibration', 'upscale_menu', *OUT)]; TESTS = [p.stem for p in sorted(TEST.glob('*.cpp'), key=lambda p: p.stem != 'system')]   # system first: its tests register first
 def cc(src, obj): r = subprocess.run([CL, *FLAGS, *SRC.includes, *TEST.includes, '-c', str(src), f'-Fo{obj}'], capture_output=True, text=True); return r.returncode, r.stdout + r.stderr
 def link(objs, exe): r = subprocess.run([CL, '-nologo', *map(str, objs), f'-Fe{exe}', '-link', '-STACK:16777216', 'user32.lib', 'gdi32.lib', 'shell32.lib', f'{SDL}/SDL3-static.lib', 'winmm.lib', 'imm32.lib', 'setupapi.lib', 'version.lib', 'ole32.lib', 'oleaut32.lib', 'advapi32.lib', 'cfgmgr32.lib'], capture_output=True, text=True); return r.returncode, r.stdout + r.stderr
 def build():
@@ -71,20 +71,34 @@ MUTANTS = [  # file, original, mistake, tests that should notice
     ('gcm', 'for (u32 i = 0; rd(a) != x; i++) { if (i == 1)', 'for (u32 i = 0; i < 100 && rd(a) != x; i++) { if (i == 1)', 'queue'),
 ]
 for extra in TEST.glob('*.mutants.py'): MUTANTS += eval(extra.read_text(encoding='utf8'))   # one list of the same form per part
+def mutant_header(k):                                                  # a mistake in a header: everything that includes it is compiled again with it
+    f, a, b, test = MUTANTS[k]; s = (SRC / f).read_text(encoding='utf8')
+    if s.count(a) != 1: return k, f'text found {s.count(a)} times', False
+    d = O / f'm{k}'; d.mkdir(exist_ok=True); (d / f).write_text(s.replace(a, b), encoding='utf8'); swap = {}
+    for x, n in [(SRC / f'{p}.cpp', p) for p in PARTS] + [(TEST / f'{t}.cpp', f't_{t}') for t in TESTS]:
+        t = x.read_text(encoding='utf8', errors='replace')
+        if f'#include "{f}"' not in t: continue
+        (d / f'{n}.cpp').write_text(t, encoding='utf8'); code, out = cc(d / f'{n}.cpp', d / f'{n}.obj'); swap[n] = d / f'{n}.obj'
+        if code: return k, 'does not compile: ' + out[:300], False
+    code, out = link([swap.get(n, O / f'{n}.obj') for n in [f't_{t}' for t in TESTS] + PARTS] + [O / 'game_text.obj'], d / 'system.exe')
+    if code: return k, 'does not link', False
+    try: r = subprocess.run([str((d / 'system.exe').resolve()), test], capture_output=True, text=True, timeout=12); return k, f'exit {r.returncode}', r.returncode != 0
+    except subprocess.TimeoutExpired: return k, 'stands still', True
 def mutant(k):
+    if MUTANTS[k][0].endswith('.h'): return mutant_header(k)
     f, a, b, test = MUTANTS[k]; s = (SRC / f'{f}.cpp').read_text(encoding='utf8')
     if s.count(a) != 1: return k, f'text found {s.count(a)} times', False
     d = O / f'm{k}'; d.mkdir(exist_ok=True); src = d / f'{f}.cpp'; src.write_text(s.replace(a, b), encoding='utf8'); code, out = cc(src, d / f'{f}.obj')
     if code: return k, 'does not compile: ' + out[:300], False
     code, out = link([*(O / f't_{t}.obj' for t in TESTS), *(d / f'{p}.obj' if p == f else O / f'{p}.obj' for p in PARTS), O / 'game_text.obj'], d / 'system.exe')
     if code: return k, 'does not link', False
-    try: r = subprocess.run([str((d / 'system.exe').resolve()), test], capture_output=True, text=True, timeout=12, cwd=d if False else '.'); return k, f'exit {r.returncode}', r.returncode != 0
+    try: r = subprocess.run([str((d / 'system.exe').resolve()), test], capture_output=True, text=True, timeout=30, cwd=d if False else '.'); return k, f'exit {r.returncode}', r.returncode != 0
     except subprocess.TimeoutExpired: return k, 'stands still', True
 if __name__ == '__main__':
     build()
     if '--mutate' in sys.argv:                                        # further names: only mistakes in these source files
         only = [a for a in sys.argv[1:] if a != '--mutate']
-        with ThreadPoolExecutor(6) as ex: res = list(ex.map(mutant, [k for k in range(len(MUTANTS)) if not only or MUTANTS[k][0] in only]))
+        with ThreadPoolExecutor(int(os.environ.get('TMX_JOBS', '6'))) as ex: res = list(ex.map(mutant, [k for k in range(len(MUTANTS)) if not only or MUTANTS[k][0] in only]))
         for k, why, ok in res:
             if not ok: print('NOT NOTICED', k, MUTANTS[k][0], MUTANTS[k][1][:70], '|', why)
         print(sum(ok for *_, ok in res), 'of', len(res), 'mistakes noticed')

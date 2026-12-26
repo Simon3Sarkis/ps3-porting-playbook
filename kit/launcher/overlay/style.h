@@ -1,4 +1,4 @@
-// The look of the menu over the game and of the performance overlay: black going into dried blood, sheet metal with torn edges, off-white block capitals, the focus a torn
+// The look of the Configuration program (config/) and of the performance overlay: black going into dried blood, sheet metal with torn edges, off-white block capitals, the focus a torn
 // strip of red paint. Everything is made from polygons in this file; nothing of the game is in it. Same form as the style files of our other ports.
 #pragma once
 #include <rex/ui/overlay/pause_menu_style.h>

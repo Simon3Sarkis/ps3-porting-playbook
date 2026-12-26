@@ -130,8 +130,9 @@ static std::vector<Prim> primitives(const Geometry& g) {              // what Vu
     if (g.indexed) { check(g.count == g.indices.size(), "count of indices"); for (u32 x : g.indices) if (g.restart && x == ~0u) flush(); else run.push_back(v(x)); } else for (u32 i = 0; i < g.count; i++) run.push_back(v(i)); flush(); return out;
 }
 static u32 bytes_of(u32 word) { u32 n = std::min(word >> 4 & 15, 4u); switch (word & 7) { case 1: case 3: case 5: return n * 2; case 4: case 7: return n; case 6: return 4; default: return n * 4; } }
+static u32 narrow_ones;      // draws whose indices stayed 16 bits
 static bool geometry_same(const State& s, u32 kind, bool with_indices, std::span<const Primitive> parts, std::span<const u32> inl, std::span<const u32> inline_indices, Geometry& g, std::vector<u8>& buffer, const std::string& name) {
-    bool ok = geometry(s, kind, with_indices, parts, inl, inline_indices, g); Assembler a{ kind, {}, {}, ~0u }; u32 stride = 0; bool indexed = with_indices || !inline_indices.empty(); for (u32 i = 0; i < 16; i++) if (s(0x1740 + i * 4) >> 4 & 15) stride += (bytes_of(s(0x1740 + i * 4)) + 3) / 4 * 4;
+    static u32 turns; g.narrow = turns++ & 1; bool ok = geometry(s, kind, with_indices, parts, inl, inline_indices, g); if (ok && g.as_shorts) { narrow_ones++; check(g.indexed && g.indices.empty() && g.count <= g.shorts.size(), "16-bit indices", name); for (u32 i = 0; i < g.count; i++) g.indices.push_back(g.restart && g.shorts[i] == 0xFFFF ? ~0u : g.shorts[i] - g.lowest); } Assembler a{ kind, {}, {}, ~0u }; u32 stride = 0; bool indexed = with_indices || !inline_indices.empty(); for (u32 i = 0; i < 16; i++) if (s(0x1740 + i * 4) >> 4 & 15) stride += (bytes_of(s(0x1740 + i * 4)) + 3) / 4 * 4;
     auto index = [&](u32 raw) { if (s(0x1DAC) && raw == s(0x1DB0)) a.cut(); else a.add((raw + s(0x173C)) & 0xFFFFF); };
     if (!inl.empty()) { for (u32 i = 0; stride && i < inl.size() * 4 / stride; i++) a.add(i); } else if (!inline_indices.empty()) for (u32 x : inline_indices) index(x);
     else for (auto& p : parts) for (u32 i = 0; i < p.count; i++) if (!indexed) a.add(p.first + i); else { u32 size = s(0x1820) >> 4 & 15 ? 2 : 4; u32 x = 0; for (u32 k = 0; k < size; k++) x = x << 8 | peek(*s.memory, s(0x1820) & 15 ? MAIN : LOCAL, ((s(0x181C) & 0x7FFFFFFF) / size + p.first + (u64)i) * size + k); index(x); }
@@ -293,5 +294,5 @@ static void speed(const char* file) {
 }
 int main(int n, char** a) {
     setvbuf(stdout, nullptr, _IONBF, 0); std::string what = n > 1 ? a[1] : "hand"; if (what == "hand") hand(); else if (what == "random") random_cases(atoi(a[2]), atoi(a[3])); else if (what == "fuzz") fuzz(atoi(a[2]), atoi(a[3])); else if (what == "frame") frame(a[2], n > 3 ? a[3] : nullptr); else if (what == "speed") speed(a[2]); else return 2;
-    if (what != "speed") { printf("%s: %d checks, %d wrong\n", what.c_str(), checks, failures); for (auto& [k, c] : bad) printf("  %6d %s\n", c, k.c_str()); } return failures ? 1 : 0;
+    if (what != "speed") { printf("%s: %d checks, %d wrong, %u draws with 16-bit indices\n", what.c_str(), checks, failures, narrow_ones); for (auto& [k, c] : bad) printf("  %6d %s\n", c, k.c_str()); } return failures ? 1 : 0;
 }

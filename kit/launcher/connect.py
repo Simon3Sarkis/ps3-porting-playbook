@@ -1,7 +1,7 @@
 """Makes the changes in the runtime that the launcher needs:  python launcher/connect.py RUNTIME_FOLDER [split] [overlay]     (RUNTIME_FOLDER holds src and include; all parts when none is named)
 Every place must be there exactly once, else nothing is written and the place is named. A part that is there already is left alone.
   split     the game's translated code may come from tmx_code.dll (-DTMX_SPLIT); without -DTMX_SPLIT nothing changes for the developer's own build, but launcher/code/parts.cpp has to be compiled with the runtime. TMX_DISC and TMX_UPDATE name the player's folders
-  overlay   the menu over the game (F1) and the performance overlay (F2); needs player.cpp and window.h, and launcher/overlay/connect.cpp with launcher/src/pc_settings.cpp in the build
+  overlay   the performance overlay (F2) and what the settings change; needs player.cpp and window.h, and launcher/overlay/connect.cpp with launcher/src/pc_settings.cpp in the build
   program   setup and game are one program (launcher/src/app.cpp): the window can be there before the renderer, somebody is told when the program ends or cannot go on, and with
             -DTMX_ONE_PROGRAM main() has another name. Without that nothing changes for the developer's own build
   closing   once the player has closed the window it is hidden, no further pipeline is begun (also not for a draw), and the program ends when nothing of it is inside the graphics driver any more; the step that makes
@@ -39,7 +39,7 @@ if 'overlay' in want:
         swap('src/gcm.cpp', 'LIB(cellGcmGetFlipStatus) { return flip_status; }', 'LIB(cellGcmGetFlipStatus) { while (gpu::window_hooks.held && gpu::window_hooks.held()) Sleep(2); return flip_status; }   // held here too: the game asks 250000 times (688398) and then believes that the chip hangs')
         if '#include "window.h"' not in text('src/gcm.cpp'): swap('src/gcm.cpp', '#include "rt.h"\n', '#include "rt.h"\n#include "window.h"\n')
     if 'sound_quiet' not in text('src/audio.cpp'):
-        swap('src/audio.cpp', 'static void play(Com<IMMDeviceEnumerator>& all, Watch& watch) {', 'std::atomic<bool> sound_quiet; static float loud = 1;                  // the menu over the game is open: fades out within 20 ms, and in again\nstatic void play(Com<IMMDeviceEnumerator>& all, Watch& watch) {')
+        swap('src/audio.cpp', 'static void play(Com<IMMDeviceEnumerator>& all, Watch& watch) {', 'std::atomic<bool> sound_quiet; static float loud = 1;                  // the program is about to end: fades out within 20 ms, and in again\nstatic void play(Com<IMMDeviceEnumerator>& all, Watch& watch) {')
         swap('src/audio.cpp', 'for (u32 i = 0; i < want; i++, in += SOUND_CHANNELS) for (u32 c = 0; c < n; c++) { float x = 0;', 'for (u32 i = 0; i < want; i++, in += SOUND_CHANNELS, loud = std::clamp(loud + (sound_quiet ? -1.0f : 1.0f) / 960, 0.0f, 1.0f)) for (u32 c = 0; c < n; c++) { float x = 0;')
         swap('src/audio.cpp', '*out++ = std::clamp(x, -1.0f, 1.0f); }', '*out++ = std::clamp(x * loud, -1.0f, 1.0f); }')
     if 'overlay_start' not in text('src/main.cpp'):

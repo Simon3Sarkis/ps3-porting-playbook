@@ -28,7 +28,7 @@ void Check(bool ok, const char* what, int line, const std::string& more = {}) {
 #define CHECK_IN(x, where) Check(bool(x), #x, __LINE__, where)
 
 constexpr uint16_t kUp = 1, kDown = 2, kLeft = 4, kRight = 8, kStart = 0x10, kLb = 0x100,
-                   kRb = 0x200, kA = 0x1000, kB = 0x2000, kX = 0x4000;
+                   kRb = 0x200, kA = 0x1000, kB = 0x2000, kX = 0x4000, kY = 0x8000;
 
 std::string KeyName(VirtualKey key) {
   switch (key) {
@@ -446,6 +446,47 @@ void CheckSettings(Host& host) {
   CHECK(d.state.pages()[1].rows[0].index == 3 && d.settings.IndexOf("Resolution") == 4);
   CHECK(d.settings.HasPendingChanges());
   CHECK(d.state.TakesKey(VirtualKey::kF5, false, false));
+  // APPLY at any time, by its button, its key or the prompt: the page stays.
+  Menu a(host);
+  a.Focus("settings");
+  a.Tap(kA);
+  a.Tap(kY);
+  CHECK(a.state.box() == State::Box::kNone);  // nothing to keep yet
+  const auto offers = [&] {
+    for (const auto& p : a.state.Prompts()) {
+      if (p.button == PromptButton::kApply) {
+        return true;
+      }
+    }
+    return false;
+  };
+  CHECK(!offers());
+  a.Tap(kLeft);
+  CHECK(offers());
+  a.Tap(kY);
+  CHECK(a.state.box() == State::Box::kApply && a.state.focused_button() == 0);
+  a.Tap(kA);
+  CHECK(a.settings.applies == 1 && a.state.in_settings() && a.state.box() == State::Box::kNone);
+  CHECK(!offers() && !a.state.Changed(a.state.pages()[0].rows[0]));
+  a.Tap(kRight);
+  a.Key(VirtualKey::kR);
+  CHECK(a.state.box() == State::Box::kApply);
+  a.Tap(kRight);
+  a.Tap(kA);  // No
+  CHECK(a.settings.reverts == 1 && a.state.in_settings() && !a.settings.HasPendingChanges());
+  // Its own key closes it: with changes the question comes first, once.
+  a.state.AskToClose(a.now);
+  CHECK(!a.state.open());
+  Menu c(host);
+  c.Focus("settings");
+  c.Tap(kA);
+  c.Tap(kLeft);
+  c.state.AskToClose(c.now);
+  CHECK(c.state.open() && c.state.box() == State::Box::kApply);
+  c.state.AskToClose(c.now);
+  CHECK(c.state.open() && c.state.box() == State::Box::kApply);
+  c.Tap(kA);
+  CHECK(!c.state.open() && c.settings.applies == 1);
   // The game closes the menu meanwhile: dropped.
   d.state.Close(d.now);
   CHECK(!d.settings.held() && d.settings.applies == 0 && d.settings.IndexOf("Resolution") == 4);

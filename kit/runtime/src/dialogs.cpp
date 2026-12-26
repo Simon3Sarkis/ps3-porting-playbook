@@ -1,6 +1,7 @@
 // System dialogs and what the game reaches through them: messages, text input, errors of game data, the web browser, the picture's gamma.
 #include "game_file.h"
 #include "dialogs.h"
+#include "trophies.h"
 #include <algorithm>
 
 namespace tmx::rt {
@@ -21,8 +22,14 @@ static Answer decide(const Open& o) {
     static std::string last_yes; static u64 when; if (o.d.buttons == Buttons::NONE || micros() < o.due) return Answer::NONE; if (o.d.buttons == Buttons::OK) return Answer::YES; static const bool always_yes = getenv("TMX_YES") != nullptr; if (always_yes && o.d.cursor_on_no) return Answer::YES; if (o.d.cursor_on_no) return Answer::NO; if (o.d.repeats_ok) return Answer::YES;
     if (o.d.text == last_yes && o.due - MOMENT - when < AT_ONCE) { last_yes.clear(); return Answer::NO; } last_yes = o.d.text; when = micros(); return Answer::YES;
 }
-void notice(const std::string& text, u32 colour) { log("NOTICE: %s", text.c_str()); Lock l(dialogs_lock); notices.push_back({ text, colour, micros() + 6000000 }); if (notices.size() > 5) notices.pop_front(); dialog_changes++; }
-std::vector<Notice> notices_now() { Lock l(dialogs_lock); u64 now = micros(); while (!notices.empty() && notices.front().until <= now) notices.pop_front(); return { notices.begin(), notices.end() }; }
+static const u64 STAYS = ~0ull;                                       // this one is always the first: the others come and go below it
+void notice(const std::string& text, u32 colour) { log("NOTICE: %s", text.c_str()); Lock l(dialogs_lock); notices.push_back({ text, colour, micros() + 6000000 }); if (notices.size() > 5) notices.erase(notices.begin() + (notices.front().until == STAYS)); dialog_changes++; }
+void notice_card(std::shared_ptr<const trophies::Card> card) { log("NOTICE: %s: %s", card->head.c_str(), card->name.c_str()); Lock l(dialogs_lock); notices.push_back({ card->name, card->colour, micros() + 8000000, std::move(card) }); if (notices.size() > 5) notices.erase(notices.begin() + (notices.front().until == STAYS)); dialog_changes++; }
+void notice_stays(const std::string& text) { if (!text.empty()) log("NOTICE, until it is over: %s", text.c_str()); Lock l(dialogs_lock); std::erase_if(notices, [](const Notice& n) { return n.until == STAYS; }); if (!text.empty()) notices.push_front({ text, 0, STAYS }); dialog_changes++; }
+bool (*cards_wait)() = nullptr;
+std::vector<Notice> notices_now() {
+    const bool later = cards_wait && cards_wait(); Lock l(dialogs_lock); u64 now = micros(); std::erase_if(notices, [now, later](const Notice& n) { return n.until <= now && !(later && n.card); }); if (later) { std::vector<Notice> v; for (auto& n : notices) if (n.card) n.until = now + 8000000; else v.push_back(n); return v; }
+    return { notices.begin(), notices.end() }; }
 u32 dialog_in_front(Dialog& d) { Lock l(dialogs_lock); u32 id = 0; for (auto& [k, o] : dialogs) if (o.answer == Answer::NONE) { id = k; if (o.d.buttons != Buttons::NONE) break; } if (id) d = dialogs[id].d; return id; }
 void dialog_answer(u32 id, Answer a, const std::u16string& typed) {
     Lock l(dialogs_lock); auto i = dialogs.find(id); if (i == dialogs.end() || i->second.answer != Answer::NONE || a == Answer::NONE) return; const Dialog& d = i->second.d; if ((d.buttons == Buttons::NONE && a != Answer::CANCEL) || (a == Answer::NO && d.buttons != Buttons::YES_NO) || (a == Answer::CANCEL && !d.can_cancel)) return;

@@ -9,7 +9,7 @@ one that is missing is named with the line of its section. Nothing is guessed. S
 A list that is named has to be there, else every script stops: a game never goes without one of its lists unnoticed. docs/INTERFACE.md explains every name."""
 import re, sys
 from pathlib import Path
-sys.path.append(str(Path(__file__).resolve().parent / 'spu')); from natives import natives, repairs
+sys.path.append(str(Path(__file__).resolve().parent / 'spu')); from natives import entries, natives, repairs
 # section: (how many: 1 = exactly one, 0 = at most one, + = at least one, * = any number;  has the section a name of its own?;  its names: name -> (1 = needed, 0 = may be missing, * = any number of lines;  form))
 SECTIONS = {
  'game': ('1', False, {'title': ('1', 'text'), 'title_id': ('1', 'title_id'), 'program': ('1', 'name'), 'short_name': ('1', 'word'), 'version': ('1', 'word'), 'icon': ('1', 'path'), 'edition': ('1', 'text'), 'edition_short': ('1', 'text'), 'what_to_bring': ('1', 'text'),
@@ -22,7 +22,7 @@ SECTIONS = {
  'disc': ('1', False, {'longest_name': ('1', 'number'), 'sample': ('*', 'sized')}),
  'pictures': ('0', False, {'states': ('0', 'list')}),
  'spu': ('0', False, {'sizes': ('0', 'list'), 'natives': ('0', 'list'), 'repairs': ('0', 'list'), 'not_in_picture': ('0', 'words')}),
- 'threads': ('0', False, {'second_cache': ('0', 'words')}),
+ 'threads': ('0', False, {'second_cache': ('0', 'words'), 'sound': ('0', 'words')}),
  'folders': ('0', False, {'renamed': ('*', 'renamed')}),
 }
 # A form is taken apart at blanks (only at blanks, not at tabs), and each part has to be right by itself: the program's reader does the same, word for word
@@ -171,8 +171,8 @@ def parts_inc(g):                                                       # read t
     o += [f'PROGRAM({"::tmx::" + space_of(x) if k else "::tmx"}, "{x.name}")' for k, x in enumerate(g.programs)] + [f'LIBRARY(::tmx::{x.name}, "{x.name}", {x.imports_from})' for x in g.libraries]
     return '\n'.join(o + ['#endif']) + '\n'
 def natives_inc(g, folder):
-    n = natives(Path(folder) / g.spu.natives) if g.spu.natives else {}
-    return '// Made from the list of native loops of the game by tools/game_file.py: do not change it here. LOOP(function, registers it changes, registers it reads)\n' + ''.join(f'LOOP({f}, {", ".join([f"V& r{r}" for r in a] + [f"V r{r}" for r in b])})\n' for f, a, b in n.values())
+    n = [x for x in entries(Path(folder) / g.spu.natives) if x[0] not in ('entry', 'closely')] if g.spu.natives else []; one = {'loop': lambda f, a, b: f'LOOP({f}, {", ".join([f"V& r{r}" for r in a] + [f"V r{r}" for r in b])})', 'function': lambda f, a, b: f'WHOLE({f})', 'piece': lambda f, a, b: f'PIECE({f}, {", ".join([f"V r{r}" for r in b] + [f"V& r{r}" for r in a])})'}
+    return '// Made from the list of native loops and functions of the game by tools/game_file.py: do not change it here. LOOP(function, registers it changes, registers it reads), WHOLE(function), PIECE(function, registers it reads, registers it changes)\n// Who only wants the names defines LOOP alone\n#ifndef WHOLE\n#define WHOLE(name) LOOP(name, )\n#define PIECE(name, ...) LOOP(name, __VA_ARGS__)\n#endif\n' + ''.join(one[k](f, a, b) + '\n' for k, _, _, _, f, a, b, _ in n) + '#undef WHOLE\n#undef PIECE\n'
 def count(p): return sum(1 for l in Path(p).read_text('utf8').splitlines() if l.split(';')[0].strip())      # lines of a list that say something
 def lists_text(g, folder):                                             # for the line at the start of the log (runtime/src/brings.cpp): the lists of each program
     return [', '.join(f'{count(Path(folder) / x[k])} {k}' if x[k] else f'no {k}' for k in ('hooks', 'patches')) for x in g.programs]

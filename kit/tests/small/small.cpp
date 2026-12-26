@@ -23,7 +23,7 @@ Native* find_library(const char* n) { for (Service* s = services; s; s = s->next
 Thread* thread_create(const char*, u32, u64, s32, u32, bool, std::function<void(Thread&)>) { return nullptr; } void thread_start(Thread*) {} u64 guest_call(Ppu&, u32, std::initializer_list<u64>) { return 0; }
 void net_callbacks(Ppu&) {} void run_system_calls(Ppu&) {} void load_program(const char*, Layout*) {} const char* library_name(u32) { return ""; }
 Region library_memory{ 0x1000, 0x8000, 0x10, SRWLOCK_INIT, {} }; u32 Region::take(u32, u32, bool) { return 0; } u32 Region::give(u32) { return 0; }
-u32 listed; namespace gpu { u32 pipes_listed() { return listed; } }
+u32 listed; namespace gpu { u32 pipes_listed() { return listed; } HWND window() { return nullptr; } bool window_asked() { return false; } std::string window_where() { return {}; } }
 }
 using namespace tmx; using namespace tmx::rt;
 static Ppu cpu; static u64 call(const char* name, std::initializer_list<u64> args) { Native* f = find_library(name); if (!f) stop("%s is not there", name); int i = 3; for (u64 x : args) cpu.r[i++] = x; return f(cpu, g); }

@@ -1,5 +1,7 @@
 // The library functions as early games call them: the older forms of controllers, network, saved games and the opening of film decoders. What is behind them is tested with the newer forms
 #include "test.h"
+#include "game.h"
+#include <utility>
 #include "input.h"
 #include "pads.h"
 #include "sound.h"
@@ -17,7 +19,8 @@ static void old_pads(Ppu& c) {
     auto length = [&] { CHECK(!L(cellPadClearBuf, p)); CHECK(!L(cellPadGetData, p, d)); return rd(d); }; CHECK(length() == 8); CHECK(!L(cellPadSetPressMode, p, 1)); CHECK(length() == 20); CHECK(!L(cellPadSetSensorMode, p, 1)); CHECK(length() == 24); CHECK(!L(cellPadSetSensorMode, p, 0)); CHECK(length() == 20); CHECK(!L(cellPadSetPressMode, p, 0)); CHECK(length() == 8);
     CHECK(L(cellPadSetPressMode, p, 2) == PAD + 2 && L(cellPadSetSensorMode, 6, 1) == PAD + 7); input::pretend_gone(a); CHECK(soon([&] { L(cellPadGetInfo, i); return !g[i + 520 + p]; })); CHECK(rd(i + 4) == had && ld16(g + i + 12 + 2 * p) == 0); CHECK(!L(cellPadEnd)); pad_host.in_front = front;
 }
-static void old_np(Ppu& c) {
+static void old_np(Ppu& c) { const auto was = std::exchange(game.network_started, nullptr); struct Back { void (*f)(u8*); ~Back() { game.network_started = f; } } back{ was };      // what a game does there needs its program
+   
     u32 pool = mem(128), p = mem(64); L(sceNp2Term); CHECK(L(sceNpTerm) == 0xFFFFFFFF8002AA01ull); CHECK(L(sceNpBasicRegisterHandler, p, p, 0) == 0xFFFFFFFF8002A662ull); CHECK(L(sceNpManagerRequestTicket, p, p, 0, 0, 0, 0) == 0xFFFFFFFF8002AA01ull); CHECK(L(sceNpInit, 0x20000, 0) == 0xFFFFFFFF8002AA03ull);
     CHECK(!L(sceNpInit, 0x20000, pool)); CHECK(L(sceNpInit, 0x20000, pool) == 0xFFFFFFFF8002AA02ull); CHECK(!L(sceNpManagerGetStatus, p)); CHECK(rd(p) == ~0u); CHECK(L(sceNpBasicRegisterHandler, 0, p, 0) == 0xFFFFFFFF8002A665ull); CHECK(!L(sceNpBasicRegisterHandler, p, p, 0)); CHECK(L(sceNpBasicGetEvent, p, p, p, p) == 0xFFFFFFFF8002A66Aull);
     CHECK(L(sceNpManagerRequestTicket, p, p, 0, 0, 0, 0) == 0xFFFFFFFF8002AA0Cull); CHECK(L(sceNpManagerRequestTicket, p, 0, 0, 0, 0, 0) == 0xFFFFFFFF8002AA03ull); CHECK(!L(sceNpBasicUnregisterHandler)); CHECK(!L(sceNpTerm)); CHECK(L(sceNpManagerGetStatus, p) == 0xFFFFFFFF8002AA01ull);

@@ -38,7 +38,7 @@ PauseMenuRow Quit(std::string label = "Quit to Desktop") {
 
 std::vector<Game> Games() {
   std::vector<Game> games;
-  games.push_back({"twisted_metal", "Paused", tmx::ui::make_pause_style(), tmx::ui::overlay::make_rows({}, {})});
+  games.push_back({"twisted_metal", "Paused", tmx::ui::make_pause_style(), {Row(Place::kResume, "Resume", "Back to the game."), Row(Place::kSettings, "PC Settings", "Display, graphics, sound and controls of the PC version."), Quit()}});
   games.push_back({"twisted_metal_long", "Paused", tmx::ui::make_pause_style(), LongRows()});
   return games;
 }
