@@ -14,12 +14,14 @@
 #include <thread>
 #include <intrin.h>
 #include <windows.h>
+#ifdef _WIN32
 #include <dxgi.h>
 #include <lm.h>
 #pragma comment(lib, "dxgi.lib")
 #pragma comment(lib, "netapi32.lib")
 #pragma comment(lib, "advapi32.lib")
 #pragma comment(lib, "user32.lib")
+#endif
 namespace tmx::ui {
 using std::string;
 // ---- what is personal
@@ -30,7 +32,9 @@ static bool same_at(const string& s, size_t at, const string& w, bool path) { if
 void Cleaner::word(const string& name) {
     static const char* const common[] = { "user", "users", "admin", "administrator", "owner", "guest", "player", "gamer", "gaming", "default", "public", "desktop", "laptop", "windows", "microsoft", "home", "work", "workgroup", "local", "the", "and", "none", "unknown", "com", "net", "org", "game", "games" };      // say nothing about anybody, and would tear holes into every line
     auto one = [&](const string& w, size_t least) { string l; for (char c : w) l += small_(c); if (w.size() < least || std::any_of(std::begin(common), std::end(common), [&](auto c) { return l == c; }) || l.find_first_not_of("0123456789") == l.npos || std::find(words.begin(), words.end(), w) != words.end()) return; words.push_back(w); };
+#ifdef _WIN32
     for (DWORD how : { LCMAP_UPPERCASE, LCMAP_LOWERCASE }) if (std::wstring w = widen(name), x(w.size(), 0); !w.empty() && std::any_of(name.begin(), name.end(), [](char k) { return k & 0x80; }) && LCMapStringEx(LOCALE_NAME_INVARIANT, how, w.data(), (int)w.size(), x.data(), (int)x.size(), nullptr, nullptr, 0)) if (string y = narrow(x); y != name && std::find(words.begin(), words.end(), y) == words.end()) { words.push_back(y); string q; for (char k : y + " ") if (letter(k)) q += k; else { if (q.size() < y.size() && q.size() >= 3) words.push_back(q); q.clear(); } }      // comparing knows large and small letters of A to Z only
+#endif
     one(name, 2); string part; for (char c : name + " ") if (letter(c)) part += c; else { if (part.size() < name.size()) one(part, 3); part.clear(); } std::stable_sort(words.begin(), words.end(), [](auto& a, auto& b) { return a.size() > b.size(); });
 }
 void Cleaner::place(const fs::path& p, const string& instead) { if (p.empty()) return; string s = narrow(p.wstring()); while (s.size() > 3 && (s.back() == '/' || s.back() == '\\')) s.pop_back(); if (s.size() < 4) return; places.push_back({ s, instead }); std::stable_sort(places.begin(), places.end(), [](auto& a, auto& b) { return a.first.size() > b.first.size(); }); }
@@ -71,6 +75,9 @@ string Cleaner::clean(const string& t) const {
         o += r; if (b < t.size()) o += '\n';
     } return o;
 }
+#ifndef _WIN32
+#include "../../runtime/linux/report_here.inl"
+#else
 void know_this_pc(Cleaner& c) {
     auto env = [](const wchar_t* n) { wchar_t b[1024]; DWORD k = GetEnvironmentVariableW(n, b, 1024); return k && k < 1024 ? narrow(b) : string(); }; for (auto n : { L"USERNAME", L"COMPUTERNAME", L"USERDOMAIN", L"USERDNSDOMAIN", L"USERDOMAIN_ROAMINGPROFILE" }) c.word(env(n)); wchar_t b[1024]; DWORD n = 1024;
     if (GetUserNameW(b, &n)) { c.word(narrow(b)); USER_INFO_2* u = nullptr; if (!NetUserGetInfo(nullptr, b, 2, (BYTE**)&u) && u) { if (u->usri2_full_name) c.word(narrow(u->usri2_full_name)); NetApiBufferFree(u); } } for (auto f : { ComputerNameNetBIOS, ComputerNameDnsHostname, ComputerNameDnsDomain }) { n = 1024; if (GetComputerNameExW(f, b, &n)) c.word(narrow(b)); }
@@ -85,6 +92,7 @@ static string about(const std::vector<std::pair<string, string>>& more) {
     IDXGIFactory1* f = nullptr; if (SUCCEEDED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), (void**)&f))) { IDXGIAdapter1* a = nullptr; for (UINT i = 0; f->EnumAdapters1(i, &a) == S_OK; i++) { DXGI_ADAPTER_DESC1 d; LARGE_INTEGER u{}; if (SUCCEEDED(a->GetDesc1(&d)) && !(d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) { a->CheckInterfaceSupport(__uuidof(IDXGIDevice), &u); if (string g = std::format("{}, {} MB, driver {}.{}.{}.{}", narrow(d.Description), d.DedicatedVideoMemory >> 20, HIWORD(u.HighPart), LOWORD(u.HighPart), HIWORD(u.LowPart), LOWORD(u.LowPart)); t.find(g) == string::npos) line("graphics card", g); } a->Release(); } f->Release(); }
     struct Screens { string t; } s; EnumDisplayMonitors(nullptr, nullptr, [](HMONITOR h, HDC, LPRECT, LPARAM p) -> BOOL { MONITORINFOEXW i{}; i.cbSize = sizeof i; DEVMODEW d{}; d.dmSize = sizeof d; if (GetMonitorInfoW(h, &i) && EnumDisplaySettingsW(i.szDevice, ENUM_CURRENT_SETTINGS, &d)) ((Screens*)p)->t += std::format("{}{} x {}, {} Hz{}", ((Screens*)p)->t.empty() ? "" : "; ", d.dmPelsWidth, d.dmPelsHeight, d.dmDisplayFrequency, i.dwFlags & MONITORINFOF_PRIMARY ? " (main)" : ""); return TRUE; }, (LPARAM)&s); line("displays", s.t); return t;
 }
+#endif
 // ---- the speed of the last two minutes
 static std::mutex speed_lock; struct Second { int64_t at = -1; int pictures = 0; double longest = 0; }; static std::array<Second, 120> speed; static double speed_last = -1;
 void speed_note(double t) { std::lock_guard l(speed_lock); const int64_t s = (int64_t)t; Second& x = speed[(size_t)s % speed.size()]; if (x.at != s) x = { s, 0, 0 }; x.pictures++; if (speed_last >= 0 && t > speed_last) x.longest = std::max(x.longest, t - speed_last); speed_last = t; }

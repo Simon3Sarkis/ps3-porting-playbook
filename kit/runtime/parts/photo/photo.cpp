@@ -10,7 +10,10 @@
 #include "upscale.h"
 #include "window.h"
 #include "../../launcher/overlay/panel.h"
+#ifdef _WIN32
 #include <shellapi.h>
+#endif
+#include <mutex>
 #include <thread>
 namespace tmx::rt { void sound_click(); void pads_hands(input::Hands&); }      // audio.cpp, pads.cpp
 namespace tmx::rt::photo {
@@ -22,7 +25,7 @@ static const Style kStyles[] = { { "ORIGINAL", {} }, { "WARM", { 0, .8f, 0, .1f 
 static const struct { const char* name; float shape; } kShapes[] = { { "WHOLE PICTURE", 0 }, { "16:9", 16 / 9.f }, { "21:9", 64 / 27.f }, { "4:3", 4 / 3.f }, { "1:1", 1 }, { "4:5", .8f }, { "9:16", 9 / 16.f } };
 static const u32 kTimes[] = { 1, 2, 4 }; static const struct { const char* name; double k; } kPaces[] = { { "SLOW", .2 }, { "NORMAL", 1 }, { "FAST", 4 } };
 enum Page { CAMERA, COLOUR, SCENE, FRAME, PAGES }; static const char* const kPages[] = { "CAMERA", "COLOUR", "SCENE", "FRAME" };
-enum Id { FOV, ROLL, UNSHARP, FOCUS, STRENGTH, PACE, WALLS, BACK_TO_START, FIRST_COLOUR, LAST_COLOUR = FIRST_COLOUR + (int)std::size(colour::kParts) - 1, STYLE, CORNERS, GRAIN, COLOURS_BACK, MINE, OTHERS, SMOKE, SHAPE, THIRDS, SIZE, LIGHT, TAKE, FOLDER, LEAVE };
+enum Id { FOV, ROLL, UNSHARP, FOCUS, STRENGTH, PACE, WALLS, BACK_TO_START, FIRST_COLOUR, LAST_COLOUR = FIRST_COLOUR + (int)std::size(colour::kParts) - 1, STYLE, CORNERS, GRAIN, COLOURS_BACK, MINE, OTHERS, SMOKE, SIGNS, SHAPE, THIRDS, SIZE, LIGHT, TAKE, FOLDER, LEAVE };
 static struct Now {
     Eye eye, start; int page = CAMERA, focus[PAGES]{}; int unsharp = 0; float distance = 0, strength = .5f; int pace = 1; bool walls = false; Colour colour; int style = 0; float corners = 0, grain = 0; Hide hide; int shape = 0; bool thirds = false; int times = 0; bool light = true;      // unsharp: 0 as in the game, 1 off, 2 ours. distance 0: whatever is in the middle
     bool hidden = false; double at = 0, flash_at = -9, note_until = -9, mark_until = -9; string note; u32 news = 0; bool told_first = false, stopped = false;
@@ -39,13 +42,13 @@ static std::vector<Row> rows_of(int page) {
         v.push_back({ FOV, "FIELD OF VIEW", std::to_string((int)lround(fov_shown(n.eye.fov))), (float)((fov_shown(n.eye.fov) - 7) / 143), true, "How much the camera sees. Small: near and flat. Large: wide." }); v.push_back({ ROLL, "ROLL", std::to_string((int)lround(n.eye.roll * 180 / kPi)), (float)(n.eye.roll / (2 * kPi) + .5), true, "Leans the camera to one side." });
         v.push_back({ UNSHARP, "DEPTH OF FIELD", word(n.unsharp == 0 ? "As in the game" : n.unsharp == 1 ? "Off" : "On"), -1, true, "On: only one distance is sharp, as with a camera." }); const bool off = n.unsharp != 2; const float d = card_distance(); snprintf(t, sizeof t, "%.0f m", (n.distance > 0 ? n.distance : std::max(d, 0.f)) * .3);
         v.push_back({ FOCUS, "FOCUS", n.distance > 0 ? string(t) : word("Middle") + (d > 0 ? string(" ") + t : ""), n.distance > 0 ? (float)(std::log(n.distance / 3) / std::log(1000.)) : 0, true, "What is sharp. Middle: always what the middle of the picture shows. Or aim at something and press the button for it: the distance stays.", off }); v.push_back({ STRENGTH, "STRENGTH", std::to_string((int)lround(n.strength * 100)), n.strength, true, "How unsharp everything else becomes.", off });
-        v.push_back({ PACE, "SPEED", word(kPaces[n.pace].name), -1, true, "How fast the camera flies." }); v.push_back({ WALLS, "THROUGH WALLS", on(n.walls), -1, true, "On: the camera flies through walls and ground." }); v.push_back({ BACK_TO_START, "BACK TO THE START", "", -1, false, "The camera goes back to where it was at the beginning." }); break; }
+        v.push_back({ PACE, "SPEED", word(kPaces[n.pace].name), -1, true, "How fast the camera flies." }); if (game.rays) v.push_back({ WALLS, "THROUGH WALLS", on(n.walls), -1, true, "On: the camera flies through walls and ground." }); v.push_back({ BACK_TO_START, "BACK TO THE START", "", -1, false, "The camera goes back to where it was at the beginning." }); break; }
     case COLOUR: {
         static const char* const labels[] = { "EXPOSURE", "CONTRAST", "HIGHLIGHTS", "SHADOWS", "SATURATION", "TEMPERATURE", "GAMMA", "BLACK LEVEL" }; static const char* const hints[] = { "How much light the picture gets.", "The difference between bright and dark.", "Only the bright parts.", "Only the dark parts.", "How strong the colours are.", "Left: colder, bluer. Right: warmer.", "The middle tones.", "How dark black is." };
         v.push_back({ STYLE, "LOOK", word(kStyles[n.style].name), -1, true, "Ready looks. The values below still count." }); for (size_t i = 0; i < std::size(colour::kParts); i++) { const auto& p = colour::kParts[i]; const float x = n.colour.*p.at; snprintf(t, sizeof t, "%+.1f", x); v.push_back({ FIRST_COLOUR + (int)i, labels[i], p.most > 1 ? x == 0 ? "0" : t : per_cent(x), x / (2 * p.most) + .5f, true, hints[i] }); }
         v.push_back({ CORNERS, "DARK CORNERS", std::to_string((int)lround(n.corners * 100)), n.corners, true, "Makes the corners of the picture darker." }); v.push_back({ GRAIN, "GRAIN", std::to_string((int)lround(n.grain * 100)), n.grain, true, "Fine grain, as on film." }); v.push_back({ COLOURS_BACK, "ALL COLOURS BACK", "", -1, false, "Everything on this page as it was at the beginning." }); break; }
     case SCENE:
-        if (game.hides & 1) v.push_back({ MINE, "MY VEHICLE", word(n.hide.mine ? "Hidden" : "Shown"), -1, true, "Your own vehicle." }); if (game.hides & 2) v.push_back({ OTHERS, "OTHER VEHICLES", word(n.hide.others ? "Hidden" : "Shown"), -1, true, "All other vehicles." }); if (game.hides & 4) v.push_back({ SMOKE, "SMOKE AND FIRE", word(n.hide.smoke ? "Hidden" : "Shown"), -1, true, "Smoke, fire, dust and sparks." }); break;
+        if (game.hides & 1) v.push_back({ MINE, game.mine, word(n.hide.mine ? "Hidden" : "Shown"), -1, true, game.mine_hint }); if (game.hides & 2) v.push_back({ OTHERS, game.others, word(n.hide.others ? "Hidden" : "Shown"), -1, true, game.others_hint }); if (game.hides & 4) v.push_back({ SMOKE, "SMOKE AND FIRE", word(n.hide.smoke ? "Hidden" : "Shown"), -1, true, "Smoke, fire, dust and sparks." }); if (game.hides & 8) v.push_back({ SIGNS, "SIGNS OF THE GAME", word(n.hide.signs ? "Hidden" : "Shown"), -1, true, "Health, weapons and what else the game shows over the picture. They are in the picture too, then." }); break;
     default:
         v.push_back({ SHAPE, "SHAPE", word(kShapes[n.shape].name), -1, true, "What is dark at the sides is not in the picture." }); v.push_back({ THIRDS, "LINES IN THIRDS", on(n.thirds), -1, true, "Helps to compose the picture. The lines are not in it." }); v.push_back({ SIZE, "SIZE", size_text(), -1, true, "Larger than the screen: two or four times as wide and as high. A larger picture takes a few seconds." });
         if (card_hdr()) v.push_back({ LIGHT, "ALSO IN HDR", n.times == 2 ? word("Not at this size") : on(n.light), -1, n.times < 2, "A second file with all the light of the picture, for programs and displays with HDR.", n.times == 2 });
@@ -63,7 +66,7 @@ static void change(int id, int by, float share = -1) {                 // share:
     case FOV: n.eye.fov = fov_from(std::clamp(put ? 7 + share * 143. : round(fov_shown(n.eye.fov)) + by * 2, 7., 150.)); break; case ROLL: { double d = put ? (share - .5) * 360 : round(n.eye.roll * 180 / kPi) + by; n.eye.roll = std::clamp(fabs(d) < .6 ? 0 : d, -180., 180.) * kPi / 180; break; }
     case UNSHARP: n.unsharp = turn(n.unsharp, by, 3); break; case FOCUS: if (put) n.distance = share < .02f ? 0 : (float)(3 * pow(1000, share)); else if (n.distance <= 0) { if (by > 0) n.distance = 3; } else n.distance = n.distance <= 3 && by < 0 ? 0 : (float)std::clamp(n.distance * pow(1.06, by), 3., 3000.); if (n.unsharp != 2) n.unsharp = 2; n.mark_until = seconds() + 1.5; break; case STRENGTH: parts(n.strength); break;
     case PACE: n.pace = std::clamp(n.pace + by, 0, 2); break; case WALLS: n.walls = !n.walls; break; case STYLE: n.style = turn(n.style, by, (int)std::size(kStyles)); break; case CORNERS: parts(n.corners); break; case GRAIN: parts(n.grain); break;
-    case MINE: n.hide.mine = !n.hide.mine; break; case OTHERS: n.hide.others = !n.hide.others; break; case SMOKE: n.hide.smoke = !n.hide.smoke; break; case SHAPE: n.shape = turn(n.shape, by, (int)std::size(kShapes)); break; case THIRDS: n.thirds = !n.thirds; break; case SIZE: n.times = std::clamp(n.times + by, 0, 2); break; case LIGHT: n.light = !n.light; break; default: break; }
+    case MINE: n.hide.mine = !n.hide.mine; break; case OTHERS: n.hide.others = !n.hide.others; break; case SMOKE: n.hide.smoke = !n.hide.smoke; break; case SIGNS: n.hide.signs = !n.hide.signs; break; case SHAPE: n.shape = turn(n.shape, by, (int)std::size(kShapes)); break; case THIRDS: n.thirds = !n.thirds; break; case SIZE: n.times = std::clamp(n.times + by, 0, 2); break; case LIGHT: n.light = !n.light; break; default: break; }
 }
 static bool action(int id) { switch (id) { case BACK_TO_START: n.eye = n.start; return true; case COLOURS_BACK: n.colour = colour_now(); n.style = 0; n.corners = n.grain = 0; return true; case TAKE: take(); return true; case FOLDER: open_folder(); return true; case LEAVE: leave_ = true; return true; default: return false; } }
 // ---- the hands
@@ -84,7 +87,7 @@ static void hands(const Step& s, double dt, double t) {
     if (clicked && over == ov::PANEL_NOTHING) press.looks = true; if (!left) press.looks = false; const bool looks = n.hidden || press.looks || right;
     Hands m; m.right = stick(0) + two(keys.a, keys.d); m.ahead = -stick(1) - two(keys.w, keys.s); m.up = (b[input::R2] - b[input::L2]) / 255. + two(keys.q, keys.e); m.turn = stick(2) * 2.2; m.tilt = -stick(3) * 1.7; if (looks && dt > 0 && (h.dx || h.dy)) { m.turn += h.dx * .0022 / dt; m.tilt -= h.dy * .0022 / dt; } if (h.wheel) m.zoom = h.wheel * .07 / std::max(dt, .001);
     const bool pad_up = b[input::UP], pad_down = b[input::DOWN], pad_left = b[input::LEFT], pad_right = b[input::RIGHT]; if (n.hidden) { m.zoom += (double)pad_up - pad_down; m.roll += (double)pad_right - pad_left; }
-    for (double* v : { &m.right, &m.ahead, &m.up }) *v = std::clamp(*v, -1., 1.); const double pace = game.speed * kPaces[n.pace].k * (b[input::L3] || key(VK_SHIFT) || key(VK_LSHIFT) ? 4 : key(VK_CONTROL) || key(VK_LCONTROL) ? .2 : 1); move(n.eye, m, dt, pace, s.box, n.walls, s.ray);
+    for (double* v : { &m.right, &m.ahead, &m.up }) *v = std::clamp(*v, -1., 1.); n.walls |= !game.rays; const double pace = game.speed * kPaces[n.pace].k * (b[input::L3] || key(VK_SHIFT) || key(VK_LSHIFT) ? 4 : key(VK_CONTROL) || key(VK_LCONTROL) ? .2 : 1); move(n.eye, m, dt, pace, s.box, n.walls, s.ray);
     // the panel
     const int all = (int)rows.size(); if (!n.hidden && all) {
         if (int k = press.up(pad_up || key(VK_UP), t)) f = turn(f, -std::min(k, 1), all); if (int k = press.down(pad_down || key(VK_DOWN), t)) f = turn(f, std::min(k, 1), all); if (int k = press.left(pad_left || key(VK_LEFT), t)) change(id, -k); if (int k = press.right(pad_right || key(VK_RIGHT), t)) change(id, k); }
@@ -110,18 +113,23 @@ static void show(double t) {
 }
 // ---- from picture to picture
 static void begin(const Step& s, double t) { Now keep = n; n = {}; n.thirds = keep.thirds; n.pace = keep.pace; n.times = keep.times; n.light = keep.light; n.news = card_news().number; n.eye = n.start = s.own; n.colour = colour_now(); n.at = t; press = {}; press.since = t; find_keys(); input::Hands h; pads_hands(h); }      // the last: what was moved before is not for us
-static bool fresh;
+static bool fresh; static std::mutex stepping; static std::atomic<u32> flips; static std::atomic<double> stepped;      // flips: pictures shown since the game last asked for the camera
+static void shut() { leave_ = false; ov::panel(nullptr); colour_override(nullptr); const float none[8]{}; photo_look_set(none); card_open(false); card_wish({}); card_smoke(true); state = SHUT; if (covers) covers(false); game.back(); pads_take(false); sound_paused = false; if (from_play && game.still()) game.stand(false); log("photo: the game goes on"); }
 Eye step(const Step& s) {
-    const double t = seconds(); sound_paused = true; if (fresh) fresh = false, begin(s, t); const double dt = std::clamp(t - n.at, 0., .1); n.at = t; hands(s, dt, t);
-    if ((leave_ && (n.stopped || card_news().work != Work::TAKING)) || !game.still()) { leave_ = false; ov::panel(nullptr); colour_override(nullptr); const float none[8]{}; photo_look_set(none); card_open(false); card_wish({}); card_smoke(true); state = SHUT; if (covers) covers(false); game.back(); pads_take(false); sound_paused = false; if (from_play && game.still()) game.stand(false); log("photo: the game goes on"); return s.own; }
+    std::lock_guard l(stepping); if (state != OPEN) return s.own; const double t = seconds(); flips = 0; stepped = t; sound_paused = true; if (fresh) fresh = false, begin(s, t); const double dt = std::clamp(t - n.at, 0., .1); n.at = t; hands(s, dt, t);
+    if ((leave_ && (n.stopped || card_news().work != Work::TAKING)) || !game.still()) { shut(); return s.own; }
     card_smoke(!n.hide.smoke); colour_override(&n.colour); float v[8]; memcpy(v, kStyles[n.style].v, sizeof v); v[4] = std::min(v[4] + n.corners, 1.f); v[5] = std::min(v[5] + n.grain, 1.f); photo_look_set(v);
     card_wish({ true, n.unsharp == 1, n.unsharp == 2, n.strength, n.distance, (float)n.eye.fov, n.distance <= 0 }); show(t); return n.eye;
+}
+// Each picture that is shown, on the thread of the graphics commands. A game that has changed to something without a camera (its pause menu came in the same moment) never asks step() again, and nobody could leave: so the photo mode ends by itself
+void shown() {
+    if (state != OPEN || ++flips < 20 || seconds() - stepped < .5) return; std::unique_lock l(stepping, std::try_to_lock); if (!l || state != OPEN || flips < 20) return; log("photo: the game shows no camera any more"); shut();
 }
 Hide hides() { return n.hide; } bool open() { return state == OPEN; }
 string why_not() { if (state != SHUT) return "The photo mode is open."; if (!gpu::upscale::effects) return "The photo mode needs \"Effects: graphics card\"."; return game.why_not(); }
 void ask(bool on) {
     if (!on) { leave_ = true; return; } int shut = SHUT; if (string w = why_not(); !w.empty()) { log("photo: not now: %s", w.c_str()); notice(tr(w)); return; } if (!state.compare_exchange_strong(shut, OPENING)) return; leave_ = false;
-    std::thread([] { from_play = !game.still(); if (from_play) { sound_paused = true; game.stand(true); } for (int i = 0; i < 300 && !game.still(); i++) Sleep(5); if (!game.still()) { sound_paused = false; state = SHUT; log("photo: the game does not stand still here"); return; } pads_take(true); if (covers) covers(true); game.take(); fresh = true; card_open(true); state = OPEN; log("photo: open, %s", from_play ? "from the match" : "from the pause menu"); }).detach();
+    std::thread([] { from_play = !game.still(); if (from_play) { sound_paused = true; game.stand(true); } for (int i = 0; i < 300 && !game.still(); i++) Sleep(5); if (!game.still()) { if (from_play) game.stand(false); /* a wish that is only noted would stop the game later */ sound_paused = false; state = SHUT; log("photo: the game does not stand still here"); return; } pads_take(true); if (covers) covers(true); game.take(); fresh = true; flips = 0; stepped = seconds(); card_open(true); state = OPEN; log("photo: open, %s", from_play ? "from the match" : "from the pause menu"); }).detach();
 }
 void into(menus::Outside& o) {                                         // the page behind the tab PHOTO MODE of the pause menu: one line that opens it, grey with its reason
     pads_photo = [] { ask(true); }; using namespace menus; auto more = o.more; o.more = [more](const string& id, bool match) { if (id != "photo") return more ? more(id, match) : More{}; More p; p.title = "PHOTO MODE"; const string w = why_not(); p.lines.push_back({ "photo:go", "OPEN THE PHOTO MODE", "", !w.empty(), w.empty() ? tr("The match stands still. Fly anywhere with the camera, change colours and sharpness, and take pictures.") : tr(w) }); return p; };

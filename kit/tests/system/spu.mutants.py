@@ -13,6 +13,8 @@
     ('spu_threads', 'if (joins || touches_code(*p, bias, at, size, a, b)) spu_load(', 'if (!joins && touches_code(*p, bias, at, size, a, b)) spu_load(', 'spucode'),
     ('spu_threads', 'if (a < b && memcmp(t.ls + a, g + ea + (a - at), b - a)) equal = false;', 'if (a < b) equal = false;', 'spucode'),
     ('spu_threads', 'if (a < b && memcmp(t.ls + a, g + ea + (a - at), b - a)) equal = false;', '', 'spucode'),
+    ('spu_threads', 'if (l != ~0u && !same_line(g + l, t->kept)) poke(*t);', 'if (l != ~0u && same_line(g + l, t->kept)) poke(*t);', 'spulooked'),
+    ('spu_threads', 'if (l != ~0u && !same_line(g + l, t->kept)) poke(*t);', 'if (i && l != ~0u && !same_line(g + l, t->kept)) poke(*t);', 'spulooked'),
     ('threads', 'if (us > 400) {', 'if (us > 0) {', 'shortwaits'),
     ('threads', 'rest_until(&nobody, us,', 'rest_until(&nobody, us / 2,', 'shortwaits'),
     ('spu_threads', 'if (maps_code(t, lsa, n) || maps_image(ea, n)) code_arrives', 'if (maps_code(t, lsa, n)) code_arrives', 'spucode'),

@@ -33,14 +33,25 @@ __attribute__((naked)) void __chkstk() { __asm__("pushq %rcx\n pushq %rax\n leaq
 // Translated code may have variables that are filled when a program starts (the list of SPU programs asks the processor which of its two builds it can run). The C library would
 // do that; here it is done by the first call, when the runtime's functions are known. The linker sorts these pointers between A and Z.
 typedef void Init();
+#ifdef _WIN32
 #pragma section(".CRT$XCA", long, read)
 #pragma section(".CRT$XCZ", long, read)
 extern "C" { __declspec(allocate(".CRT$XCA")) Init* const tmx_init_first[] = { nullptr }; __declspec(allocate(".CRT$XCZ")) Init* const tmx_init_last[] = { nullptr }; }
 static void fill_variables() { static bool done; if (done) return; done = true; Init* const* a = tmx_init_first; Init* const* b = tmx_init_last; __asm__("" : "+r"(a), "+r"(b)); for (; a < b; a++) if (*a) (*a)(); }      // the compiler must not know that these are two variables
+#else
+static void fill_variables() {}                                        // Linux: only one build of the SPU programs is in the library, so it has no such variables; the setup refuses one with .init_array
+#endif
 static void set_code(Fn** c, u32 begin, u32 words) { g_code = c; g_code_begin = begin; g_code_words = words; }
-extern "C" __declspec(dllexport) const CodeSide* tmx_game_code(const RuntimeSide* from, u32 version) {
+#ifdef _WIN32
+#define OUT __declspec(dllexport)
+#else
+#define OUT __attribute__((visibility("default")))
+#endif
+extern "C" OUT const CodeSide* tmx_game_code(const RuntimeSide* from, u32 version) {
     if (version != kSplitVersion) return nullptr; tmx_memcpy = from->memcpy; __asm__ volatile("" ::: "memory"); r = *from;      // the copy itself may be a call of memcpy (it is, from 257 bytes on)
     tmx_setjmp = r.setjmp; tmx_memset = r.memset; tmx_memcpy = r.memcpy; tmx_memmove = r.memmove; tmx_memcmp = r.memcmp; g_line = r.lines; code_states = r.states; set_code(r.code, r.code_begin, r.code_words); if (!take_shared()) return nullptr; fill_variables();
     static const AllParts all = all_parts(); static const CodeSide side{ kSplitVersion, sizeof(Ppu), sizeof(Spu), sizeof(SpuProgram), all.part, all.count, all.programs, kSpuList, spu_of_all(), kSpuProgramCount, set_code, spu_step }; return &side;
 }
+#ifdef _WIN32
 extern "C" int tmx_dll_start(void*, unsigned, void*) { return 1; }
+#endif

@@ -1,4 +1,5 @@
 // When the port itself fails: which exception, in which module, on which thread, and how that thread came there. An address alone says nothing once it lies in a DLL of the driver or of Windows
+#ifdef _WIN32                                                          // Linux: runtime/linux/failure.cpp
 #include "rt.h"
 
 namespace tmx::rt {
@@ -36,3 +37,4 @@ static LONG CALLBACK crash(EXCEPTION_POINTERS* e) {
 }
 void failures_start() { AddVectoredExceptionHandler(1, crash); }
 }
+#endif

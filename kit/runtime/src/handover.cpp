@@ -10,8 +10,11 @@
 #include "curtain.h"
 #include "rt.h"
 #pragma comment(lib, "gdi32")
+namespace tmx::rt { namespace gpu { std::string window_where(); HWND window(); bool window_asked(); } }
+#ifndef _WIN32
+#include "../linux/handover.inl"
+#else
 namespace tmx::rt {
-namespace gpu { std::string window_where(); HWND window(); bool window_asked(); }
 static const u32 MARK = 0x4F584D54;                                   // "TMXO", then { number of the program, bytes of the block }, the block
 static std::wstring wide(const std::string& s) { std::wstring w(MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0), 0); MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), w.data(), (int)w.size()); return w; }
 static const char* child() { const char* f = getenv("TMX_HANDOVER"); return f && *f ? f : nullptr; }
@@ -79,3 +82,4 @@ int supervise(const std::string& folder) {
     }
 }
 }
+#endif

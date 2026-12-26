@@ -541,12 +541,13 @@ extern u32 spu_count_why;
 #define SPU_COUNT(p, pc) spu_count(p, pc);
 struct SpuSite { const char *program, *who; u32 r; u64 n, huge; SpuSite* next; }; extern SpuSite* spu_sites;
 struct SpuSize { const char* program; u32 pc, r; u32 n[64]; SpuSize* next; bool in; }; extern SpuSize* spu_sizes;
-inline void spu_size(SpuSize& q, V x) { if (!q.in) { q.in = true; q.next = spu_sizes; spu_sizes = &q; } alignas(16) u32 y[4]; _mm_store_si128((V*)y, x); u32 m = 0; for (u32 z : y) if ((z >> 23 & 255) > m) m = z >> 23 & 255; q.n[m >> 2]++; }
+template <class T> void spu_listed(T*& list, T& q) { q.next = __atomic_load_n(&list, __ATOMIC_ACQUIRE); while (!__atomic_compare_exchange_n(&list, &q.next, &q, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {} }      // several SPUs come here at once: each place gets into the list one time
+inline void spu_size(SpuSize& q, V x) { if (!q.in && !__atomic_exchange_n(&q.in, true, __ATOMIC_ACQ_REL)) spu_listed(spu_sizes, q); alignas(16) u32 y[4]; _mm_store_si128((V*)y, x); u32 m = 0; for (u32 z : y) if ((z >> 23 & 255) > m) m = z >> 23 & 255; q.n[m >> 2]++; }
 #define SPU_SIZE(p, pc, r, x) { static SpuSize q_{ p, pc, r }; spu_size(q_, x); }
 struct SpuHit { const char* program; u32 pc, count, plain; u64 n; SpuHit* next; }; extern SpuHit* spu_hits;
-#define SPU_HIT(p, pc, count, plain) { static SpuHit q_{ p, pc, count, plain }; if (!q_.n++) { q_.next = spu_hits; spu_hits = &q_; } }
-#define SPU_LOOK(p, who, r, x, e) { static SpuSite q_{ p, who, r }; if (!q_.n++) { q_.next = spu_sites; spu_sites = &q_; } if (spu::any(spu::large(spu::size(x), e))) { q_.huge++; spu_count_why = r << 4 | 5; } }
-#define SPU_SAME(p, who, x) { static SpuSite q_{ p, who, 128 }; if (!q_.n++) { q_.next = spu_sites; spu_sites = &q_; } if (spu::any(x)) { q_.huge++; spu_count_why = 6; } }
+#define SPU_HIT(p, pc, count, plain) { static SpuHit q_{ p, pc, count, plain }; if (!__atomic_fetch_add(&q_.n, 1, __ATOMIC_RELAXED)) spu_listed(spu_hits, q_); }
+#define SPU_LOOK(p, who, r, x, e) { static SpuSite q_{ p, who, r }; if (!__atomic_fetch_add(&q_.n, 1, __ATOMIC_RELAXED)) spu_listed(spu_sites, q_); if (spu::any(spu::large(spu::size(x), e))) { q_.huge++; spu_count_why = r << 4 | 5; } }
+#define SPU_SAME(p, who, x) { static SpuSite q_{ p, who, 128 }; if (!__atomic_fetch_add(&q_.n, 1, __ATOMIC_RELAXED)) spu_listed(spu_sites, q_); if (spu::any(x)) { q_.huge++; spu_count_why = 6; } }
 #else
 #define SPU_COUNT(p, pc)
 #define SPU_HIT(p, pc, count, plain)

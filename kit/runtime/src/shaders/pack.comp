@@ -8,7 +8,7 @@ layout(set = 0, binding = 1) uniform usampler2D stencil;
 layout(set = 0, binding = 2, std430) writeonly buffer O { uint o[]; };
 layout(push_constant) uniform P { uint mode, kx, ky, width, height, x0, y0, row, o_at, keep, set; };   // mode 0 b8g8r8a8, 1 r8g8b8a8; + 2: the bytes are no colour, take one pixel. kx, ky: scale in parts of ONE (kOne in surfaces.cpp), or kx = 0 for the image's own size. x0, y0: the first pixel; row, o_at in words
 const uint ONE = 11520; uvec2 edge(uvec2 p) { return (2 * p * uvec2(kx, ky) + ONE - 1) / (2 * ONE); }
-uint turn(uint v) { return v << 24 | (v & 0xFF00) << 8 | (v >> 8 & 0xFF00) | v >> 24; }
+uint turn(uint v) { v = (v & 0x00FF00FFu) << 8 | (v >> 8 & 0x00FF00FFu); return v << 16 | v >> 16; }      // in two steps: see convert.comp
 uint to_number(float f) { precise float m = f * 16777216.0, r = m - f; return uint(roundEven(r)); }
 void main() {
     uvec2 g = gl_GlobalInvocationID.xy; if (g.x >= width || g.y >= height) return; uvec2 p = g + uvec2(x0, y0); if (kx != 0) p = (2 * p + 1) * uvec2(kx, ky) / (2 * ONE); uint v;

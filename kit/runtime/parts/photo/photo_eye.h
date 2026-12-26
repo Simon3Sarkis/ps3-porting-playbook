@@ -1,6 +1,16 @@
 // The camera of the photo mode: where it stands, where it looks, how hands move it, and that it stays out of the ground. Only arithmetic; the casts come from outside (tests/photo). z is up, angles in radians, fov: the whole angle from the lower to the upper edge.
 #pragma once
-#include "camera.h"
+#if __has_include("camera.h")
+#include "camera.h"                                                    // a game that keeps its camera out of walls has these already
+#else
+#include <algorithm>
+#include <cmath>
+namespace tmx::camera {
+struct P { float x, y, z; }; struct Hit { float t; P at, normal; };     // z is up
+inline P operator+(P a, P b) { return { a.x + b.x, a.y + b.y, a.z + b.z }; } inline P operator-(P a, P b) { return { a.x - b.x, a.y - b.y, a.z - b.z }; } inline P operator*(P a, float k) { return { a.x * k, a.y * k, a.z * k }; }
+inline float dot(P a, P b) { return a.x * b.x + a.y * b.y + a.z * b.z; } inline P cross(P a, P b) { return { a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x }; } inline P unit(P a) { float l = sqrtf(dot(a, a)); return l > 1e-6f ? a * (1 / l) : P{ 0, 0, 0 }; }
+}
+#endif
 namespace tmx::rt::photo {
 using camera::P; using camera::Hit;
 constexpr double kPi = 3.14159265358979, kSteep = 1.55;                 // never quite straight up or down: there left and right have no meaning

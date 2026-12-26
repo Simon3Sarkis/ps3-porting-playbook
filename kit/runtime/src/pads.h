@@ -10,6 +10,7 @@ struct PadHost { SHORT(WINAPI* key)(int); bool (*in_front)(); };
 extern PadHost pad_host;                                              // key: for those who draw over the game; in_front: whether the game has the keyboard, the mouse and the controllers
 const char* pad_input_name(PadInput i); int pad_input_named(const std::string& name);      // "cross", "lx-"; -1 = not known. Also the names in settings.ini and TMX_PRESS
 void pads_let_go();                                                   // a press has been an answer to us: the game gets nothing until everything has been let go. Who has the controllers (pads_take) keeps them
+bool pads_busy();                                                      // the system has the controllers, or something that was pressed then is still held: a game that runs meanwhile may pause, as when the console's own menu opens
 void pads_take(bool on);                                              // the console's system has the controllers (a dialog is open): the game gets nothing, and afterwards nothing until everything has been let go
 bool pads_mouse(u32 port, float& right, float& down);                 // for a game that turns its view itself (IN_AIM in input.h): the way of the mouse since the last call; true = it moved
 u32 pads_held(bool keys = false);                                     // what is held on any controller or by TMX_PRESS, a bit per PadInput; for the dialogs. keys: also the keys and mouse buttons of the menus

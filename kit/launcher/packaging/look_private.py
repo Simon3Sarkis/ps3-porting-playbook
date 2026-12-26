@@ -11,7 +11,7 @@ def git(what):
     except OSError: return ''
 def names():                                                          # words that belong to this person and this PC
     v = {os.environ.get(n, '') for n in ('USERNAME', 'COMPUTERNAME', 'USERDOMAIN')} | {Path(os.path.expanduser('~')).name, git('user.name'), git('user.email'), git('user.email').partition('@')[0]}; return {x for x in v if len(x) > 2 and x.lower() not in ('user', 'admin', 'workgroup', 'desktop')}
-def places(also): return {s for a in {os.path.expanduser('~'), os.environ.get('TEMP', ''), *also} if len(a) > 3 for p in (a, str(Path(a).absolute())) for s in (p.replace('/', '\\').rstrip('\\'), p.replace('\\', '/').rstrip('/'))}
+def places(also): return {s for a in {os.path.expanduser('~'), os.environ.get('TEMP', ''), *also} if len(a) > 3 for p in (a, str(Path(a).absolute())) for s in (p.replace('/', '\\').rstrip('\\'), p.replace('\\', '/').rstrip('/'), *(['/mnt/' + p[0].lower() + p[2:].replace('\\', '/').rstrip('/')] if p[1:2] == ':' else []))}
 # ---- the text of a PDF as Edge writes them: the streams are packed with zlib, and each font says which letter a number is
 def pdf_text(b):
     out, maps = [], {}; objects = {int(m[1]): m[2] for m in re.finditer(rb'(?s)(?<!\d)(\d+) 0 obj\b(.*?)\bendobj', b)}

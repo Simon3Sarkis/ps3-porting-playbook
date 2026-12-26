@@ -47,6 +47,7 @@ longest_name = 100                               ; letters of the longest path o
 
 ; [pictures]
 ; states = states.inc
+; places = places.inc
 
 ; [spu]
 ; sizes = sizes.json

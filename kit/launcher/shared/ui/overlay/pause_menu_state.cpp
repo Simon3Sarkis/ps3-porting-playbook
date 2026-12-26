@@ -543,7 +543,7 @@ void State::Accept(double now) {
   if (in_settings_) {
     if (tab_ < pages_.size() && setting_ < pages_[tab_].rows.size() &&
         pages_[tab_].rows[setting_].is_key) {
-      capturing_ = true;
+      capturing_ = pages_[tab_].rows[setting_].grey.empty();  // a grey row waits for no key
       return;
     }
     Change(1, true);

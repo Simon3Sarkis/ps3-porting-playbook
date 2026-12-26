@@ -29,6 +29,9 @@ void system_event(u64 status, u64 param); void overlay_start(bool window); exter
 static gpu::WindowHooks theirs; static std::atomic<HWND> window; static std::atomic<bool> asking; namespace ov = ui::overlay;      // theirs: the messages of the console's system (player.cpp); asking: one of them wants an answer
 // The window's X, Alt+F4 and Windows itself. In the middle of a match the player is asked once, because it is lost; asking again closes. A saved game that is being written is always finished (player.cpp)
 static std::atomic<bool> sure, question; static pc::Leave after = pc::Leave::quit; static bool in_a_match() { return somebody_in_match(); }
+#ifndef _WIN32
+void deck_again(); extern void (*program_ends)(int);                  // runtime/linux/deck.cpp
+#endif
 void sound_set(bool on); void sound_night(bool on); void rate_ask(const char* text, int vsync);      // audio.cpp, rate.cpp
 static std::string letters_only(const std::string& s) { std::string r; for (size_t i = 0; i < s.size(); i++) { const unsigned char c = (unsigned char)s[i]; if (c >= 32 && c < 127) r += (char)c; else if (c == 0xC3 && i + 1 < s.size()) { r += (char)c; r += s[++i]; } else if (c >= 0xC0) r += '?'; } return r; }       // the letters that the game's own type has
 static void sound_rows() {
@@ -44,7 +47,7 @@ static bool ask_first(HWND h) {
 static constexpr UINT kTakeOver = WM_APP + 77;                        // the window was there before the game: what its messages said until now
 static void own_pointer(HWND h, UINT m, LPARAM b) {                   // where the port shows Windows' arrow, the game's menus have the port's own pointer
     if (!(m == WM_SETCURSOR && LOWORD(b) == HTCLIENT) && m != WM_TIMER && m != WM_APP + 78) return; if (GetCursor() != LoadCursorW(nullptr, (LPCWSTR)IDC_ARROW)) return; RECT c; POINT p; if (!GetClientRect(h, &c)) return; if (m != WM_SETCURSOR && !(GetCursorPos(&p) && WindowFromPoint(p) == h && ScreenToClient(h, &p) && PtInRect(&c, p))) return;
-    SetCursor(ui::menu_cursor(rex::ui::MenuCursorHeight((uint32_t)std::max(c.bottom, 600L), 1), GetKeyState(VK_LBUTTON) < 0));
+    SetCursor(ui::menu_cursor(rex::ui::MenuCursorHeight((uint32_t)std::max(c.bottom, (LONG)600), 1), GetKeyState(VK_LBUTTON) < 0));
 }
 static bool message(HWND h, UINT m, WPARAM a, LPARAM b, LRESULT& r) {
     if (m == WM_CLOSE) { if (ask_first(h)) { r = 0; return true; } sound_quiet = true; }      // the window is gone at once, so the sound is too
@@ -79,6 +82,9 @@ void overlay_start(bool on) {                                         // after p
     pc::on_leave([](pc::Leave l) { if ((l == pc::Leave::setup || l == pc::Leave::update) && !pc::can_set_up()) { log("the setup is in RecompLauncher"); notice("To set up the game again, use RecompLauncher"); return; } after = l; sure = true; log(l == pc::Leave::quit ? "the player leaves" : l == pc::Leave::restart ? "the player starts the game again" : l == pc::Leave::update ? "the player wants the update of the game" : "the player wants the setup"); if (HWND w = window) PostMessageW(w, WM_CLOSE, 0, 0); else finish(0, "the player leaves"); });
     hdr::watch([] { return (void*)gpu::window(); }); sound_rows();
     ov::start({ [] { DEVMODEW d{}; d.dmSize = sizeof d; MONITORINFOEXW m{}; m.cbSize = sizeof m; return GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTOPRIMARY), &m) && EnumDisplaySettingsW(m.szDevice, ENUM_CURRENT_SETTINGS, &d) && d.dmDisplayFrequency > 1 ? (double)d.dmDisplayFrequency : 60.0; } }); theirs = gpu::window_hooks; gpu::window_hooks.message = message; gpu::window_hooks.cover = cover; gpu::window_hooks.shown = [] { ov::picture_shown(); }; gpu::window_hooks.toggled = [](bool full) { pc::keep("screen_mode", full ? "1" : "0"); }; gpu::window_hooks.held = [] { return pause_holds(); }; if (HWND w = gpu::window()) { window = w; PostMessageW(w, kTakeOver, 0, 0); }
+#ifndef _WIN32
+    program_ends = [](int code) { if (!code && after == pc::Leave::restart) deck_again(); };      // no launcher waits here to start the game once more
+#endif
     if (const char* o = getenv("TMX_OVERLAY")) ov::performance(!strcmp(o, "advanced") ? 2 : !strcmp(o, "basic"));
     if (const char* t = getenv("TMX_LEAVE")) { static double at; static std::string how; if (const char* c = strchr(t, ',')) { at = atof(t); how = c + 1; _putenv("TMX_LEAVE="); CloseHandle(CreateThread(nullptr, 0, [](void*) -> DWORD { Sleep((DWORD)(at * 1000)); if (how == "restart") pc::add_update(); else if (how == "setup") pc::setup_again(); else pc::quit(); return 0; }, nullptr, 0, nullptr)); } }
 }

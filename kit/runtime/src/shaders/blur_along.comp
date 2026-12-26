@@ -1,0 +1,23 @@
+#version 450
+// A finished scene, blurred along a direction that a small picture gives for every place (alpha: how much, red and green: across and down, 127 is none): what some games let the SPUs do in main memory. The rule was found
+// with pictures of our own (dots, noise) that a game's SPUs blurred: tests/gpu/edges_test.cpp. Three steps: the scene at half the size; two samples of it along the direction, a 32nd of it to either side; mixed into the scene
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(push_constant) uniform Push { int W, H, step_; float S; };         // size of what is written; S: host pixels for one of the console's
+layout(binding = 0) uniform sampler2D a;                                  // 0: scene, 1: half, 2: scene
+layout(binding = 1) uniform sampler2D b;                                  // 1, 2: the small picture
+layout(binding = 2, rgba8) uniform writeonly image2D o;
+layout(binding = 3) uniform sampler2D c;                                  // 2: the blurred half
+vec4 whole(vec4 x) { return floor(x + 0.002); }                           // the SPUs cut, they do not round
+vec3 at(sampler2D i, ivec2 p) { return texelFetch(i, clamp(p, ivec2(0), textureSize(i, 0) - 1), 0).rgb * 255.0; }
+vec3 between(sampler2D i, vec2 p) { ivec2 q = ivec2(floor(p)); vec2 f = p - vec2(q); return mix(mix(at(i, q), at(i, q + ivec2(1, 0)), f.x), mix(at(i, q + ivec2(0, 1)), at(i, q + ivec2(1, 1)), f.x), f.y); }      // p: in pixels, whole numbers are their middles
+vec4 say(vec2 p, vec2 size) { return texture(b, (p + 0.5) / size); }      // the small picture there; nearest when it has the console's size
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy); if (p.x >= W || p.y >= H) return;
+    if (step_ == 0) { ivec2 q = p * 2; imageStore(o, p, whole(vec4((at(a, q) + at(a, q + ivec2(1, 0)) + at(a, q + ivec2(0, 1)) + at(a, q + ivec2(1, 1))) / 4.0, 0)) / 255.0 + 0.0005); return; }
+    if (step_ == 1) {
+        vec2 v = (say(vec2(p), vec2(W, H)).rg * 255.0 - 127.0) / 32.0; vec3 s = vec3(0); if (S == 1.0) s = between(a, vec2(p) - 0.5 + v) + between(a, vec2(p) - 0.5 - v);
+        else for (int k = 0; k < 4; k++) { vec2 r = vec2(k & 1, k >> 1) * 0.5 - 0.25; s += (between(a, vec2(p) + (r - 0.5 + v) * S) + between(a, vec2(p) + (r - 0.5 - v) * S)) / 4.0; }      // a larger picture: over the same area
+        imageStore(o, p, whole(vec4(s / 2.0, 0)) / 255.0 + 0.0005); return;
+    }
+    vec4 own = texelFetch(a, p, 0); float w = min(say(vec2(p), vec2(W, H)).a * 2.0, 1.0); vec3 m = between(c, vec2(p) * 0.5 - 0.25); imageStore(o, p, vec4(floor(own.rgb * 255.0 * (1.0 - w) + m * w + 0.002) / 255.0 + 0.0005, own.a));
+}

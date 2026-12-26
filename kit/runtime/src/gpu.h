@@ -23,7 +23,7 @@
 #include "lost.h"
 
 namespace tmx::rt::gpu {
-using u8 = uint8_t; using u16 = uint16_t; using u32 = uint32_t; using u64 = uint64_t; using s32 = int32_t;
+using u8 = uint8_t; using u16 = uint16_t; using u32 = uint32_t; using u64 = unsigned long long; using s32 = int32_t;
 
 // ---- the chip as the game sees it
 enum Space : u32 { LOCAL = 0, MAIN = 1 };                             // graphics memory (249 MB) and mapped main memory (offsets up to 512 MB)
@@ -166,8 +166,14 @@ u32 lines_of(const char* resolution);                                 // display
 HWND window(); bool window_closed();
 void show_vsync(bool on);                                             // vertical sync from the next picture on, from any thread
 void whole_part(u32 w, u32 h, u32& to_w, u32& to_h);                   // the size of a part of the console's picture where the signs are drawn
-extern bool light_target; bool light_is_side(const Image*); int light_step(const Bound&, VkImageView looked_at, Image*& target, VkDescriptorImageInfo& source); void light_stepped(int step, const Bound&, bool made); bool light_due(const Image* target); bool light_glow(VkImageView); void light_finish();      // light_scene.inc
+bool scene_light(VkImage&, u32& width, u32& height); void light_end(); extern bool light_target; bool light_is_side(const Image*); int light_step(const Bound&, VkImageView looked_at, Image*& target, VkDescriptorImageInfo& source); void light_stepped(int step, const Bound&, bool made); bool light_due(const Image* target); bool light_glow(VkImageView); void light_finish();      // light_scene.inc
+extern bool shadows_leave_nothing;                                    // the game says so (surfaces.cpp)
+inline bool strips_are_lost = false;                                   // a game that draws its scene a little narrower than its pictures are, to hold its rate, and puts pictures of many shapes into the same memory: what is left of the old one in the strips beside the new one is not saved (surfaces.cpp, crumbs). Only who draws there gets the strips so; a copy or a texture brings the right bytes. Saves a wait for the card each time; the bytes in the strips are then not those of the console
 extern bool scene_two_samples, scene_two_samples_ever; extern Image* scene_depth; extern float scene_view[8];      // a game whose scene is what goes into a target of 1280x720 with two samples a pixel says so; the depth picture of its scene, and the scale and offset of its viewport (VertexBlock) without the shift: rsx.cpp tells them (up_scene.inc)
+// A game whose scene goes into a plain picture of 1280x720 and which can say when it is complete (chip_scene_finished, on the drawing thread): everything into such a picture before that is the scene. Signs come on top of it, at full size, in the same place of the memory.
+// An upscaler makes the finished scene large and smooth there; false: none did, and the game's own smoothing is due. Whether a picture has a scene is taken from the one before it. Two players in one picture: no upscaler. The depth may be cleared in the middle of it
+// scene_glow: its fire, sparks and lamps never get brighter than white in the game itself, so for HDR what is drawn by adding light gets a brighter middle, as much as the player wants (hdr_look). Said before main begins, like scene_two_samples_ever
+extern bool scene_marked, scene_halves, scene_glow; bool scene_open(); bool scene_finished(Space, u32 offset, u32 pitch, u32 width, u32 height); void scene_depth_kept(Image&); bool chip_scene_finished(Space, u32 offset, u32 pitch, u32 width, u32 height);      // scene_halves: rsx.cpp saw a draw that takes only a part of the picture
 bool of_the_scene(const Bound&);                                     // these targets are pictures of the 3D scene (an upscaler wants all of them shifted a little)
 void fill_image(const Bound&, float& width, float& height);          // for them: the size of the image, whole pixels. 704 lines can be 938.67 of its 939, and an upscaler takes all of an image for the whole scene
 void size_whole(u32& width, u32& height); void size_now(u32& width, u32& height, u32& percent);                 // the pictures of the game as they are drawn now, and how much of the internal resolution that is: less than asked for when the card cannot do it
@@ -198,6 +204,7 @@ struct Statistics { u64 passes, barriers, submits, transfers, loads, loaded, sto
 struct ImagePart { Image* image; VkRect2D part; u32 x0, y0, x1, y1; };
 bool image_at(Space, u32 offset, u32 pitch, u32 width, u32 height, u32 bytes, bool depth, bool write, ImagePart& out); void image_filled(const ImagePart&);
 bool smooth_edges(Space, u32 offset, u32 pitch, u32 width, u32 height, u32 least, u32 share);      // edges_scene.inc: the edges of this picture of 32 bits, in place, as "edgepost-mlaa" on the SPUs does it. least: a step of a colour from which on it is an edge (of 256), share: or the brightest colour >> share. false: not possible
+bool blur_along(Space, u32 offset, u32 pitch, u32 width, u32 height, Space small_space, u32 small_offset, u32 small_pitch);      // the same picture in place, blurred along the directions in a picture of half its size (alpha: how much, red, green: the way, 127 is none), as some games let the SPUs do it
 
 // ---- rsx.cpp
 struct Chip;                                                          // everything between the queue and Vulkan

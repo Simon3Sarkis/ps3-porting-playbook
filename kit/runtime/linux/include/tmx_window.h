@@ -1,0 +1,79 @@
+// The window part of <windows.h> for Linux: messages, keys, a little drawing. window.cpp makes a real X11 window behind it (under gamescope every game has one), draw.cpp draws the text
+#pragma once
+#include <string>
+extern "C++" {
+typedef LRESULT (*WNDPROC)(HWND, UINT, WPARAM, LPARAM); typedef void (*TIMERPROC)(HWND, UINT, UINT_PTR, DWORD);
+typedef struct { UINT style; WNDPROC lpfnWndProc; int cbClsExtra, cbWndExtra; HINSTANCE hInstance; HICON hIcon; HCURSOR hCursor; HBRUSH hbrBackground; LPCWSTR lpszMenuName, lpszClassName; } WNDCLASSW;
+typedef struct { HWND hwnd; UINT message; WPARAM wParam; LPARAM lParam; DWORD time; POINT pt; } MSG, *LPMSG; typedef struct { HDC hdc; BOOL fErase; RECT rcPaint; } PAINTSTRUCT; typedef struct { POINT ptReserved, ptMaxSize, ptMaxPosition, ptMinTrackSize, ptMaxTrackSize; } MINMAXINFO;
+typedef struct { DWORD cbSize; RECT rcMonitor, rcWork; DWORD dwFlags; } MONITORINFO; typedef struct { WORD dmSize; DWORD dmFields, dmBitsPerPel, dmPelsWidth, dmPelsHeight, dmDisplayFrequency; WCHAR dmDeviceName[32]; } DEVMODEW;
+enum : UINT { WM_NULL = 0, WM_CREATE = 1, WM_DESTROY = 2, WM_MOVE = 3, WM_SIZE = 5, WM_ACTIVATE = 6, WM_SETFOCUS = 7, WM_KILLFOCUS = 8, WM_PAINT = 0xF, WM_CLOSE = 0x10, WM_QUERYENDSESSION = 0x11, WM_QUIT = 0x12, WM_ERASEBKGND = 0x14, WM_ENDSESSION = 0x16, WM_ACTIVATEAPP = 0x1C, WM_SETCURSOR = 0x20, WM_MOUSEACTIVATE = 0x21, WM_GETMINMAXINFO = 0x24, WM_SETICON = 0x80, WM_NCHITTEST = 0x84,
+    WM_INPUT = 0xFF, WM_KEYDOWN = 0x100, WM_KEYUP = 0x101, WM_CHAR = 0x102, WM_SYSKEYDOWN = 0x104, WM_SYSKEYUP = 0x105, WM_SYSCHAR = 0x106, WM_SYSCOMMAND = 0x112, WM_TIMER = 0x113, WM_MOUSEMOVE = 0x200, WM_LBUTTONDOWN = 0x201, WM_LBUTTONUP = 0x202, WM_LBUTTONDBLCLK = 0x203, WM_RBUTTONDOWN = 0x204, WM_RBUTTONUP = 0x205, WM_RBUTTONDBLCLK = 0x206, WM_MBUTTONDOWN = 0x207,
+    WM_MBUTTONUP = 0x208, WM_MBUTTONDBLCLK = 0x209, WM_MOUSEWHEEL = 0x20A, WM_XBUTTONDOWN = 0x20B, WM_XBUTTONUP = 0x20C, WM_XBUTTONDBLCLK = 0x20D, WM_CAPTURECHANGED = 0x215, WM_DEVICECHANGE = 0x219, WM_MOUSELEAVE = 0x2A3, WM_DPICHANGED = 0x2E0, WM_USER = 0x400, WM_APP = 0x8000 };
+#define TMX_KEYS(X) X(LBUTTON, 1) X(RBUTTON, 2) X(CANCEL, 3) X(MBUTTON, 4) X(XBUTTON1, 5) X(XBUTTON2, 6) X(BACK, 8) X(TAB, 9) X(CLEAR, 0xC) X(RETURN, 0xD) X(SHIFT, 0x10) X(CONTROL, 0x11) X(MENU, 0x12) X(PAUSE, 0x13) X(CAPITAL, 0x14) X(ESCAPE, 0x1B) X(SPACE, 0x20) X(PRIOR, 0x21) X(NEXT, 0x22) X(END, 0x23) X(HOME, 0x24) X(LEFT, 0x25) X(UP, 0x26) X(RIGHT, 0x27) X(DOWN, 0x28) X(SELECT, 0x29) X(PRINT, 0x2A) X(SNAPSHOT, 0x2C) X(INSERT, 0x2D) X(DELETE, 0x2E) \
+    X(LWIN, 0x5B) X(RWIN, 0x5C) X(APPS, 0x5D) X(NUMPAD0, 0x60) X(NUMPAD1, 0x61) X(NUMPAD2, 0x62) X(NUMPAD3, 0x63) X(NUMPAD4, 0x64) X(NUMPAD5, 0x65) X(NUMPAD6, 0x66) X(NUMPAD7, 0x67) X(NUMPAD8, 0x68) X(NUMPAD9, 0x69) X(MULTIPLY, 0x6A) X(ADD, 0x6B) X(SEPARATOR, 0x6C) X(SUBTRACT, 0x6D) X(DECIMAL, 0x6E) X(DIVIDE, 0x6F) X(F1, 0x70) X(F2, 0x71) X(F3, 0x72) X(F4, 0x73) X(F5, 0x74) X(F6, 0x75) X(F7, 0x76) X(F8, 0x77) X(F9, 0x78) X(F10, 0x79) X(F11, 0x7A) X(F12, 0x7B) X(F13, 0x7C) X(F24, 0x87) \
+    X(NUMLOCK, 0x90) X(SCROLL, 0x91) X(LSHIFT, 0xA0) X(RSHIFT, 0xA1) X(LCONTROL, 0xA2) X(RCONTROL, 0xA3) X(LMENU, 0xA4) X(RMENU, 0xA5) X(OEM_1, 0xBA) X(OEM_PLUS, 0xBB) X(OEM_COMMA, 0xBC) X(OEM_MINUS, 0xBD) X(OEM_PERIOD, 0xBE) X(OEM_2, 0xBF) X(OEM_3, 0xC0) X(OEM_4, 0xDB) X(OEM_5, 0xDC) X(OEM_6, 0xDD) X(OEM_7, 0xDE) X(OEM_102, 0xE2)
+enum {
+#define X(n, v) VK_##n = v,
+    TMX_KEYS(X)
+#undef X
+};
+enum : DWORD { WS_OVERLAPPED = 0, WS_POPUP = 0x80000000u, WS_CHILD = 0x40000000, WS_MINIMIZE = 0x20000000, WS_VISIBLE = 0x10000000, WS_CAPTION = 0xC00000, WS_SYSMENU = 0x80000, WS_THICKFRAME = 0x40000, WS_MINIMIZEBOX = 0x20000, WS_MAXIMIZEBOX = 0x10000, WS_OVERLAPPEDWINDOW = 0xCF0000 };
+enum { SWP_NOSIZE = 1, SWP_NOMOVE = 2, SWP_NOZORDER = 4, SWP_NOACTIVATE = 0x10, SWP_FRAMECHANGED = 0x20, SWP_SHOWWINDOW = 0x40, SWP_HIDEWINDOW = 0x80, SW_HIDE = 0, SW_SHOWNORMAL = 1, SW_SHOWNOACTIVATE = 4, SW_SHOW = 5, SW_MINIMIZE = 6, SW_RESTORE = 9, HTCLIENT = 1, GWL_STYLE = -16, GWL_EXSTYLE = -20, SIZE_RESTORED = 0, SIZE_MINIMIZED = 1, SIZE_MAXIMIZED = 2, WA_INACTIVE = 0, MA_ACTIVATE = 1, MA_ACTIVATEANDEAT = 2, SC_KEYMENU = 0xF100, SC_SCREENSAVE = 0xF140, SC_MONITORPOWER = 0xF170, SC_CLOSE = 0xF060,
+    MK_LBUTTON = 1, MK_RBUTTON = 2, MK_SHIFT = 4, MK_CONTROL = 8, MK_MBUTTON = 0x10, MK_XBUTTON1 = 0x20, MK_XBUTTON2 = 0x40, XBUTTON1 = 1, XBUTTON2 = 2, WHEEL_DELTA = 120, PM_NOREMOVE = 0, PM_REMOVE = 1, SM_CXSCREEN = 0, SM_CYSCREEN = 1, SM_CXICON = 11, SM_CYICON = 12, SM_CXSMICON = 49, SM_CYSMICON = 50, SM_CXVIRTUALSCREEN = 78, SM_CYVIRTUALSCREEN = 79, SM_SWAPBUTTON = 23, MONITOR_DEFAULTTONULL = 0, MONITOR_DEFAULTTOPRIMARY = 1, MONITOR_DEFAULTTONEAREST = 2,
+    MAPVK_VK_TO_VSC = 0, MAPVK_VSC_TO_VK = 1, MAPVK_VK_TO_CHAR = 2, MAPVK_VSC_TO_VK_EX = 3, MAPVK_VK_TO_VSC_EX = 4, CS_VREDRAW = 1, CS_HREDRAW = 2, CS_DBLCLKS = 8, ICON_SMALL = 0, ICON_BIG = 1, MB_OK = 0, MB_ICONERROR = 0x10, MB_ICONWARNING = 0x30, MB_ICONINFORMATION = 0x40, MB_SETFOREGROUND = 0x10000, MB_TOPMOST = 0x40000, MB_YESNO = 4, IDOK = 1, IDCANCEL = 2, IDYES = 6, IDNO = 7 };
+#define QS_POSTMESSAGE 8
+#define PM_QS_POSTMESSAGE (QS_POSTMESSAGE << 16)
+#define ENUM_CURRENT_SETTINGS ((DWORD)-1)
+#define IDC_ARROW ((LPCWSTR)(size_t)32512)
+#define IDC_HAND ((LPCWSTR)(size_t)32649)
+#define HWND_TOP ((HWND)0)
+#define HWND_TOPMOST ((HWND)(intptr_t)-1)
+#define HWND_MESSAGE ((HWND)(intptr_t)-3)
+#define CW_USEDEFAULT ((int)0x80000000)
+#define DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 ((DPI_AWARENESS_CONTEXT)(intptr_t)-4)
+#define GET_X_LPARAM(l) ((int)(short)LOWORD(l))
+#define GET_Y_LPARAM(l) ((int)(short)HIWORD(l))
+#define GET_WHEEL_DELTA_WPARAM(w) ((short)HIWORD(w))
+#define GET_XBUTTON_WPARAM(w) HIWORD(w)
+#define GET_KEYSTATE_WPARAM(w) LOWORD(w)
+#define RegisterClass RegisterClassW
+ATOM RegisterClassW(const WNDCLASSW*); BOOL UnregisterClassW(LPCWSTR, HINSTANCE); HWND CreateWindowExW(DWORD, LPCWSTR cls, LPCWSTR title, DWORD style, int x, int y, int w, int h, HWND parent, HMENU, HINSTANCE, LPVOID); BOOL DestroyWindow(HWND); BOOL ShowWindow(HWND, int); BOOL IsWindow(HWND); BOOL IsWindowVisible(HWND); BOOL IsIconic(HWND); BOOL UpdateWindow(HWND); BOOL SetWindowTextW(HWND, LPCWSTR);
+BOOL GetMessageW(LPMSG, HWND, UINT, UINT); BOOL PeekMessageW(LPMSG, HWND, UINT, UINT, UINT); BOOL TranslateMessage(const MSG*); LRESULT DispatchMessageW(const MSG*); LRESULT DefWindowProcW(HWND, UINT, WPARAM, LPARAM); BOOL PostMessageW(HWND, UINT, WPARAM, LPARAM); LRESULT SendMessageW(HWND, UINT, WPARAM, LPARAM); BOOL PostThreadMessageW(DWORD, UINT, WPARAM, LPARAM); void PostQuitMessage(int);
+UINT_PTR SetTimer(HWND, UINT_PTR, UINT ms, TIMERPROC); BOOL KillTimer(HWND, UINT_PTR); BOOL GetClientRect(HWND, LPRECT); BOOL GetWindowRect(HWND, LPRECT); BOOL ClientToScreen(HWND, LPPOINT); BOOL ScreenToClient(HWND, LPPOINT); BOOL SetWindowPos(HWND, HWND, int, int, int, int, UINT); LONG GetWindowLongW(HWND, int); LONG SetWindowLongW(HWND, int, LONG); BOOL SetPropW(HWND, LPCWSTR, HANDLE); BOOL AdjustWindowRectExForDpi(LPRECT, DWORD, BOOL, DWORD, UINT); UINT GetDpiForWindow(HWND);
+inline DPI_AWARENESS_CONTEXT SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT c) { return c; } HWND GetForegroundWindow(); BOOL SetForegroundWindow(HWND); DWORD GetWindowThreadProcessId(HWND, DWORD*); HWND WindowFromPoint(POINT); HWND SetFocus(HWND); BOOL InvalidateRect(HWND, LPCRECT, BOOL); BOOL ValidateRect(HWND, LPCRECT); HDC BeginPaint(HWND, PAINTSTRUCT*); BOOL EndPaint(HWND, const PAINTSTRUCT*);
+HMONITOR MonitorFromWindow(HWND, DWORD); HMONITOR MonitorFromPoint(POINT, DWORD); HMONITOR MonitorFromRect(LPCRECT, DWORD); BOOL GetMonitorInfoW(HMONITOR, MONITORINFO*); BOOL EnumDisplaySettingsW(LPCWSTR, DWORD, DEVMODEW*); int GetSystemMetrics(int);
+HCURSOR GetCursor(); HCURSOR LoadCursorW(HINSTANCE, LPCWSTR); HCURSOR SetCursor(HCURSOR); int ShowCursor(BOOL); BOOL GetCursorPos(LPPOINT); BOOL SetCursorPos(int, int); BOOL ClipCursor(LPCRECT); HWND SetCapture(HWND); BOOL ReleaseCapture(); HWND GetCapture(); SHORT GetAsyncKeyState(int); SHORT GetKeyState(int); UINT MapVirtualKeyW(UINT, UINT); int GetKeyNameTextW(LONG, LPWSTR, int);
+int MessageBoxA(HWND, LPCSTR text, LPCSTR title, UINT); int MessageBoxW(HWND, LPCWSTR, LPCWSTR, UINT);
+// raw keyboard and mouse
+enum { RIDEV_REMOVE = 1, RIDEV_NOLEGACY = 0x30, RIDEV_INPUTSINK = 0x100, RIM_TYPEMOUSE = 0, RIM_TYPEKEYBOARD = 1, RI_KEY_MAKE = 0, RI_KEY_BREAK = 1, RI_KEY_E0 = 2, RI_KEY_E1 = 4, MOUSE_MOVE_RELATIVE = 0, MOUSE_MOVE_ABSOLUTE = 1, MOUSE_VIRTUAL_DESKTOP = 2, RI_MOUSE_LEFT_BUTTON_DOWN = 1, RI_MOUSE_LEFT_BUTTON_UP = 2, RI_MOUSE_RIGHT_BUTTON_DOWN = 4, RI_MOUSE_RIGHT_BUTTON_UP = 8, RI_MOUSE_MIDDLE_BUTTON_DOWN = 0x10, RI_MOUSE_MIDDLE_BUTTON_UP = 0x20, RI_MOUSE_BUTTON_4_DOWN = 0x40, RI_MOUSE_BUTTON_4_UP = 0x80, RI_MOUSE_BUTTON_5_DOWN = 0x100, RI_MOUSE_BUTTON_5_UP = 0x200, RI_MOUSE_WHEEL = 0x400, RI_MOUSE_HWHEEL = 0x800 };
+typedef struct { USHORT usUsagePage, usUsage; DWORD dwFlags; HWND hwndTarget; } RAWINPUTDEVICE; typedef struct { DWORD dwType, dwSize; HANDLE hDevice; WPARAM wParam; } RAWINPUTHEADER; typedef struct { USHORT usFlags; union { ULONG ulButtons; struct { USHORT usButtonFlags, usButtonData; }; }; ULONG ulRawButtons; LONG lLastX, lLastY; ULONG ulExtraInformation; } RAWMOUSE; typedef struct { USHORT MakeCode, Flags, Reserved, VKey; UINT Message; ULONG ExtraInformation; } RAWKEYBOARD;
+typedef struct tagRAWINPUT { RAWINPUTHEADER header; union { RAWMOUSE mouse; RAWKEYBOARD keyboard; } data; } RAWINPUT, *PRAWINPUT; BOOL RegisterRawInputDevices(const RAWINPUTDEVICE*, UINT, UINT); UINT GetRawInputBuffer(RAWINPUT*, UINT* size, UINT header);
+#define NEXTRAWINPUTBLOCK(p) ((RAWINPUT*)(((ULONG_PTR)(p) + (p)->header.dwSize + 7) & ~(ULONG_PTR)7))
+// rectangles and drawing (draw.cpp)
+inline BOOL PtInRect(const RECT* r, POINT p) { return p.x >= r->left && p.x < r->right && p.y >= r->top && p.y < r->bottom; } inline BOOL OffsetRect(RECT* r, int x, int y) { r->left += x; r->right += x; r->top += y; r->bottom += y; return TRUE; } inline BOOL InflateRect(RECT* r, int x, int y) { r->left -= x; r->right += x; r->top -= y; r->bottom += y; return TRUE; } inline BOOL IsRectEmpty(const RECT* r) { return r->right <= r->left || r->bottom <= r->top; }
+inline BOOL UnionRect(RECT* to, const RECT* a, const RECT* b) { if (IsRectEmpty(a)) { *to = *b; return !IsRectEmpty(b); } if (IsRectEmpty(b)) { *to = *a; return TRUE; } *to = { a->left < b->left ? a->left : b->left, a->top < b->top ? a->top : b->top, a->right > b->right ? a->right : b->right, a->bottom > b->bottom ? a->bottom : b->bottom }; return TRUE; }
+inline BOOL IntersectRect(RECT* to, const RECT* a, const RECT* b) { *to = { a->left > b->left ? a->left : b->left, a->top > b->top ? a->top : b->top, a->right < b->right ? a->right : b->right, a->bottom < b->bottom ? a->bottom : b->bottom }; if (!IsRectEmpty(to)) return TRUE; *to = {}; return FALSE; } inline BOOL SetRect(RECT* r, int a, int b, int c, int d) { *r = { a, b, c, d }; return TRUE; }
+typedef struct { DWORD biSize; LONG biWidth, biHeight; WORD biPlanes, biBitCount; DWORD biCompression, biSizeImage; LONG biXPelsPerMeter, biYPelsPerMeter; DWORD biClrUsed, biClrImportant; } BITMAPINFOHEADER; typedef struct { BITMAPINFOHEADER bmiHeader; DWORD bmiColors[1]; } BITMAPINFO;
+enum { BI_RGB = 0, DIB_RGB_COLORS = 0, TRANSPARENT = 1, OPAQUE = 2, FW_NORMAL = 400, FW_SEMIBOLD = 600, FW_BOLD = 700, DEFAULT_CHARSET = 1, OUT_DEFAULT_PRECIS = 0, OUT_TT_PRECIS = 4, CLIP_DEFAULT_PRECIS = 0, ANTIALIASED_QUALITY = 4, CLEARTYPE_QUALITY = 5, DEFAULT_PITCH = 0, FF_SWISS = 0x20, SRCCOPY = 0xCC0020,
+    DT_LEFT = 0, DT_CENTER = 1, DT_RIGHT = 2, DT_VCENTER = 4, DT_BOTTOM = 8, DT_WORDBREAK = 0x10, DT_SINGLELINE = 0x20, DT_CALCRECT = 0x400, DT_NOPREFIX = 0x800, DT_EDITCONTROL = 0x2000, DT_END_ELLIPSIS = 0x8000 };
+#define RGB(r, g, b) ((COLORREF)((BYTE)(r) | (WORD)(BYTE)(g) << 8 | (DWORD)(BYTE)(b) << 16))
+HDC CreateCompatibleDC(HDC); BOOL DeleteDC(HDC); HBITMAP CreateDIBSection(HDC, const BITMAPINFO*, UINT, void** bits, HANDLE, DWORD); HGDIOBJ SelectObject(HDC, HGDIOBJ); BOOL DeleteObject(HGDIOBJ); COLORREF SetTextColor(HDC, COLORREF); int SetBkMode(HDC, int); BOOL GdiFlush(); HDC GetDC(HWND); int ReleaseDC(HWND, HDC);
+HFONT CreateFontW(int height, int width, int, int, int weight, DWORD italic, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, LPCWSTR); int DrawTextW(HDC, LPCWSTR, int, LPRECT, UINT); BOOL GetTextExtentPoint32W(HDC, LPCWSTR, int, LPSIZE);
+// what the menu over the game asks for besides
+typedef struct { DWORD cbSize; RECT rcMonitor, rcWork; DWORD dwFlags; WCHAR szDevice[32]; } MONITORINFOEXW; inline BOOL GetMonitorInfoW(HMONITOR m, MONITORINFOEXW* i) { wcscpy(i->szDevice, L"screen"); return GetMonitorInfoW(m, (MONITORINFO*)i); }
+typedef struct { DWORD cb; WCHAR DeviceName[32], DeviceString[128]; DWORD StateFlags; WCHAR DeviceID[128], DeviceKey[128]; } DISPLAY_DEVICEW; inline BOOL EnumDisplayDevicesW(LPCWSTR, DWORD, DISPLAY_DEVICEW* d, DWORD) { wcscpy(d->DeviceString, L"Display"); return TRUE; } typedef BOOL (*MONITORENUMPROC)(HMONITOR, HDC, LPRECT, LPARAM); inline BOOL EnumDisplayMonitors(HDC, LPCRECT, MONITORENUMPROC f, LPARAM p) { MONITORINFO i{}; GetMonitorInfoW((HMONITOR)1, &i); return f((HMONITOR)1, nullptr, &i.rcMonitor, p); }
+typedef struct { DWORD bV5Size; LONG bV5Width, bV5Height; WORD bV5Planes, bV5BitCount; DWORD bV5Compression, bV5SizeImage; LONG bV5XPelsPerMeter, bV5YPelsPerMeter; DWORD bV5ClrUsed, bV5ClrImportant, bV5RedMask, bV5GreenMask, bV5BlueMask, bV5AlphaMask, bV5CSType; } BITMAPV5HEADER; typedef struct { BOOL fIcon; DWORD xHotspot, yHotspot; HBITMAP hbmMask, hbmColor; } ICONINFO;
+TMX_HANDLE(HRSRC); enum { BI_BITFIELDS = 3, IMAGE_ICON = 1, LR_SHARED = 0x8000, MONITORINFOF_PRIMARY = 1, WA_ACTIVE = 1 };
+#define MAKEINTRESOURCEW(i) ((LPCWSTR)(size_t)(WORD)(i))
+#define RT_RCDATA ((LPCWSTR)(size_t)10)
+#define SW_SHOWMINNOACTIVE 7
+typedef struct { DWORD cbSize, flags; HCURSOR hCursor; POINT ptScreenPos; } CURSORINFO; enum { CURSOR_SHOWING = 1 }; inline BOOL GetCursorInfo(CURSORINFO* c) { c->hCursor = GetCursor(); c->flags = c->hCursor ? CURSOR_SHOWING : 0; return GetCursorPos(&c->ptScreenPos); }
+// letters of the port and of the game (draw.cpp): a font out of memory is known by the family name in it, every other name is the menu's own
+typedef struct { LONG tmHeight, tmAscent, tmDescent, tmAveCharWidth; } TEXTMETRICW; HANDLE AddFontMemResourceEx(const void* file, DWORD bytes, void*, DWORD* fonts); int GetTextFaceW(HDC, int, LPWSTR); BOOL GetTextMetricsW(HDC, TEXTMETRICW*); BOOL TextOutW(HDC, int x, int y, LPCWSTR, int); DWORD GetGlyphIndicesW(HDC, LPCWSTR, int, WORD*, DWORD); enum { GGI_MARK_NONEXISTING_GLYPHS = 1 };
+// the player's folders, and what the desktop opens
+typedef struct { int unused; } KNOWNFOLDER; inline constexpr KNOWNFOLDER FOLDERID_Pictures{}; HRESULT SHGetKnownFolderPath(const KNOWNFOLDER&, DWORD, HANDLE, PWSTR*); inline void CoTaskMemFree(void* p) { free(p); } HINSTANCE ShellExecuteW(HWND, LPCWSTR how, LPCWSTR what, LPCWSTR with, LPCWSTR where, int);
+inline int SHCreateDirectoryExW(HWND, LPCWSTR p, void*) { std::wstring w = p; for (wchar_t& c : w) if (c == L'\\') c = L'/'; for (size_t i = w.find(L'/', 1); i != w.npos; i = w.find(L'/', i + 1)) CreateDirectoryW(w.substr(0, i).c_str(), nullptr); return !CreateDirectoryW(w.c_str(), nullptr); }
+HRSRC FindResourceW(HMODULE, LPCWSTR, LPCWSTR); HGLOBAL LoadResource(HMODULE, HRSRC); LPVOID LockResource(HGLOBAL); DWORD SizeofResource(HMODULE, HRSRC); HANDLE LoadImageW(HINSTANCE, LPCWSTR, UINT, int, int, UINT);  HCURSOR CreateIconIndirect(ICONINFO*); HBITMAP CreateBitmap(int, int, UINT, UINT, const void*);
+inline int _putenv(const char* s) { const char* e = strchr(s, '='); return e ? _putenv_s(std::string(s, e).c_str(), e + 1) : -1; }
+inline HANDLE OpenFileMappingW(DWORD, BOOL, LPCWSTR) { return nullptr; }       // other programs' shared memory: none here
+}

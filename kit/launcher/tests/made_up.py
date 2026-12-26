@@ -97,6 +97,10 @@ def half_system(d): game(d / 'Twisted Metal'); archive7(d / RPCS3_7Z); system(d 
 def old_system(d): game(d / 'Twisted Metal'); archive7(d / RPCS3_7Z); system(d / 'PS3UPDAT.PUP', '4.89')
 def untested_and_system(d): game(d / 'Twisted Metal'); rpcs3(d / 'RPCS3', '04.8900'); system(d / 'PS3UPDAT.PUP')
 def zipped_rpcs3(d): game(d / 'Twisted Metal'); put(d / 'rpcs3-windows.zip', b'PK'); system(d / 'PS3UPDAT.PUP')
+def store_installed(d, id='NPUA80535', title='Twisted Metal', category='HG'): put(d / 'PARAM.SFO', sfo(TITLE=title, TITLE_ID=id, APP_VER='01.00', CATEGORY=category)); put(d / 'USRDIR/EBOOT.BIN', b'SCE\0', 9 << 20)      # as RPCS3 installs a game of the PlayStation Store
+def store_folder(d): store_installed(d / 'NPUA80535'); rpcs3(d / 'RPCS3')
+def store_in_rpcs3(d): rpcs3(d / 'RPCS3'); g = d / 'RPCS3/dev_hdd0/game'; store_installed(g / 'NPUA80535'); store_installed(g / 'NPUA80001', 'NPUA80001', 'Another Game'); store_installed(g / 'BCES01010', 'BCES01010', category='GD')
+def store_and_disc(d): game(d / 'Twisted Metal'); store_in_rpcs3(d)
 def store_edition(d): package(d, '01.00', id='NPUA80535', name='UP9000-NPUA80535_00-TWISTEDMETAL0001.pkg'); rpcs3(d / 'RPCS3')
 def bare_known(d): rpcs3(d / 'RPCS3', None); game(d / 'Twisted Metal')
 def only_game(d): game(d / 'Twisted Metal')

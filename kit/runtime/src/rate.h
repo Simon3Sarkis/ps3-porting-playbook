@@ -4,6 +4,7 @@
 #include <atomic>
 namespace tmx::rt {
 constexpr u32 RATE_MOST = 240;                                        // `unlimited`: more pictures than this the game's smallest steps of time do not stand
+u32 rate_most();                                                       // RATE_MOST, or TMX_RATE_MOST=N: only to measure what holds a picture back, no player gets it
 constexpr double RATE_LONGEST = 1 / 20.;                               // seconds that pass for the game in one picture at most, not with 30
 bool rate_set(const char* text);                                      // the setting [picture] fps, also while the game runs; false: not understood, 30 is used
 u32 rate_now();                                                       // pictures a second, 0 = unlimited

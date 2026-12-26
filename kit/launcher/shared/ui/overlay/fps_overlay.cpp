@@ -24,7 +24,9 @@
 #include "fps_overlay.h"
 #include "overlay_text.h"
 
+#ifdef _WIN32
 #pragma comment(lib, "dxgi.lib")
+#endif
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -45,7 +47,9 @@
 #include <imgui.h>
 
 #include <windows.h>
+#ifdef _WIN32
 #include <dxgi1_4.h>
+#endif
 #include <psapi.h>
 
 namespace rex::ui {
@@ -307,6 +311,10 @@ class Sampler {
                      [this] { return stop_; });
     }
     lock.unlock();
+#ifndef _WIN32
+  }
+#include "../../../../runtime/linux/sensors.inl"
+#else
     nvml_.Unload();
     for (auto& a : adapters_) {
       a.adapter->Release();
@@ -396,6 +404,7 @@ class Sampler {
     }
     return s;
   }
+#endif
 
   std::mutex mutex_;
   std::condition_variable wake_;
@@ -404,6 +413,7 @@ class Sampler {
   Sample latest_;
   const char* gpu_source_ = "none";
   bool hwinfo_seen_ = false;
+#ifdef _WIN32
   struct Adapter {
     IDXGIAdapter3* adapter;
     uint32_t vendor;
@@ -414,6 +424,7 @@ class Sampler {
   Nvml nvml_;
   bool nvml_tried_ = false;
   HwInfo hwinfo_;
+#endif
   uint64_t last_idle_ = 0, last_total_ = 0;
   std::thread thread_;  // last: starts after the members above exist
 };

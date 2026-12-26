@@ -11,10 +11,11 @@ static u32 status(Ppu& c, u32 p) { CHECK(!L(cellPadGetInfo2, info)); return rd(i
 // Player 1 plays, or everybody is in a menu: what the game would answer (GameFunctions). Without a word from a test it is the menu
 static std::atomic<bool> drives;
 void player_drives(bool on) {
-    game.where = [](u32 port) { return (u32)(drives && port == 0 ? input::IN_CAR : input::IN_MENU); }; game.scheme = [](u32) { return (u32)input::CLASSIC; }; game.first_port = [] { return drives ? 0 : -1; }; game.in_match = [](u32 port) { return drives && port == 0; }; drives = on;
+    game.where = [](u32 port) { return (u32)(drives && port == 0 ? input::IN_CAR : input::IN_MENU); }; game.scheme = [](u32) { return (u32)input::CLASSIC; }; game.first_port = [] { return drives ? 0 : -1; }; game.in_match = [](u32 port) { return drives && port == 0; }; game.players = [] { return drives ? 1u : 0u; }; drives = on;
 }
 static const bool in_menu = [] { player_drives(false); return true; }();
-static std::vector<u32> made; static u32 plug(input::Kind k) { u32 id = input::pretend(k); CHECK(id); made.push_back(id); return id; } static void unplug(u32 id) { input::pretend_gone(id); std::erase(made, id); }
+constexpr int SEEN = 200;      // a button counts after it was up once, and "up" says nothing in the first 0.1 s after the controller came (input_devices.cpp, take)
+static std::vector<u32> made; static u32 plug(input::Kind k) { u32 id = input::pretend(k); CHECK(id); made.push_back(id); Sleep(SEEN); return id; } static void unplug(u32 id) { input::pretend_gone(id); std::erase(made, id); }
 static void fresh(Ppu& c, bool keys = true) {  // as after the start of the game, with no controller
     if (!info) { info = mem(128); data = mem(136); act = mem(8); } pad_host.in_front = [] { return front.load(); }; while (!made.empty()) unplug(made[0]); CHECK(soon([] { for (auto& d : input::devices()) if (d.id) return false; return true; })); L(cellPadEnd); CHECK(!L(cellPadInit, 7)); input::release_keys(); CHECK(input::set("keyboard_player", "off")); CHECK(input::set("keyboard_player", keys ? "player 1" : "off")); CHECK(input::set("key_steering", "0")); CHECK(soon([&] { return input::connected() == (keys ? 1u : 0u); })); L(cellPadGetInfo2, info); L(cellPadGetInfo2, info);
 }

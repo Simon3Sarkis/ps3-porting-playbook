@@ -42,6 +42,7 @@ void rate_hold(double from) {                                          // only o
     double at = from + delay; if (at - now > .0008) sleep_micros((u64)((at - now) * 1e6) - 700); while (clock_now() < at) _mm_pause();
 }
 static std::atomic<u64> wish{ 0 };                                     // (until, in ms of micros()) << 16 | pictures a second
+u32 rate_most() { static const u32 n = [] { const char* e = getenv("TMX_RATE_MOST"); const int x = e ? atoi(e) : 0; return x > 0 ? std::clamp((u32)x, 30u, 5000u) : RATE_MOST; }(); return n; }
 void rate_wish(u32 most, u32 milliseconds) { wish = most ? (micros() / 1000 + std::min(milliseconds, 10000u)) << 16 | std::clamp(most, 30u, 1000u) : 0; }
 static u64 give_way(u64 step, u64 now) {                              // microseconds from picture to picture: those of the limit, or of a wish for fewer pictures
     static double given, before; static u64 last; if ((double)step != before) given = 0; before = (double)step; u64 w = wish; double want = w && now / 1000 < w >> 16 ? std::max((double)step, 1e6 / (double)(w & 0xFFFF)) : (double)step, time = std::min((double)(now - last) / 1e6, .1); last = now;
@@ -49,7 +50,7 @@ static u64 give_way(u64 step, u64 now) {                              // microse
 }
 // The thread of the graphics commands, before the game hears that the picture is shown. The next picture is due one step after the last was due, or now if that has passed: a late picture does not make the next one short.
 void rate_wait() {
-    flips_shown++; static u64 due; u32 n = wanted; if (n == 30) { due = 0; return; } u64 now = micros(); u64 step = n ? 1000000 / n : 1000000 / RATE_MOST; step = give_way(step, now);
+    flips_shown++; static u64 due; u32 n = wanted; if (n == 30) { due = 0; return; } u64 now = micros(); u64 step = n ? 1000000 / n : 1000000 / rate_most(); step = give_way(step, now);
     if (due > now + step) due = now;                                  // the rate was raised, or the clock is another
     if (due > now) { if (due - now > 1500) sleep_micros(due - now - 1000); static const bool few = processors() <= 8; while ((now = micros()) < due) { _mm_pause(); if (few) SwitchToThread(); } }
     due = (now > due + step / 2 ? now : due) + step;

@@ -112,9 +112,14 @@ std::atomic<bool> tell_player{ false };                               // set whe
 void (*program_ends)(int code); bool (*program_stopped)(const char* why);      // launcher/overlay/program.h: Calls
 void (*last_words)(); __declspec(selectany) void (*effects_words)() = nullptr; void (*card_quiet)();                                                 // gcm.cpp: comes back when nothing of this program is inside the graphics driver any more
 namespace photo { void (*ends)(int code); }                            // photo.h
+#ifdef _WIN32
+static void next_program(int) {}
+#else
+void next_program(int code);                                           // linux/handover.inl: this process goes on as the game's next program
+#endif
 void finish(int code, const char* why) {                              // the first one ends the program, whoever comes later waits for that; the first one again: something failed on the way
     static std::atomic<DWORD> first; DWORD me = GetCurrentThreadId(), none = 0; if (!first.compare_exchange_strong(none, me)) { if (none == me) TerminateProcess(GetCurrentProcess(), (UINT)code); for (;;) Sleep(1000); }
-    pads_quiet(); if (last_words) last_words(); if (effects_words) effects_words(); log("== %s", why); if (card_quiet && (!code || code == HANDED_OVER)) card_quiet(); if (photo::ends) photo::ends(code); if (program_ends) program_ends(code); fflush(stdout); if (file) fflush(file); TerminateProcess(GetCurrentProcess(), (UINT)code); for (;;) Sleep(1000); }
+    pads_quiet(); if (last_words) last_words(); if (effects_words) effects_words(); log("== %s", why); if (card_quiet && (!code || code == HANDED_OVER)) card_quiet(); if (photo::ends) photo::ends(code); if (program_ends) program_ends(code); fflush(stdout); if (file) fflush(file); next_program(code); TerminateProcess(GetCurrentProcess(), (UINT)code); for (;;) Sleep(1000); }
 namespace gpu { bool window_asked(); } bool saves_running();
 std::atomic<bool> stopped_already;                                    // stop() has begun: it may be waiting for the player to read why
 void stop(const char* format, ...) {

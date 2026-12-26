@@ -15,7 +15,7 @@ static bool taken(UINT m, WPARAM a = 0, LPARAM b = 0) { LRESULT r = 0; return wi
 static void key(int k) { send(WM_KEYDOWN, (WPARAM)k); send(WM_KEYUP, (WPARAM)k); }
 static u32 pad; static PadHost old_host; static void press(int code, bool on) { tmx::input::pretend_button(pad, tmx::input::PAD_CODE + code, on ? 255 : 0); Sleep(40); }
 static void begin(Ppu& c) { if (!window_hooks.message) old_host = pad_host; player_start(true); player_decides = true; send(WM_ACTIVATE, WA_INACTIVE); send(WM_ACTIVATE, WA_ACTIVE); if (pad) tmx::input::pretend_gone(pad); pad = 0; L(cellPadEnd); CHECK(!L(cellPadInit, 7)); }
-static void plug_in() { pad = tmx::input::pretend(tmx::input::DUALSENSE); press(3, true); for (int i = 0; i < 400 && !pads_held(); i++) Sleep(10); CHECK(pads_held() == 1u << PAD_TRIANGLE); press(3, false); }
+static void plug_in() { pad = tmx::input::pretend(tmx::input::DUALSENSE); Sleep(200); press(3, true); for (int i = 0; i < 400 && !pads_held(); i++) Sleep(10); CHECK(pads_held() == 1u << PAD_TRIANGLE); press(3, false); }
 static void end() { player_decides = false; pads_take(false); pad_host = old_host; window_hooks = {}; if (pad) tmx::input::pretend_gone(pad); pad = 0; }
 static Cover look(u32 w = 1280, u32 h = 720, const char* name = nullptr) {
     Cover v; bool any = window_hooks.cover(w, h, v); if (!any) return {}; CHECK(v.pixels && v.width && v.height > 1 && v.x >= 0 && v.y >= 0 && v.x + v.width <= w && v.y + v.height - 1 <= h);

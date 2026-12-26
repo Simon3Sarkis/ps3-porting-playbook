@@ -3,8 +3,11 @@
 #include "photo.h"
 #include "photo_eye.h"
 #include "rt.h"
+#if __has_include("post_game.h")
 #include "passes.h"
 #include "post_game.h"
+#define TMX_OWN_EFFECTS 1                                              // the game has effects of its own on the card; else the scene ends in light_scene.inc
+#endif
 #include "upscale.h"
 #if __has_include("hdr.h")
 #include "hdr.h"
@@ -13,12 +16,19 @@
 #include <algorithm>
 #include <immintrin.h>
 #include <mutex>
+#ifdef _WIN32
 #include <shlobj.h>
 #include <wincodec.h>
+#endif
+#include <array>
 #include <thread>
 #pragma clang diagnostic ignored "-Wmissing-field-initializers"
 namespace tmx::ui { std::wstring widen(std::string_view); std::string narrow(std::wstring_view); }
+#ifdef TMX_OWN_EFFECTS
 namespace tmx::rt::gpu { u32 effects_gave_up(u32 now); }               // post_game.cpp
+#else
+namespace tmx::rt::gpu { static u32 effects_gave_up(u32) { return 0; } }
+#endif
 namespace tmx::rt::photo {
 static std::atomic<bool> stop_it; void card_cancel() { stop_it = true; }
 using namespace gpu; static std::atomic<bool> showing; static std::mutex lock; static Wish wish; static News news; static Order order; static bool ordered; static std::atomic<float> middle; static std::atomic<u32> size_w{ 1280 }, size_h{ 720 };      // lock: wish, news, order, ordered
@@ -63,18 +73,22 @@ static void card_scene(Image& depth, const VkRect2D& part, u32 set) {
     probe.format = depth.format; probe.at[n] = { recording_number(), true, set };
 }
 static Lens card_lens(u32 set, float to_z, float add_z, float far_, float exposure) {
-    if (!showing) return {}; shown_look = set_look[set & 1]; Wish w; { std::lock_guard l(lock); w = wish; } Lens o; o.edges = !take_.on; if (!w.on) return o; o.plain = true; static float kept; if (!take_.on) kept = 0; else o.exposure = kept = kept > 0 ? kept : exposure;      /* all looks of a picture need the same light */ if (depth_known[set & 1]) { const float z = 1 / (depth_of[set & 1] * to_z + add_z) * far_; middle = !(z > 0) || depth_of[set & 1] >= 0.999999f ? -1.f : z; }
+    if (!showing) return {}; far_ *= (float)(10 / 3. / game.metre);      /* this file and photo.cpp count in 30 cm */ shown_look = set_look[set & 1]; Wish w; { std::lock_guard l(lock); w = wish; } Lens o; o.edges = !take_.on; if (!w.on) return o; o.plain = true; static float kept; if (!take_.on) kept = 0; else o.exposure = kept = kept > 0 ? kept : exposure;      /* all looks of a picture need the same light */ if (depth_known[set & 1]) { const float z = 1 / (depth_of[set & 1] * to_z + add_z) * far_; middle = !(z > 0) || depth_of[set & 1] >= 0.999999f ? -1.f : z; }
     o.sharp = w.sharp; if (!w.own) return o; float focus = w.focus; if (w.point && middle != 0) focus = middle < 0 ? 3000.f : middle.load(); o.own = true; o.focus = std::max(focus, 0.5f) / std::max(far_, 1e-6f); o.circle = (float)circle_of(w.strength, focus, w.fov) * 704 / 1080; o.most = 30; if (looks_run && shown_look != ~0u) { const u32 all = take_.looks.smooth * take_.looks.smooth, i = shown_look % all; o.of = (float)all; o.look = (float)i; } return o;
 }
 static bool card_holds() { return take_.on; }
 template <class T> struct Com { T* p = nullptr; ~Com() { if (p) p->Release(); } T** operator&() { return &p; } T* operator->() { return p; } operator T*() { return p; } };
 static std::atomic<int> writing; static std::atomic<bool> hurry;      // hurry: the program ends and cannot wait any longer
 // Row after row, so that a picture of 130 million points is not in memory a second time. Nothing but the points goes into the file: no name, no device, no program
+#ifndef _WIN32
+#include "../../linux/photo_file.inl"
+#else
 static bool write_png(const std::wstring& at, Points& p) {
     Com<IWICImagingFactory> f; Com<IWICStream> s; Com<IWICBitmapEncoder> e; Com<IWICBitmapFrameEncode> o; GUID format = GUID_WICPixelFormat24bppBGR; if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&f))) || FAILED(f->CreateStream(&s)) || FAILED(s->InitializeFromFilename(at.c_str(), GENERIC_WRITE)) || FAILED(f->CreateEncoder(GUID_ContainerFormatPng, nullptr, &e))) return false;
     if (FAILED(e->Initialize(s, WICBitmapEncoderNoCache)) || FAILED(e->CreateNewFrame(&o, nullptr)) || FAILED(o->Initialize(nullptr)) || FAILED(o->SetSize((UINT)p.width, (UINT)p.height)) || FAILED(o->SetPixelFormat(&format)) || format != GUID_WICPixelFormat24bppBGR) return false; std::vector<u8> row((size_t)p.width * 3);
     for (int y = 0; y < p.height; y++) { const u32* q = p.row(y); u8* d = row.data(); for (int x = 0; x < p.width; x++, d += 3) d[0] = (u8)q[x], d[1] = (u8)(q[x] >> 8), d[2] = (u8)(q[x] >> 16); if (hurry || FAILED(o->WritePixels(1, (UINT)row.size(), (UINT)row.size(), row.data()))) return false; } return SUCCEEDED(o->Commit()) && SUCCEEDED(e->Commit());
 }
+#endif
 // First under another name: what is called .png is always whole
 static bool under_its_name(const std::wstring& part, const std::wstring& at) { return MoveFileExW(part.c_str(), at.c_str(), MOVEFILE_WRITE_THROUGH) != 0; }
 static void wait_for_writes(int code) { const u32 most = code ? 3000 : 10000; if (writing) log("photo: a picture is still being written"); for (u32 i = 0; writing && i < most; i += 20) Sleep(20); hurry = true; for (u32 i = 0; writing && i < 1000; i += 20) Sleep(20); }
@@ -106,7 +120,13 @@ static void cut(u32 w, u32 h, float shape, u32& x0, u32& y0, u32& cw, u32& ch) {
 }
 #ifdef TMX_LIGHT
 static void add_light(Taking& t) {                                     // the same look as light: half floats, red first
-    Light& l = t.light; const post::Image& i = post::light_picture(); if (!t.order.hdr || !i.image) return; if (!t.had) { l = {}; l.w = i.w; l.h = i.h; l.times = t.order.times; l.paper = hdr::paper_white(); l.peak = hdr::peak(); cut(l.w, l.h, t.order.shape, l.x0, l.y0, l.cw, l.ch); l.sum.assign((size_t)l.cw * l.ch * 4, 0); l.out.assign((size_t)l.cw * l.ch * l.times * l.times * 4, 0); }
+    Light& l = t.light;
+#ifdef TMX_OWN_EFFECTS
+    const post::Image& i = post::light_picture();
+#else
+    struct { VkImage image = VK_NULL_HANDLE; u32 w = 0, h = 0; } i; scene_light(i.image, i.w, i.h);
+#endif
+    if (!t.order.hdr || !i.image) return; if (!t.had) { l = {}; l.w = i.w; l.h = i.h; l.times = t.order.times; l.paper = hdr::paper_white(); l.peak = hdr::peak(); cut(l.w, l.h, t.order.shape, l.x0, l.y0, l.cw, l.ch); l.sum.assign((size_t)l.cw * l.ch * 4, 0); l.out.assign((size_t)l.cw * l.ch * l.times * l.times * 4, 0); }
     if (l.out.empty() || i.w != l.w || i.h != l.h) { l = {}; return; } static std::vector<u8> px; image_pixels(i.image, i.w, i.h, 8, px); const auto o = t.looks.at(t.had); const float n = 1.f / (t.looks.smooth * t.looks.smooth); if (o.first) std::fill(l.sum.begin(), l.sum.end(), 0.f);
     for (u32 y = 0; y < l.ch; y++) { const u8* s = px.data() + ((size_t)(y + l.y0) * l.w + l.x0) * 8; float* d = l.sum.data() + (size_t)y * l.cw * 4; for (u32 x = 0; x < l.cw; x++, s += 8, d += 4) _mm_storeu_ps(d, _mm_add_ps(_mm_loadu_ps(d), _mm_cvtph_ps(_mm_loadl_epi64((const __m128i*)s))));
         if (o.last) { const float* q = l.sum.data() + (size_t)y * l.cw * 4; u16* to = l.out.data() + (((size_t)y * l.times + o.py) * l.cw * l.times + o.px) * 4; for (u32 x = 0; x < l.cw; x++, q += 4, to += l.times * 4) _mm_storel_epi64((__m128i*)to, _mm_cvtps_ph(_mm_mul_ps(_mm_loadu_ps(q), _mm_set1_ps(n)), 0)); } }
@@ -118,12 +138,14 @@ static void add(Taking& t, const std::vector<u8>& px) {                // one lo
         if (o.last) { const u16* q = t.sum.data() + (size_t)y * t.cw * 3; u32* to = t.out.row(y * (int)k + (int)o.py) + o.px; for (u32 x = 0; x < t.cw; x++, q += 3, to += k) *to = 0xFF000000u | (q[2] + n / 2) / n << 16 | (q[1] + n / 2) / n << 8 | (q[0] + n / 2) / n; } }
 }
 static void card_flip(const Shown& s) {
+    shown();
     flat = false; Taking& t = take_; if (after && !t.on) { size_rests = 0; effects_gave_up(0); if (!--after) size_rests = 250; }      // the size of play comes back at once, and with it the card's effects, should the large size have been too much for them
     if (!showing) { if (t.on) end_taking(), tell(Work::FAILED, 0); if (after) return; { std::lock_guard l(lock); if (ordered) ordered = false, news.work = Work::NONE; } hooks = nullptr; return; }      // shut: from the next picture on nobody is asked any more
     if (!t.on) { { u32 w, h; size_photo(w, h); size_w = w; size_h = h; } std::lock_guard l(lock); if (!ordered) return; ordered = false; t = {}; t.on = true; t.order = order; t.light_too = order.hdr; t.whole = size_h; u32 w, h, percent; size_now(w, h, percent); t.play = std::clamp((float)h / std::max(size_h.load(), 1u), .25f, 1.f); }
     if (t.settle && stop_it.exchange(false)) { give_up("the player has stopped it", "The picture was stopped."); return; }      // settle: not before the size of play is kept
     if (!looks_run) {                                                  // the size of the window, without an upscaler: some pictures until everything of that size is there and the exposure stands
         if (!t.settle) { picture_size_now(t.lines, t.scale); size_rests = 0; upscale::rest(true); picture_size(0, 1); t.looks = { std::clamp(t.order.times, 1u, 4u), t.order.times > 1 ? 2u : 4u }; mips = -std::log2((float)t.looks.times) - 0.5f; } if (++t.settle < 24) return; looks_run = true; t.next = t.had = 0; t.patience.came(seconds()); return; }
+    static const bool watch = getenv("TMX_PHOTO_WATCH") != nullptr; static u32 told_ = 0; if (watch && told_++ < 40) log("photo: watch: look %d is shown, %u wanted, next %u, shake %d (%.3f %.3f)", (int)shown_look, t.had, t.next, (int)shake_look, upscale::shake.x, upscale::shake.y);
     if (shown_look == ~0u || shown_look != t.had) { switch (t.patience.missed(seconds())) { case Patience::AGAIN: t.next = t.had; break; case Patience::GIVE_UP: if (!t.again && t.play < .99f) once_more(); else give_up("the looks do not come", "The graphics card did not finish the picture. Nothing was saved."); break; default: break; } return; }
     t.patience.came(seconds()); std::vector<u8> px; u32 w, h; const char* wrong = nullptr; try {
     if (!screen_pixels(s, px, w, h)) wrong = "there is no picture"; else if (!t.had) {

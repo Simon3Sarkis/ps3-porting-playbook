@@ -23,7 +23,7 @@ bool mirror_wanted() {
 #else
     const bool otherwise = false;
 #endif
-    const char* e = getenv("TMX_MIRROR"); return e ? atoi(e) != 0 : otherwise;
+    const char *e = getenv("TMX_MIRROR"), *shelf = getenv("TMX_SHELF"); return (e ? atoi(e) != 0 : otherwise) && !(shelf && atoi(shelf));      // never both: each asks which pages were written and forgets the answer, and with both a town had torn houses (Steam Deck, 26 December 2026)
 }
 void mirror_stop() { delete[] places; places = nullptr; room_ = {}; mirror_stats.places = 0; mirror_list_old(); }
 void mirror_flip() { flips++; }
@@ -56,7 +56,7 @@ static bool copy_pages(const State& s, Region& r, u32 place, u32 a, u32 b) {    
 static u64 bits(u32 a, u32 b) { return (b == 63 ? ~0ull : (1ull << (b + 1)) - 1) & ~0ull << a; }
 static bool all_there(const Region& r, u32 a, u32 b) { for (u32 w = a >> 6; w <= b >> 6; w++) { const u64 m = bits(w == a >> 6 ? a & 63 : 0, w == b >> 6 ? b & 63 : 63); if ((r.there[w] & m) != m) return false; } return true; }
 static bool find(const State& s, Space space, u32 offset, u32 bytes, u64& at) {
-    // Only what lies in graphics memory, if TMX_MIRROR=2: that is where the shapes lie that never change. Main memory holds what the game makes anew for each picture, and between two looks at the record of written pages a piece there can be older than the game's (the second game, 25 December: 2 of 20.8 million)
+    // Only what lies in graphics memory, if TMX_MIRROR=2: that is where the shapes lie that never change. Main memory holds what the game makes anew for each picture, and between two looks at the record of written pages a piece there can be older than the game's (second game, 25 December: 2 of 20.8 million)
     static const bool local_only = [] { const char* e = getenv("TMX_MIRROR"); return e && atoi(e) == 2; }(); if (local_only && space != LOCAL) return false;
     const u32 end = offset + bytes - 1, first = offset >> 20, last = end >> 20; if (!bytes || end < offset || last >= kRegions) return false; u32 place = kNone;
     for (u32 q = first; q <= last; q++) {

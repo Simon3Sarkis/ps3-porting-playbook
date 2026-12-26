@@ -1,8 +1,9 @@
 """Writes recomplauncher.json: python launcher/packaging/make_manifest.py OPTIONS.json [OUT.json]    in the folder of the game: its names come from game.txt    (OPTIONS.json: PROGRAM.exe --list-options OPTIONS.json)
 The settings come from the port's own table, so RecompLauncher and the menus in the game always show the same rows. Checked by tests/check_manifest.py."""
-import json, sys
+import json, math, sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools')); import game_file, where; G = game_file.of(where.need_game()); U = G.update; short = lambda v: v[1:] if v[0] == '0' else v; program = G.game.program + '.exe'
+room = max(15, math.ceil(float(G.game.copy_size.split()[0]) + 3)) if G.game.copy_size else 15      # the copy that is taken out of the image, the program made of it, and the image's own room is not counted
 in_words = lambda n: ('no one two three four five six seven eight nine ten eleven twelve'.split() + [str(n)] * n)[n]
 TESTED = '4.93 or 4.92 are tested' if G.system.version in ('04.92', '04.93') else short(G.system.version) + ' is tested'
 rows = json.loads(Path(sys.argv[1]).read_text('utf-8')); here = where.GAME / 'launcher/packaging'; settings = []
@@ -30,6 +31,6 @@ m = {'$schema': 'https://recomplauncher.com/schema/recomplauncher.json', 'format
                  {'id': 'log', 'label': 'Log', 'help': f"What happened when the game last ran: {G.game.program}.log, without your name and folders. It is made for reports.", 'open': 'logs'}],
      'exit_codes': {'0': 'ok', '1': 'The game was still being prepared, and that did not work. Press Play to go on with it. If that does not help, use Set Up Again.', '2': 'The game is not set up, or files of it are missing or damaged. Set it up again.',
                     '5': "The graphics card's driver has not let go of the game yet. Wait a moment and press Play again. If that does not help, restart the PC."},      # not 3 and 4: those are the game's own failures (core.cpp, failure.cpp), and only a code without a text here gives the player the crash report
-     'system': {'windows': {'version': '10', 'graphics': {'vulkan': '1.3'}}, 'minimum': {'os': 'Windows 10 or 11 (64 bit)', 'cpu': 'A processor with AVX2 and FMA (Intel from 2013, AMD from 2015)', 'cpu_features': ['avx2'], 'gpu': 'A graphics card with Vulkan 1.3', 'ram': '8 GB', 'storage': '2 GB with the game in a folder\n15 GB with a disc image (.iso)'}},      # as README.txt says
+     'system': {'windows': {'version': '10', 'graphics': {'vulkan': '1.3'}}, 'minimum': {'os': 'Windows 10 or 11 (64 bit)', 'cpu': 'A processor with AVX2 and FMA (Intel from 2013, AMD from 2015)', 'cpu_features': ['avx2'], 'gpu': 'A graphics card with Vulkan 1.3', 'ram': '8 GB', 'storage': f'2 GB with the game in a folder\n{room} GB with a disc image (.iso)'}},      # as README.txt says
      'groups': [{'id': g} for g in groups], 'settings': settings}
 (Path(sys.argv[2]) if len(sys.argv) > 2 else here / 'recomplauncher.json').write_text(json.dumps(m, indent=2, ensure_ascii=False) + '\n', 'utf-8', newline='\n'); print(len(settings), 'settings')

@@ -2,6 +2,7 @@
 // It has no part of the game's runtime in it (the two exceptions are in input_game.cpp), so the launcher uses the same files. Every function may be called from any thread.
 #pragma once
 #include "input_triggers.h"
+#include "haptics.h"
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -20,7 +21,7 @@ enum Target : uint8_t {
 enum Where : uint8_t { IN_CAR, IN_HELICOPTER, AT_GUN, IN_MENU, IN_SHOT, IN_AIM };   // what a key means depends on it. AT_GUN: a turret of a friend's Juggernaut, the right stick aims. IN_SHOT: something fired that is steered (gurney, rat rocket), its speed is the right stick. IN_AIM: the game turns the view by the way of the mouse itself (take_mouse), no stick is moved
 // A game with keys of its own names, for each of the 24 inputs of its controller, what the player reads and the standard keys. The actions of the list above (T_FORWARD to T_LEAN_FORWARD) are off then, those of the menus stay
 struct OwnKey { const char* title; int key[3]; };
-void own_keys(const OwnKey* keys);                                    // INPUTS of them; they stay with the game. Before the options are read: every key goes back to its standard. nullptr: the list above again
+void own_keys(const OwnKey* keys, bool photo = false);                                    // INPUTS of them; they stay with the game. Before the options are read: every key goes back to its standard. nullptr: the list above again. photo: the game has a photo mode, with a key of its own (T_PHOTO)
 enum Scheme : uint8_t { CLASSIC, DUAL_STICK, RACE };                  // the game's "Wireless Controller Mapping"
 
 // ---- devices
@@ -28,7 +29,7 @@ enum Pictures : uint8_t { PLAYSTATION, XBOX, NINTENDO, KEYBOARD, PICTURE_SETS };
 enum Kind : uint8_t { OTHER_PAD, XBOX_360, XBOX_ONE, DUALSHOCK_3, DUALSHOCK_4, DUALSENSE, SWITCH_PRO, JOYCON_PAIR, JOYCON_LEFT, JOYCON_RIGHT, STEAM, KEYS, KINDS };   // XBOX_ONE: One, Elite, Series
 struct Device {
     uint32_t id; std::string name; Kind kind; Pictures pictures; int port;   // port: 0.. = player 1.., -1 = none
-    bool rumble, trigger_rumble, adaptive_triggers, light, motion, pressure, wireless; int battery; bool twin = false;   // battery: percent, -1 = not known. twin: another program shows this controller a second time, this one is not used (input_double.h)
+    bool rumble, trigger_rumble, adaptive_triggers, light, motion, pressure, wireless; int battery; bool twin = false, steam = false, deck = false;   // steam: it comes by way of Steam Input; deck: the Steam Deck's own. battery: percent, -1 = not known. twin: another program shows this controller a second time, this one is not used (input_double.h)
 };
 std::vector<Device> devices();                                        // controllers that are there now, and the keyboard with the mouse (kind KEYS, id 0) if it is in use as a player
 const char* kind_name(Kind); const char* pictures_name(Pictures);
@@ -46,6 +47,7 @@ struct Host {                                                         // what th
     void (*leads)(bool mouse);                                        // the mouse or a controller has taken the lead: show or hide the pointer now (nothing). Any thread, must come back at once
     uint32_t (*players)();                                            // the ports that have a player of this PC in the game now, a bit for each, 0 = not known (0). From the thread of the devices
     void (*triggers)(uint32_t port, Feels& out);                      // what lies in the triggers of this player now, for a DualSense (nothing). About a hundred times a second from the thread of the devices, while the option "adaptive_triggers" is on
+    void (*happens)(uint32_t port, Happens& out);                     // what is happening to this player now, for real haptics (nothing; haptics.h). About a hundred times a second from the thread of the devices, while the option "haptics" is on full
 };
 extern Host host;                                                     // to be filled before start()
 bool start(); void stop();                                            // start comes back at once, controllers appear within a second or two; false = no thread. Both may be called again
@@ -69,6 +71,7 @@ std::string prompt(Input, uint32_t port = 0);                         // the nam
 int prompt_key(Input, uint32_t port = 0); int prompt_key(Input, Where, Scheme);                             // the code of that key, 0 = none
 int prompt_key(Target);                                               // the first key of an action, for texts that say what the player does and not which button it is
 void pointing(bool clicks = false);                                   // a menu with a pointer is open: until a quarter of a second after the last call the mouse makes no steps in menus. clicks: its left button is no key there either, whoever knows what lies under the pointer asks clicks_seen()
+void menus_point_everywhere(bool on);                                  // every menu of this game has a pointer: then the mouse never makes steps in menus, also not in the moments when the pointer is hidden. Without it small moves add up until one is a step: a mouse that trembles kept clicking to the left in a list (26 December 2026)
 uint32_t clicks_seen();                                               // how often the left button was pressed so far
 bool uses_mouse();                                                    // the mouse steers something now: no pointer on the picture
 bool take_mouse(uint32_t port, float& right, float& down);            // IN_AIM: the way of the mouse since the last call, in counts times the player's option; false = it did not move, or belongs to nobody here. What nobody takes for a tenth of a second is dropped
@@ -91,6 +94,7 @@ void teach(bool on); Teaching teaching();
 struct Option { std::string name, group, title, help, value, standard; std::vector<std::string> choices; int from, to; };   // choices empty: a number from..to, or a list of keys (from == to), e.g. "W, Up"
 std::vector<Option> options();
 std::string get(const std::string& name); bool set(const std::string& name, const std::string& value);   // set: false = name or value not known, nothing is changed
+bool standard(const char* name, const char* value);                   // a game that wants another standard value than the layer has: once, before the settings are read (where own_keys is called). value has to live on
 std::string save(); void load(const std::string& text);               // "name = value" lines, those that differ from the standard; load ignores what it does not know
 const char* target_name(Target); const char* target_title(Target); std::vector<int> keys_of(Target, bool pad = false);
 

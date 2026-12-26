@@ -1,8 +1,10 @@
 // The input layer with pretended controllers, keys and a mouse: what goes in at one end against what the game gets at the other. Nothing here touches a real device or a window.
 #include "input.h"
 #include "input_double.h"
+#include "input_haptics.h"
 #include "input_leader.h"
 #include "input_teach.h"
+namespace tmx::input { void lost_releases(double t); extern bool (*windows_says)(int code); }      // input_devices.cpp
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -26,7 +28,7 @@ static bool resting(const Pad& p);
 static void show(const Pad& p) { printf("    buttons %X sticks %d %d %d %d\n", pressed(p), p.stick[0], p.stick[1], p.stick[2], p.stick[3]); }
 static bool resting(const Pad& p) { return !pressed(p) && p.stick[0] == 128 && p.stick[1] == 128 && p.stick[2] == 128 && p.stick[3] == 128; }
 static int port_of(uint32_t id) { for (auto& d : devices()) if (d.id == id) return d.port; return -9; }
-static uint32_t plug(Kind k, const char* name = nullptr, uint16_t v = 0, uint16_t p = 0) { uint32_t id = pretend(k, name, v, p); CHECK(id); CHECK(soon([&] { return port_of(id) != -9; })); return id; }
+static uint32_t plug(Kind k, const char* name = nullptr, uint16_t v = 0, uint16_t p = 0) { uint32_t id = pretend(k, name, v, p); CHECK(id); CHECK(soon([&] { return port_of(id) != -9; })); Sleep(130); return id; }
 static void unplug(uint32_t id) { pretend_gone(id); CHECK(soon([&] { return port_of(id) == -9; })); }
 static void begin() {
     front = true; where_ = IN_CAR; scheme_ = CLASSIC; first_ = -1; host = { [] { return front.load(); }, [](uint32_t) { return (Where)where_.load(); }, [](uint32_t) { return (Scheme)scheme_.load(); }, [] { return first_.load(); }, [](const char* s) { if (getenv("LOUD")) puts(s); } };
@@ -108,6 +110,24 @@ static void feedback() {  // motors, lamps, triggers
         if (k == DUALSHOCK_4 || k == DUALSENSE) { CHECK(back().rgb == 0x000040); CHECK(set("light", "red")); CHECK(soon([&] { return back().rgb == 0xFF0000; })); light(0, 0x123456); CHECK(soon([&] { return back().rgb == 0x123456; })); light(0, 0xFFFFFFFF); CHECK(set("light", "off")); CHECK(soon([&] { return back().rgb == 0; })); CHECK(set("light", "player")); }
         rumble(0, 1, 255); CHECK(soon([&] { return back().low == 65535; })); quiet(); CHECK(back().low == 0 && back().high == 0); pretend_quiet_never(); rumble(0, 0, 0); CHECK(set("trigger_motors", "off")); unplug(id);
     }
+}
+static std::atomic<uint32_t> blows_{ 0 };
+static void fine() {  // real haptics: the tones for a Switch controller instead of its motors, who keeps the motors, and that it ends
+    host.happens = [](uint32_t port, Happens& h) { if (port == 0) h.blows = blows_, h.blow = 1, h.side = 1; };
+    auto asleep = [](const std::vector<uint8_t>& e) { static const uint8_t rest[4] = { 0, 1, 0x40, 0x40 }; return e.size() == HD_PACKET && e[0] == 0x10 && !memcmp(e.data() + 2, rest, 4) && !memcmp(e.data() + 6, rest, 4); };
+    for (Kind k : { SWITCH_PRO }) {
+        const uint32_t id = plug(k); auto back = [&] { return pretend_feedback(id); }; rumble(0, 0, 200); CHECK(soon([&] { return back().low == 200 * 257; })); CHECK(back().effects == 0);      // off, as shipped: the motors
+        CHECK(set("haptics", "vibration")); CHECK(soon([&] { return back().low == 0 && back().effects > 2 && !asleep(back().effect); })); const uint32_t n = back().effects; Sleep(400); const uint32_t m = back().effects - n; CHECK(m > 8 && m < 30);      // tones now, and not too many packets
+        rumble(0, 0, 0); CHECK(soon([&] { return asleep(back().effect); })); const uint32_t s = back().effects; Sleep(200); CHECK(back().effects == s); blows_++; Sleep(100); CHECK(back().effects == s);      // still is still. "vibration": a blow of the game's own is not felt
+        CHECK(set("haptics", "full")); Sleep(100); blows_++; CHECK(soon([&] { const auto e = back().effect; return e.size() == HD_PACKET && e[9] > 0x50 && e[5] < 0x50; })); CHECK(soon([&] { return asleep(back().effect); }));      // it came from the right
+        rumble(0, 0, 255); CHECK(soon([&] { return !asleep(back().effect); })); front = false; CHECK(soon([&] { return asleep(back().effect); })); front = true; CHECK(soon([&] { return !asleep(back().effect); })); { const auto loud = [&] { const auto e = back().effect; return e.size() == HD_PACKET ? (e[5] - 0x40) * 2 : 0; }; Sleep(100); const int full = loud(); set("vibration", "0"); Sleep(100); CHECK(loud() == full); set("vibration", "100"); CHECK(set("haptics_strength", "25")); CHECK(soon([&] { return !asleep(back().effect) && loud() < full - 40; })); CHECK(set("haptics_strength", "100")); CHECK(soon([&] { return loud() == full; })); }      // a strength of its own
+        quiet(); CHECK(asleep(back().effect)); pretend_quiet_never(); CHECK(set("haptics", "off")); CHECK(soon([&] { return back().low == 65535; })); rumble(0, 0, 0); unplug(id);
+    }
+    CHECK(set("haptics", "full")); for (Kind k : { XBOX_360, XBOX_ONE, DUALSHOCK_4, DUALSENSE, JOYCON_LEFT, JOYCON_PAIR }) { const uint32_t id = plug(k); rumble(0, 0, 255); if (!soon([&] { return pretend_feedback(id).low == 65535; })) printf("  %s\n", kind_name(k)); CHECK(pretend_feedback(id).low == 65535); rumble(0, 0, 0); unplug(id); }      // no way to anything finer (Joy-Cons: the driver refuses, as SDL does for a pair): the motors
+    {   // the coils of one DualSense on a cable; with a second one both have their motors, and the coils again when it has gone
+        line_pretend(true); const uint32_t a = plug(DUALSENSE); rumble(0, 0, 255); Sleep(150); CHECK(pretend_feedback(a).low == 0); const uint32_t b = plug(DUALSENSE); rumble(1, 0, 255); CHECK(soon([&] { return pretend_feedback(a).low == 65535 && pretend_feedback(b).low == 65535; })); unplug(b); CHECK(soon([&] { return pretend_feedback(a).low == 0; })); line_pretend(false); CHECK(soon([&] { return pretend_feedback(a).low == 65535; })); rumble(0, 0, 0); unplug(a);
+    }
+    const uint32_t id = plug(SWITCH_PRO); rumble(0, 0, 255); CHECK(soon([&] { return pretend_feedback(id).effects > 0; })); CHECK(pretend_feedback(id).low == 0); rumble(0, 0, 0); unplug(id); CHECK(set("haptics", "off"));      // the one before it was refused, this one not
 }
 static void players() {  // hot plugging and places
     uint32_t a = plug(DUALSENSE), b = plug(XBOX_360), c = plug(SWITCH_PRO); CHECK(port_of(a) == 0 && port_of(b) == 1 && port_of(c) == 2); CHECK(connected() == 7); pretend_button(b, PAD_CODE, 255); CHECK(soon([&] { return pressed(pad(1)) == 1 << CROSS; })); CHECK(resting(pad(0)) && resting(pad(2))); if (!resting(pad(0))) show(pad(0)); if (!resting(pad(2))) show(pad(2));
@@ -219,7 +239,7 @@ static void mouse() {  // aiming: what the game understands is the speed of the 
 static void aim() {  // the game turns the view itself: every count reaches it once, no stick moves, and nothing old comes along
     float x = 9, y = 9; where_ = IN_AIM; take_mouse(0, x, y); feed_mouse(7, -3); CHECK(take_mouse(0, x, y) && x == 7 && y == -3); CHECK(!take_mouse(0, x, y) && x == 0 && y == 0);
     float sum = 0; for (int i = 0; i < 40; i++) { feed_mouse(11, 0); if (i % 3 == 0) CHECK(resting(pad())); Sleep(3); if (i % 2) { take_mouse(0, x, y); sum += x; } } CHECK(sum == 440); CHECK(uses_mouse());   // looks of the game between two takes lose nothing
-    CHECK(set("mouse_speed", "250") && set("invert_y", "on")); take_mouse(0, x, y); feed_mouse(-2, 4); CHECK(take_mouse(0, x, y) && x == -5 && y == -10); CHECK(set("mouse_speed", "100") && set("invert_y", "off")); take_mouse(0, x, y); feed_mouse(5, 5); CHECK(!take_mouse(1, x, y)); feed_mouse(5, 5); take_mouse(0, x, y);
+    CHECK(set("mouse_speed", "57.5") && get("mouse_speed") == "57.5" && !set("mouse_speed", "0.4") && !set("mouse_speed", "1001") && !set("dead_zone", "7.5")); take_mouse(0, x, y); feed_mouse(40, 0); CHECK(take_mouse(0, x, y) && x == 23); CHECK(set("mouse_speed", "250") && set("invert_y", "on")); take_mouse(0, x, y); feed_mouse(-2, 4); CHECK(take_mouse(0, x, y) && x == -5 && y == -10); CHECK(set("mouse_speed", "100") && set("invert_y", "off")); take_mouse(0, x, y); feed_mouse(5, 5); CHECK(!take_mouse(1, x, y)); feed_mouse(5, 5); take_mouse(0, x, y);
     feed_mouse(500, 0); Sleep(130); pad(); CHECK(!take_mouse(0, x, y)); feed_mouse(500, 0); Sleep(130); CHECK(!take_mouse(0, x, y)); feed_mouse(3, 0); CHECK(take_mouse(0, x, y) && x == 3);   // a film or a menu lay between
     pause(true); feed_mouse(4, 0); CHECK(!take_mouse(0, x, y)); pause(false); CHECK(!take_mouse(0, x, y)); feed_mouse(4, 0); pad(); feed_mouse(0, 200); where_ = IN_MENU; CHECK(!pressed(pad())); feed_mouse(0, 100); CHECK(pressed(pad()) == 1 << DOWN); for (int i = 0; i < 6; i++) pad();      // the last movement of aiming moves no menu
     where_ = AT_GUN; pad(); feed_mouse(4, 0); CHECK(!take_mouse(0, x, y)); CHECK(pad().stick[0] > 128); where_ = IN_AIM; for (int i = 0; i < 30; i++) pad();
@@ -234,6 +254,8 @@ static void own_keys_of_a_game() {
     }
     where_ = IN_MENU; pad(); feed_key(VK_LBUTTON, true); CHECK(pressed(pad()) == 1 << CROSS); feed_key(VK_LBUTTON, false); pad(); feed_key('W', true); p = pad(); CHECK(pressed(p) == 1 << UP && p.stick[3] == 128); feed_key('W', false); pad(); feed_key(VK_ESCAPE, true); CHECK(pressed(pad()) == 1 << CIRCLE); feed_key(VK_ESCAPE, false); pad();
     uint32_t id = plug(XBOX_ONE); pretend_button(id, PAD_CODE + 0, 255); CHECK(soon([&] { return pressed(pad()) == 1 << CROSS; })); pretend_button(id, PAD_CODE + 0, 0); CHECK(soon([&] { return resting(pad()); })); unplug(id);   // a controller's buttons go on in menus
+    where_ = IN_AIM; pad(); (void)asked_photo(); feed_key(VK_F3, true); pad(); CHECK(!asked_photo()); feed_key(VK_F3, false); pad(); { const size_t without = options().size(); CHECK(!set("key.photo", "F4")); own_keys(k, true); CHECK(options().size() == without + 2 && get("key.photo") == "F3"); }      // a game with a photo mode has its key, as a key and as a button
+    feed_key(VK_F3, true); CHECK(!pressed(pad()) && asked_photo() && !asked_photo()); feed_key(VK_F3, false); pad(); CHECK(set("key.photo", "F4")); feed_key(VK_F3, true); pad(); CHECK(!asked_photo()); feed_key(VK_F3, false); pad(); feed_key(VK_F4, true); pad(); CHECK(asked_photo()); feed_key(VK_F4, false); pad();
     own_keys(nullptr); CHECK(options().size() == many && get("key.forward") == "W" && get("key.cross") == "none"); where_ = IN_CAR;
 }
 static void motion() {  // the flick: z has to fall by more than 5 % of its range from one look to the next, below the middle
@@ -350,12 +372,26 @@ static void family() {  // who a controller is by its numbers: SDL's own list, s
         int wrong = 0; for (auto& [n, is] : b) { pretend_button(id, PAD_CODE + n, 255); wrong += !soon([&, is = is] { return pressed(pad()) == 1 << is; }, 300); pretend_button(id, PAD_CODE + n, 0); wrong += !soon([&] { return !pressed(pad()); }, 300); } if (wrong) printf("  %s: %d wrong\n", l.substr(0, 80).c_str(), wrong); CHECK(!wrong); if (getenv("LOUD")) printf("  %s\n", l.substr(33, 60).c_str()); unplug(id); }
     printf("  %zu families by their numbers; from the list:", std::size(kFamilies)); for (int i = 0; i < 6; i++) { printf(" %s %d", kMakers[i].name, makers[i]); CHECK(makers[i] >= 1); } printf("\n");
 }
+static void by_itself() {  // what makes a player walk although nobody touches anything (a tester, 26 December 2026)
+    where_ = IN_CAR; { uint32_t id = pretend(OTHER_PAD, "Throttle", 0x1234, 0x5679); CHECK(id); pretend_stick(id, 0, -32768); pretend_stick(id, 3, 32767); CHECK(soon([&] { return port_of(id) != -9; })); for (int i = 0; i < 60; i++) { Sleep(5); CHECK(pad().stick[2] == 128 && pad().stick[1] == 128); }      // an axis that rests at its stop from the beginning is no thumb
+      pretend_stick(id, 0, 0); Sleep(60); pretend_stick(id, 0, -32768); CHECK(soon([&] { return pad().stick[2] == 0; })); CHECK(pad().stick[1] == 128); pretend_stick(id, 0, 0); unplug(id); }      // once it was in the middle it counts, each axis for itself
+    { uint32_t id = pretend(OTHER_PAD, "Late", 0x1234, 0x567A); CHECK(soon([&] { return port_of(id) != -9; })); Sleep(40); pretend_stick(id, 0, -32768); pretend_button(id, PAD_CODE + 0, 255); for (int i = 0; i < 60; i++) { Sleep(5); CHECK(resting(pad())); } unplug(id); }      // its first report comes only after it was opened: the 0 before that was nobody's
+    { uint32_t id = pretend(XBOX_360); CHECK(id); CHECK(soon([&] { return port_of(id) != -9; })); Sleep(20); pretend_button(id, PAD_L2, 90); CHECK(soon([&] { const int v = pad().press[L2]; return v >= 89 && v <= 91; })); unplug(id); }      // a worn trigger that rests at a third still counts
+    { uint32_t id = pretend(XBOX_360); CHECK(id); pretend_button(id, PAD_CODE + 13, 255); CHECK(soon([&] { return port_of(id) != -9; })); for (int i = 0; i < 30; i++) { Sleep(5); CHECK(resting(pad())); } pretend_button(id, PAD_CODE + 0, 255); CHECK(soon([&] { return pressed(pad()) == 1 << CROSS; })); pretend_button(id, PAD_CODE + 0, 0);
+      pretend_button(id, PAD_CODE + 13, 0); Sleep(60); pretend_button(id, PAD_CODE + 13, 255); CHECK(soon([&] { return pressed(pad()) == 1 << LEFT; })); pretend_button(id, PAD_CODE + 13, 0); unplug(id); }      // the cross pushed to the left from the beginning
+    { uint32_t id = plug(XBOX_360); Sleep(40); pretend_stick(id, 0, -32768); CHECK(soon([&] { return pad().stick[2] == 0; })); pretend_stick(id, 0, 0); unplug(id); }      // an ordinary one from its first push on
+    {   // a key whose release never comes. Windows' own answer counts, but only for a key of which it said "down" before
+        static bool down; auto was = windows_says; windows_says = [](int c) { return c == 'A' && down; }; down = true; double t = 1000; feed_key('A', true); lost_releases(t += 1); CHECK(pad().stick[2] < 128); down = false; lost_releases(t += 0.05); lost_releases(t += 0.05); CHECK(pad().stick[2] < 128); lost_releases(t += 0.2); lost_releases(t += 0.2); CHECK(soon([&] { return resting(pad()); }));
+        feed_key('D', true); pad(); for (int i = 0; i < 6; i++) lost_releases(t += 0.2); pad(); CHECK(pad().stick[2] > 128); feed_key('D', false); feed_key('A', true); lost_releases(t += 1); lost_releases(t += 1); CHECK(pad().stick[2] < 128); feed_key('A', false); windows_says = was; }
+    where_ = IN_MENU; for (int i = 0; i < 10; i++) pad(); menus_point_everywhere(true); for (int i = 0; i < 60; i++) { feed_mouse(-9, 0); CHECK(!pressed(pad())); } menus_point_everywhere(false); pad(); Sleep(600); pad(); for (int i = 0; i < 120; i++) { feed_mouse(-1, i & 1); CHECK(!pressed(pad())); Sleep(5); } Sleep(600); feed_mouse(-100, 0); CHECK(pressed(pad()) == 1 << LEFT); for (int i = 0; i < 8; i++) pad();
+    where_ = IN_CAR;
+}
 static void cost() {
     uint32_t a = plug(DUALSENSE), b = plug(XBOX_360); pad(); LARGE_INTEGER f, x, y; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&x); for (int i = 0; i < 20000; i++) pad(i & 1); QueryPerformanceCounter(&y); double us = (y.QuadPart - x.QuadPart) * 1e6 / f.QuadPart / 20000; FILETIME c, e, k0, u0, k1, u1; GetProcessTimes(GetCurrentProcess(), &c, &e, &k0, &u0); Sleep(4000); GetProcessTimes(GetCurrentProcess(), &c, &e, &k1, &u1);
     auto t = [](FILETIME v) { return (double)((uint64_t)v.dwHighDateTime << 32 | v.dwLowDateTime) / 1e7; }; double cpu = (t(k1) + t(u1) - t(k0) - t(u0)) / 4 * 100; printf("  one look of the game: %.2f us; the thread with two pretended controllers: %.2f %% of one core\n", us, cpu); CHECK(us < 20); CHECK(cpu < 5); unplug(a); unplug(b);
 }
 static void again() { for (int i = 0; i < 3; i++) { uint32_t id = plug(DUALSHOCK_4); rumble(0, 1, 255); soon([&] { return pretend_feedback(id).low > 0; }); stop(); CHECK(connected() == 1); CHECK(pretend_feedback(id).low == 0); pretend_gone(id); CHECK(start()); } }
 int main(int n, char** a) {
-    setvbuf(stdout, nullptr, _IONBF, 0); static const struct { const char* name; void (*f)(); } tests[] = { { "older", older }, { "kinds", kinds }, { "adaptive", adaptive }, { "the_end", the_end }, { "pressure", pressure }, { "plain", plain }, { "feedback", feedback }, { "players", players }, { "lost", lost }, { "held", held }, { "prompts", prompts }, { "quick", quick }, { "hands", hands_ }, { "letgo", letgo }, { "which", which }, { "actions", actions }, { "steering", steering }, { "turbo", turbo }, { "mouse", mouse }, { "aim", aim }, { "own", own_keys_of_a_game }, { "motion", motion }, { "binding", binding }, { "pointer", pointer }, { "two", two }, { "twin", twin }, { "taught", taught }, { "waits", waits }, { "goes_on", goes_on }, { "family", family }, { "cost", cost }, { "again", again } };
+    setvbuf(stdout, nullptr, _IONBF, 0); static const struct { const char* name; void (*f)(); } tests[] = { { "older", older }, { "kinds", kinds }, { "adaptive", adaptive }, { "the_end", the_end }, { "pressure", pressure }, { "plain", plain }, { "feedback", feedback }, { "fine", fine }, { "players", players }, { "lost", lost }, { "held", held }, { "prompts", prompts }, { "quick", quick }, { "hands", hands_ }, { "letgo", letgo }, { "which", which }, { "actions", actions }, { "steering", steering }, { "turbo", turbo }, { "mouse", mouse }, { "aim", aim }, { "own", own_keys_of_a_game }, { "motion", motion }, { "binding", binding }, { "pointer", pointer }, { "two", two }, { "twin", twin }, { "taught", taught }, { "waits", waits }, { "goes_on", goes_on }, { "family", family }, { "by_itself", by_itself }, { "cost", cost }, { "again", again } };
     int all = 0; for (auto& t : tests) { bool want = n < 2; for (int i = 1; i < n; i++) want |= !strcmp(a[i], t.name); if (!want) continue; running = t.name; begin(); int was = bad; t.f(); printf("%-10s %s\n", t.name, bad == was ? "good" : "BAD"); all++; } stop(); printf("%d tests, %d mistakes\n", all, bad); return bad ? 1 : 0;
 }

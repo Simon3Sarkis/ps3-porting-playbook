@@ -7,7 +7,7 @@ O = Path(os.environ.get('TMX_OUT', 'build/runtime')); B = O.as_posix().replace('
 names = '#include <tmx/ppu.h>\nnamespace tmx::rt { const char* library_name(u32 n) { switch (n) {\n' + ''.join(f'case 0x{n:08X}: return "{x}";\n' for n, x in sorted(known.items())) + 'default: return ""; } } }\n'
 if not (O / 'names.cpp').exists() or (O / 'names.cpp').read_text() != names: (O / 'names.cpp').write_text(names, newline='\n')
 src = SRC.glob('*.cpp') + [Path(f'{K}/launcher/code/parts.cpp'), O / 'names.cpp', Path('build/made/game_text.cpp')]; libs = [p for l in G.libraries for p in sorted(Path('generated', l.name).glob('*.cpp'))]
-flags = '-nologo -std:c++20 -O2 -Z7 -EHsc -W4 -arch:AVX2 -clang:-ffp-contract=off -clang:-frounding-math -D_CRT_SECURE_NO_WARNINGS -Wno-unused-function ' + ' '.join([f'-I{K}/runtime/include', f'-I{K}/third_party', f'-I{K}/third_party/fsr3/made', '-Ibuild/made', '-I.', *SRC.includes]) + ' ' + os.environ.get('TMX_FLAGS_MORE', '')
+flags = '-nologo -std:c++20 -O2 -Z7 -EHsc -W4 -Werror=return-type -arch:AVX2 -clang:-ffp-contract=off -clang:-frounding-math -D_CRT_SECURE_NO_WARNINGS -Wno-unused-function ' + ' '.join([f'-I{K}/runtime/include', f'-I{K}/third_party', f'-I{K}/third_party/fsr3/made', '-Ibuild/made', '-I.', *SRC.includes]) + ' ' + os.environ.get('TMX_FLAGS_MORE', '')
 n = f'''ninja_required_version = 1.10
 builddir = {O.as_posix()}
 rule cc

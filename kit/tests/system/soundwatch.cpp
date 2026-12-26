@@ -1,5 +1,6 @@
 // sound_watch.cpp: the sound goes before the pictures (made-up machines, one step a second), and the line in the player's log
 #include "sound_watch.h"
+#include "waits.h"
 #include "test.h"
 using namespace tmx::rt::sound;
 // A machine that shows `can` pictures a second and whose sound has `rate(shown)` holes in each second
@@ -20,4 +21,14 @@ static void line(Ppu&) {
     for (const char* x : { "a match of 3:20 min", " 352 holes", "1983 of 37500 blocks missing (5.29 %)", "longest 48 ms", "79 % busy, at most 98 %", "132 pictures a second, the slowest 62", "gave way for 7 s" }) CHECK(s.find(x) != s.npos);
     CHECK(Part().text("x").find("gave way") == std::string::npos); CHECK(Part().text("x").find("nan") == std::string::npos);
 }
+static void honest(Ppu&) {                                              // what the player hears stands in the line, also when no block was missing (a player's log, December 2026: "0 holes", and the sound was 32 s behind)
+    Part p; for (int i = 0; i < 180; i++) p.add({ 24, 85, false }); p.blocks = 33840; std::string s = p.text("a part of a match"); CHECK(s.find("HEARD") == s.npos && s.find("late") == s.npos);
+    p.waited_ms = 999; CHECK(p.text("x").find("late") == s.npos); p.waited_ms = 12400; s = p.text("x"); printf("  %s\n", s.c_str()); CHECK(s.find("nothing of it was heard, but it came late for 12.4 s in all") != s.npos && s.find("HEARD") == s.npos);
+    p.behind = 61; s = p.text("x"); printf("  %s\n", s.c_str()); CHECK(s.find("HEARD: it broke off 0 times and fell behind 61 times (6.1 s)") != s.npos && s.find("nothing of it") == s.npos); p.behind = 0; p.broke = 3; CHECK(p.text("x").find("broke off 3 times") != s.npos);
+}
+static void quick(Ppu&) {
+    std::vector<Cpu> a; auto add = [&](u32 kind, int n) { for (int i = 0; i < n; i++) { Cpu c{}; c.set = 0x100 + (u32)a.size(); c.kind = kind; a.push_back(c); } }; CHECK(quick_cores(a).empty()); add(1, 8); CHECK(quick_cores(a).empty());      // one kind: every core will do
+    add(0, 8); auto q = quick_cores(a); CHECK(q.size() == 8 && q.front() == 0x100 && q.back() == 0x107); add(2, 2); q = quick_cores(a); CHECK(q.size() == 2 && q[0] == 0x110);
+}
+static Test t3("soundhonest", honest), t4("soundquick", quick);
 static Test t1("soundbrake", brake), t2("soundline", line);

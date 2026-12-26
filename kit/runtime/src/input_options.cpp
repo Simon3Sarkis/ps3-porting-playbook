@@ -54,22 +54,22 @@ static int at_place(int c) {  // the key that lies where an American keyboard ha
     static const char kRows[3][11] = { "QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM" }; static const int kFirst[3] = { 0x10, 0x1E, 0x2C };
     for (int r = 0; r < 3; r++) if (const char* p = c < 128 ? strchr(kRows[r], c) : nullptr) if (*p) { UINT v = MapVirtualKeyW((UINT)(kFirst[r] + (p - kRows[r])), MAPVK_VSC_TO_VK); return v ? (int)v : c; } return c;
 }
-const OwnKey* own;
-bool used_here(int t) { return !own || t < (int)INPUTS || t >= T_MENU_UP; }
+const OwnKey* own; static bool own_photo;
+bool used_here(int t) { return !own || t < (int)INPUTS || t >= T_MENU_UP || (t == T_PHOTO && own_photo); }
 static std::vector<int> standard_keys(int t) { std::vector<int> v; if (!used_here(t)) return v; for (int c : own && t < (int)INPUTS ? own[t].key : kTargets[t].key) if (c) v.push_back(at_place(c)); return v; }
 static std::vector<int> standard_pad(int t) { std::vector<int> v; for (int c : kTargets[t].pad) if (c) v.push_back(c); return v; }
 const char* target_name(Target t) { return t < TARGETS ? kTargets[t].name : ""; }
 const char* target_title(Target t) { return t >= TARGETS ? "" : own && t < (int)INPUTS && own[t].title ? own[t].title : kTargets[t].title; }
 std::vector<int> keys_of(Target t, bool pad) { config_init(); Lock l; return t < TARGETS ? pad ? config.pad[t] : config.key[t] : std::vector<int>{}; }
-void own_keys(const OwnKey* keys) { config_init(); Lock l; own = keys; for (int t = 0; t < TARGETS; t++) config.key[t] = standard_keys(t); config_version++; }
+void own_keys(const OwnKey* keys, bool photo) { config_init(); Lock l; own = keys; own_photo = photo; for (int t = 0; t < TARGETS; t++) config.key[t] = standard_keys(t); config_version++; }
 void config_init() { static bool done = [] { for (int t = 0; t < TARGETS; t++) { config.key[t] = standard_keys(t); config.pad[t] = standard_pad(t); } return true; }(); (void)done; }
 
 // ---- options that are a choice or a number
-struct Row { const char* name; const char* group; const char* title; const char* help; const char* standard; std::vector<const char*> choices; int from, to; int (*read)(); void (*write)(int); };   // read, write: number of the choice, or the number
+struct Row { const char* name; const char* group; const char* title; const char* help; const char* standard; std::vector<const char*> choices; int from, to; int (*read)(); void (*write)(int); int parts = 1; };   // read, write: number of the choice, or the number (times parts, where tenths count as well)
 #define CHOICE(FIELD, FIRST) [] { return (int)(config.FIELD) - (FIRST); }, [](int v) { config.FIELD = (decltype(config.FIELD))(v + (FIRST)); }
 #define SWITCH(FIELD) { "off", "on" }, 0, 0, CHOICE(FIELD, 0)
-static const std::vector<Row>& rows() {
-    static const std::vector<Row> r{
+static std::vector<Row>& rows() {
+    static std::vector<Row> r{
         { "pictures", "Controllers", "Button pictures", "Auto follows the device used last. PlayStation controllers show the game's own pictures.", "auto", { "auto", "playstation", "xbox", "nintendo", "keyboard" }, 0, 0, CHOICE(pictures, -1) },
         { "keyboard_player", "Controllers", "Keyboard plays as", "Which player the keyboard and mouse belong to.", "player 1", { "off", "player 1", "player 2", "player 3", "player 4" }, 0, 0, CHOICE(keyboard_port, -1) },
         { "keyboard_shares", "Controllers", "Keyboard shares its player with a controller", "Off: the keyboard is a player of its own in split screen, and controllers take the other places.", "on", SWITCH(keyboard_shares) },
@@ -83,9 +83,11 @@ static const std::vector<Row>& rows() {
         { "motion", "Controllers", "Turbo dash by motion", "On: a quick flick forward with a controller that has motion sensors is the turbo dash, as on the console. The game has its own switch too.", "on", SWITCH(motion) },
         { "vibration", "Vibration and light", "Vibration", "Strength in percent, 0 = off.", "100", {}, 0, 100, CHOICE(rumble, 0) },
         { "adaptive_triggers", "Vibration and light", "Adaptive triggers", "DualSense: the triggers push back, shake and click with what the player does. Works together with the vibration.", "off", { "off", "light", "medium", "strong" }, 0, 0, CHOICE(adaptive, 0) },
+        { "haptics", "Vibration and light", "Haptics", "Switch Pro (on Windows also a DualSense on its cable): fine pulses instead of simple motors. vibration: the game's own vibration, finer. full: what happens in the game too. Others keep their motors.", "off", { "off", "vibration", "full" }, 0, 0, CHOICE(haptics, 0) },
+        { "haptics_strength", "Vibration and light", "Haptics strength", "Percent, for the haptics alone. Vibration above is for the motors.", "100", {}, 25, 150, CHOICE(haptics_strength, 0) },
         { "trigger_motors", "Vibration and light", "Trigger vibration", "Xbox One and newer: the motors in the triggers shake along with the others.", "off", SWITCH(trigger_motors) },
         { "light", "Vibration and light", "Light bar", "Colour of the light on DualShock 4 and DualSense: by player, off, or one colour.", "player", { "player", "off", "red", "green", "blue", "yellow", "orange", "purple", "white" }, 0, 0, CHOICE(light, -1) },
-        { "mouse_speed", "Mouse", "Mouse speed", "Percent, for aiming, flying and looking around.", "100", {}, 10, 500, CHOICE(mouse_speed, 0) },
+        { "mouse_speed", "Mouse", "Mouse speed", "Percent, for aiming, flying and looking around.", "100", {}, 1, 1000, [] { return (int)std::lround(config.mouse_speed * 10); }, [](int v) { config.mouse_speed = (float)v / 10; }, 10 },
         { "mouse_car", "Mouse", "Mouse in a car", "Look: moves the camera and springs back. Steer: turns the wheels.", "look", { "off", "look", "steer" }, 0, 0, CHOICE(mouse_car, 0) },
         { "mouse_menu", "Mouse", "Mouse moves in menus", "On: a swipe of the mouse is one step, a click chooses, the right button goes back.", "on", SWITCH(mouse_menu) },
         { "invert_y", "Mouse", "Mouse up and down reversed", "For flying and aiming with the mouse.", "off", SWITCH(invert_y) },
@@ -94,13 +96,14 @@ static const std::vector<Row>& rows() {
         { "poll", "Controllers", "Time between looks at controllers", "Thousandths of a second. Smaller answers sooner and costs more.", "4", {}, 1, 16, CHOICE(poll, 0) },
     }; return r;
 }
-static std::string value_of(const Row& r) { int v = r.read(); return r.choices.empty() ? std::to_string(v) : v >= 0 && v < (int)r.choices.size() ? r.choices[(size_t)v] : r.standard; }
+static std::string value_of(const Row& r) { int v = r.read(); if (r.parts > 1) { char b[32]; snprintf(b, sizeof b, "%g", (double)v / r.parts); return b; } return r.choices.empty() ? std::to_string(v) : v >= 0 && v < (int)r.choices.size() ? r.choices[(size_t)v] : r.standard; }
 std::vector<Option> options() {
     config_init(); Lock l; std::vector<Option> v; auto car = [](const char* n) { for (const char* x : { "mouse_car", "key_steering", "motion", "stick_response" }) if (!strcmp(n, x)) return true; return false; };   // what only the list of actions above knows
     for (auto& r : rows()) if (!own || !car(r.name)) v.push_back({ r.name, r.group, r.title, r.help, value_of(r), r.standard, { r.choices.begin(), r.choices.end() }, r.from, r.to });
     for (int pad = 0; pad < 2; pad++) for (int t = 0; t < TARGETS; t++) if (used_here(t)) v.push_back({ (pad ? "pad." : "key.") + std::string(kTargets[t].name), pad ? "Controller buttons" : t >= T_MENU_UP ? "Keys in menus" : t >= INPUTS || own ? "Keys" : "Keys for single buttons", target_title((Target)t), "", list_text(pad ? config.pad[t] : config.key[t]), list_text(pad ? standard_pad(t) : standard_keys(t)), {}, 0, 0 });
     return v;
 }
+bool standard(const char* n, const char* value) { for (auto& r : rows()) if (same(n, r.name)) { if (!set(n, value)) return false; Lock l; r.standard = value; return true; } return false; }
 static int target_of(const std::string& n) { if (n.size() < 5) return -1; for (int t = 0; t < TARGETS; t++) if (same(n.substr(4), kTargets[t].name)) return t; return -1; }
 std::string get(const std::string& n) { config_init(); Lock l; for (auto& r : rows()) if (same(n, r.name)) return value_of(r); bool pad = !n.compare(0, 4, "pad."); if (pad || !n.compare(0, 4, "key.")) if (int t = target_of(n); t >= 0) return list_text(pad ? config.pad[t] : config.key[t]); return ""; }
 bool set(const std::string& n, const std::string& value) {
@@ -109,7 +112,7 @@ bool set(const std::string& n, const std::string& value) {
       static bool newer = false; if (same(n, "adaptive_triggers") || same(n, "trigger_motors")) newer = true;
       if (same(n, "triggers")) { const bool v = same(value, "vibration"), r = same(value, "resistance"); if (!v && !r && !same(value, "off")) return false; if (!newer) { config.adaptive = v || r ? 2 : 0; config.trigger_motors = v; } done = true; }
       for (auto& r : rows()) if (same(n, r.name)) {
-          if (r.choices.empty()) { char* end = nullptr; long v = strtol(value.c_str(), &end, 10); if (value.empty() || *end || v < r.from || v > r.to) return false; r.write((int)v); done = true; } else for (size_t i = 0; i < r.choices.size() && !done; i++) if (same(value, r.choices[i])) { r.write((int)i); done = true; } if (!done) return false; ports = !strncmp(r.name, "keyboard_", 9); }
+          if (r.choices.empty()) { char* end = nullptr; const double v = strtod(value.c_str(), &end); if (value.empty() || *end || !(v >= r.from && v <= r.to) || (r.parts == 1 && v != std::floor(v))) return false; r.write((int)std::lround(v * r.parts)); done = true; } else for (size_t i = 0; i < r.choices.size() && !done; i++) if (same(value, r.choices[i])) { r.write((int)i); done = true; } if (!done) return false; ports = !strncmp(r.name, "keyboard_", 9); }
       if (!done) { bool pad = !n.compare(0, 4, "pad."); int t = pad || !n.compare(0, 4, "key.") ? target_of(n) : -1; if (t < 0 || !used_here(t) || !list_from(value, pad ? config.pad[t] : config.key[t], pad)) return false; }
       config_version++; for (auto& s : slots) s.fresh = true; if (ports) give_ports(); }
     devices_wake(); return true;

@@ -50,6 +50,7 @@ private:
 // What the texts say about the game: all of it comes from game.txt
 const std::string& title_id(); std::string update_number(), system_number();      // "1.23", "4.56"
 std::string in_words(size_t n); std::string listed(const std::vector<std::string>&);      // "five"; "a, b and c"
+bool store_edition(const fs::path& folder, Found&);                  // the game as the PlayStation Store sells it, installed (PARAM.SFO and USRDIR, no PS3_GAME): another program, so it cannot be used. true: it is that, and the message says so
 bool other_edition(const std::string& title);                         // a disc of this title is another edition of the game
 std::wstring program_name();                                          // the name of the port's program, without .exe
 }

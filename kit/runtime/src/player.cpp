@@ -132,7 +132,7 @@ struct Canvas {
         if (a == w && b == h) { std::fill(px.begin(), px.end(), 0); return; } w = a; h = b; px.assign((size_t)w * h, 0); if (!dc) dc = CreateCompatibleDC(nullptr); if (!dc) stop("Windows gives no drawing context for text"); BITMAPINFO i{}; i.bmiHeader = { sizeof(BITMAPINFOHEADER), (LONG)w, -(LONG)h, 1, 32, BI_RGB, 0, 0, 0, 0, 0 };
         HBITMAP fresh = CreateDIBSection(dc, &i, DIB_RGB_COLORS, (void**)&ink, nullptr, 0); if (!fresh) stop("Windows gives no bitmap of %ux%u for text", w, h); SelectObject(dc, fresh); if (map) DeleteObject(map); map = fresh; SetBkMode(dc, TRANSPARENT); SetTextColor(dc, 0xFFFFFF);
     }
-    RECT inside(const RECT& r) const { return { std::max(r.left, 0l), std::max(r.top, 0l), std::min(r.right, (LONG)w), std::min(r.bottom, (LONG)h) }; }
+    RECT inside(const RECT& r) const { return { std::max(r.left, (LONG)0), std::max(r.top, (LONG)0), std::min(r.right, (LONG)w), std::min(r.bottom, (LONG)h) }; }
     static u32 over(u32 under, u32 colour, u32 alpha) { u32 r = 0; for (int s = 0; s < 32; s += 8) { u32 c = s == 24 ? 255 : colour >> s & 255, u = under >> s & 255; r |= std::min(255u, (c * alpha + u * (255 - alpha) + 127) / 255) << s; } return r; }
     void box(RECT r, u32 colour, u32 alpha, int round = 0) {
         r = inside(r); int rw = r.right - r.left, rh = r.bottom - r.top; round = std::min({ round, rw / 2, rh / 2 });

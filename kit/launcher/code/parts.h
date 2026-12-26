@@ -26,6 +26,11 @@ struct CodeSide {
     u32 version, ppu_size, spu_size, program_size; const Part* parts; u32 part_count, program_count; const SpuProgram* const* spu_list; const u32* spu_of; u32 spu_count; void (*set_code)(Fn**, u32, u32);
     u32 (*spu_step)(Spu&, u8*, u32);
 };      // spu_of: how many of the SPU programs belong to each program of the game, null if it has only one
-constexpr u32 kSplitVersion = 8; constexpr u32 kFirstLibraryImport = 1000, kImportNumbers = 2048;      // below the first the imports of the program that runs, from it on those of the libraries (tools/game_file.py: FIRST_IMPORT)
+#ifdef _WIN32
+constexpr u32 kSplitVersion = 8;
+#else
+constexpr u32 kSplitVersion = 1000008;                                // the Linux half is compiled with other flags
+#endif
+constexpr u32 kFirstLibraryImport = 1000, kImportNumbers = 2048;      // below the first the imports of the program that runs, from it on those of the libraries (tools/game_file.py: FIRST_IMPORT)
 const Part& part(u32 i); u32 part_count(); u32 program_count(); const u32* spu_counts();      // for the runtime, in both ways of building it
 }

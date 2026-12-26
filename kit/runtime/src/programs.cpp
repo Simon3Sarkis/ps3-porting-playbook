@@ -70,6 +70,10 @@ static bool program_at(const u8* p, size_t bytes, size_t& whole, Program* to) { 
     if (to) { to->fragment = p[10]; memcpy(to->head, p, 32); to->text.assign(t, t + n); } return true;
 }
 void programs_in(const u8* d, size_t bytes, std::vector<Program>& to) { Program x; size_t whole; for (const u8 *p = d, *end = d + bytes; end - p >= 32; p++) { p = (const u8*)memchr(p, 'C', (size_t)(end - p)); if (!p || end - p < 32) return; if (program_at(p, (size_t)(end - p), whole, &x)) { to.push_back(x); p += whole - 1; } } }
+std::vector<std::string> archives_below(const std::vector<std::string>& folders) {
+    std::vector<std::string> r; auto look = [&](auto& self, const std::string& folder) -> void { WIN32_FIND_DATAW d; HANDLE h = FindFirstFileW(wide(folder + "/*").c_str(), &d); if (h == INVALID_HANDLE_VALUE) return; do { std::string n = narrow(d.cFileName); if (n == "." || n == "..") continue; std::string all = folder + "/" + n; if (d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) self(self, all); else if (n.size() > 6 && !_stricmp(n.c_str() + n.size() - 6, ".psarc")) r.push_back(all); } while (FindNextFileW(h, &d)); FindClose(h); };
+    for (auto& f : folders) if (!f.empty()) look(look, f); std::sort(r.begin(), r.end()); return r;
+}
 Found find_programs(const std::vector<std::string>& own, const std::vector<std::string>& folders, u32 threads, const std::function<bool(u64, u64)>& step) {
     Found r; struct Job { std::string name; u64 bytes; }; std::vector<Job> jobs; u64 total = 0;
     auto look = [&](auto& self, const std::string& folder) -> void { WIN32_FIND_DATAW d; HANDLE h = FindFirstFileW(wide(folder + "/*").c_str(), &d); if (h == INVALID_HANDLE_VALUE) return; do { std::string n = narrow(d.cFileName); if (n == "." || n == "..") continue; std::string all = folder + "/" + n; if (d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) self(self, all); else if (n.size() > 6 && !_stricmp(n.c_str() + n.size() - 6, ".psarc")) { u64 b = (u64)d.nFileSizeHigh << 32 | d.nFileSizeLow; jobs.push_back({ all, b }); total += b; } } while (FindNextFileW(h, &d)); FindClose(h); };

@@ -56,7 +56,11 @@ static void listen() {
     over = true; push();
 }
 // ---- the look
+#if __has_include("setup_colours.h")
+#include "setup_colours.h"                                             // the game's own colours, with the same names
+#else
 constexpr ImU32 kLight = 0xFFF0F7FC, kText = 0xFFD6E0E8, kDim = 0xFF98A3AE, kGood = 0xFF5CC294, kWarn = 0xFF3DADED, kBad = 0xFF5773FF, kAccent = 0xFF2A36D8, kInk = 0xEB050505;
+#endif
 enum class Dev { mouse, keys, pad }; enum class Family { xbox, playstation, nintendo };
 struct Hit { std::string id; float x0, y0, x1, y1; bool in_list; bool on; };
 struct Window {

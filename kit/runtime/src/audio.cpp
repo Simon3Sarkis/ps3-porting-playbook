@@ -8,12 +8,16 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#ifdef _WIN32
 #include <audioclient.h>
 #include <avrt.h>
 #include <initguid.h>
 #include <mmdeviceapi.h>
 #pragma comment(lib, "avrt.lib")
 #pragma comment(lib, "ole32.lib")
+#else
+#include "game_file.h"
+#endif
 
 namespace tmx::rt {
 enum : u64 { ALREADY_INIT = 0xFFFFFFFF80310701ull, NOT_INIT = 0xFFFFFFFF80310703ull, PARAM = 0xFFFFFFFF80310704ull, PORT_FULL = 0xFFFFFFFF80310705ull, ALREADY_RUN = 0xFFFFFFFF80310706ull, NOT_OPEN = 0xFFFFFFFF80310707ull,
@@ -69,7 +73,12 @@ static void period(u64 stamp) {
 // So the clock waits for a late block. The store before the device lives through short waits, longer ones leave a hole of about the delay (and the store then keeps more). When nothing comes at all (the game loads or stands still) it waits once and goes on as the console does, until a block is in time again
 // Windows too since 25 December 2026: the sound engine made to stand still for 45 to 100 ms left a hole of 42 to 85 ms each time without it. With it the hole is only as long as the engine is really late, less what is in store.
 // 70 ms: a block that comes later than the limit costs the wait AND a round of the ring (84 ms with a limit of 40). Two rounds of 22 delays: 1,080 ms of silence without it, 620 to 780 with 40, 530 to 560 with 70. No delay while every block is in time
-u32 sound_waits = [] { const char* e = getenv("TMX_SOUND_WAIT"); return e && *e ? std::min((u32)atoi(e), 100u) * 1000 : 70000u; }();
+#ifdef _WIN32
+constexpr u32 kWaits = 70000;
+#else
+constexpr u32 kWaits = 40000;                                         // Linux (Steam Deck): the store there holds 22 ms more (SoundBridge::patient)
+#endif
+u32 sound_waits = [] { const char* e = getenv("TMX_SOUND_WAIT"); return e && *e ? std::min((u32)atoi(e), 100u) * 1000 : kWaits; }();
 static bool late_block() {                                            // a port that is being served has nothing at the read index
     Guard g_; if (!ready) return false;
     for (SoundPort& p : ports) if (p.state == RUN && p.begun && !(p.attributes & SECONDARY)) { const u32* w = (const u32*)(g + p.at + p.position * SOUND_BLOCK * 4 * p.channels); const u32 n = SOUND_BLOCK * p.channels; if (w[0] == UNTOUCHED && w[n - 1] == UNTOUCHED && std::all_of(w, w + n, [](u32 x) { return x == UNTOUCHED; })) return true; } return false;
@@ -82,7 +91,11 @@ static u64 wait_for_block() {                                           // micro
     const u64 from = micros(); while (given_up = late_block(), given_up && micros() - from < sound_waits) sleep_micros(300); if (!given_up) for (int i = 0; i < 10 && half_block(); i++) sleep_micros(100);   // the rest of it
     u64 t = micros() - from; late_now = t >= 3000; Guard g_; report_.waited++; report_.waited_us += t; report_.waited_most = std::max(report_.waited_most, t); return given_up ? t : 0;
 }
+#ifdef _WIN32
 constexpr u64 kLeast = 4600;                                           // microseconds between two blocks at least. A block is 5333. Faster than its sound engine can follow (it was 2000), the clock runs into the next hole at once, and so on for seconds: 37 gaps in 2 s were counted in the port of the second game
+#else
+constexpr u64 kLeast = 2000;                                          // ... and there the clock comes back quickly after a late block
+#endif
 static DWORD WINAPI clock_main(void*) {
     SetThreadDescription(GetCurrentThread(), L"sound clock"); DWORD task = 0; AvSetMmThreadCharacteristicsW(L"Pro Audio", &task); u64 begin = micros(), last = 0;
     for (u64 n = 1;; n++) {
@@ -90,7 +103,11 @@ static DWORD WINAPI clock_main(void*) {
         u64 due = begin + n * 16000 * (100 + slow) / 300, wait = std::max(due, last + kLeast), now = micros(); if (now < wait) { sleep_micros(wait - now); now = micros(); }   // behind schedule: catch up gently
         if (now > due + 100000) { begin = now; n = 0; due = now; Guard g_; report_.late++; }   // the PC slept or stood still: go on from here
         if (now > due && n > 200) latest_clock = std::max(latest_clock, now - due);
+#ifdef _WIN32
         begin += wait_for_block(); last = micros(); period(due);          // nothing came: the beat begins anew from here, no race after time that is lost
+#else
+        wait_for_block(); last = micros(); period(due);
+#endif
     }
 }
 
@@ -129,6 +146,7 @@ void sound_matrix(u32 channels, u32 mask, float gain[][SOUND_CHANNELS]) {
     for (u32 side = 0; side < 2; side++) { bool s = place[SL + side] >= 0, b = place[BL + side] >= 0; float l = side ? 0 : HALF, r = side ? HALF : 0; if (!s && !b) { front(4 + side, l, r); front(6 + side, l, r); } else { add(s ? SL + side : BL + side, 4 + side, 1); add(b ? BL + side : SL + side, 6 + side, s && b ? 1 : HALF); } }
 }
 
+#ifdef _WIN32
 // ---- the PC's sound device: WASAPI, shared, woken by its events
 template <class T> struct Com { T* p = nullptr; ~Com() { if (p) p->Release(); } T* operator->() const { return p; } T** operator&() { return &p; } operator bool() const { return p; } };
 static bool open_device(Com<IMMDeviceEnumerator>& all, Com<IAudioClient>& client, WAVEFORMATEXTENSIBLE& f) {   // f: the device's format as 32-bit float
@@ -136,6 +154,7 @@ static bool open_device(Com<IMMDeviceEnumerator>& all, Com<IAudioClient>& client
     WAVEFORMATEX* w = nullptr; if (FAILED(client->GetMixFormat(&w))) return false; f = {}; f.Format = *w; f.Format.cbSize = 22; if (w->wFormatTag == WAVE_FORMAT_EXTENSIBLE) f.dwChannelMask = ((WAVEFORMATEXTENSIBLE*)w)->dwChannelMask; CoTaskMemFree(w); if (!f.Format.nChannels || f.Format.nChannels > 32) return false;
     f.Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE; f.Format.wBitsPerSample = f.Samples.wValidBitsPerSample = 32; f.Format.nBlockAlign = (WORD)(f.Format.nChannels * 4); f.SubFormat = { 3, 0, 0x10, { 0x80, 0, 0, 0xAA, 0, 0x38, 0x9B, 0x71 } }; return true;   // KSDATAFORMAT_SUBTYPE_IEEE_FLOAT
 }
+#endif
 std::atomic<bool> sound_quiet, sound_paused; static std::atomic<bool> sound_off, late_test; static float loud = 1;                  // sound_quiet: the program is about to end: fades out within 20 ms
 // The last way of the sound, the same for every device: from the console's eight channels to the speakers there are, night mode, the volume. Night mode off: not a bit is different
 static std::atomic<bool> night_on = [] { const char* e = getenv("TMX_NIGHT_MODE"); return e && *e == '1'; }(); void sound_night(bool on) { if (night_on.exchange(on) != on) log("sound: night mode %s", on ? "on" : "off"); }
@@ -147,6 +166,7 @@ static void speak(const float* in, float* out, u32 frames, u32 n, const float (*
     static NightMode night; float* const first = out; for (u32 i = 0; i < frames; i++, in += SOUND_CHANNELS) for (u32 c = 0; c < n; c++) { float x = 0; for (u32 k = 0; k < SOUND_CHANNELS; k++) x += in[k] * gain[c][k]; *out++ = x; }
     night.process(first, frames, n, night_on); out = first; for (u32 i = 0; i < frames; i++, loud = std::clamp(loud + (sound_quiet || sound_paused || sound_off || late_test ? -1.0f : 1.0f) / 960, 0.0f, 1.0f)) for (u32 c = 0; c < n; c++, out++) *out = std::clamp(*out * loud, -1.0f, 1.0f); if (click >= 0 && !sound_quiet && !sound_off) shutter(first, frames, n);
 }
+#ifdef _WIN32
 static bool play(Com<IMMDeviceEnumerator>& all, HANDLE changed) {      // until the device goes away or another one is to be used. false: it never played
     struct Tell { bool ok = false; ~Tell() { if (!ok) sound_device_failed(); } } tell_;      // every way out before it plays
     Com<IAudioClient> client; WAVEFORMATEXTENSIBLE f; if (!open_device(all, client, f)) return false; u32 rate = f.Format.nSamplesPerSec, n = f.Format.nChannels; f.Format.nSamplesPerSec = SOUND_RATE; f.Format.nAvgBytesPerSec = SOUND_RATE * f.Format.nBlockAlign;
@@ -180,16 +200,24 @@ static DWORD WINAPI output_main(void*) {
     if (!all && FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator), (void**)&all))) { log("sound: Windows has no sound service, the game stays silent"); return 0; } const HANDLE changed = sound_device_news(all.p);
     for (;;) { if (play(all, changed)) Sleep(10); else if (!sound_device_try_now()) WaitForSingleObject(changed, 1000); }   // without a device: try again when one appears, at the latest after a second
 }
+#else
+#include "../linux/sound_device.inl"
+#endif
 static std::atomic<bool> output_there;
 void sound_set(bool on) {                                             // [sound] on while the game runs. Off: silent, the device stays open. On after a silent start: now the device is opened
     SetEnvironmentVariableA("TMX_SOUND", on ? "1" : "0"); sound_off = !on; log("sound: %s", on ? "on" : "off"); { Guard g_; if (!on || !ready || output_there.exchange(true)) return; output_on = true; }
     late_test = GetEnvironmentVariableA("TMX_HIDDEN_WINDOW", nullptr, 0) != 0; if (late_test) loud = 0; if (HANDLE t = CreateThread(nullptr, 0, output_main, nullptr, 0, nullptr)) CloseHandle(t);       // a test in a hidden window is never heard
 }
 static bool wanted() { char b[8]; return !(GetEnvironmentVariableA("TMX_SOUND", b, sizeof b) == 1 && *b == '0'); }
+#ifndef _WIN32
+u32 sound_channels() { static const u32 count = [] { u32 n = wanted() ? device_channels() : 0; return n >= 8 ? 8u : n >= 6 ? 6u : 2u; }(); return count; }
+#else
 u32 sound_channels() {
     static const u32 count = [] { u32 n = 0; if (!wanted()) return 2u; HANDLE t = CreateThread(nullptr, 0, [](void* p) -> DWORD { if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return 0; { Com<IMMDeviceEnumerator> all; Com<IAudioClient> client; WAVEFORMATEXTENSIBLE f; if (sound_devices_made_up) all.p = sound_devices_made_up(); else CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator), (void**)&all); if (open_device(all, client, f)) *(u32*)p = f.Format.nChannels; } CoUninitialize(); return 0; }, &n, 0, nullptr);
         if (t) { WaitForSingleObject(t, INFINITE); CloseHandle(t); } return n >= 8 ? 8u : n >= 6 ? 6u : 2u; }(); return count;   // on a thread of its own, because the caller's use of COM is not ours to set
 }
+#endif
+SoundHeard sound_heard(bool at_end) { if (at_end) return { bridge.dry, report_.late, report_.waited_us }; Guard g_; return { bridge.dry, report_.late, report_.waited_us }; }      // at_end: from the last words, where the failing thread may hold this lock; plain numbers, one of them may be a moment old
 SoundReport sound_report() { Guard g_; SoundReport r = report_; r.dry = bridge.dry; r.spilled = bridge.spilled; r.level = bridge.level; return r; }
 
 // ---- the library

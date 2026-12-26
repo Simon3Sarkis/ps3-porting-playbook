@@ -131,6 +131,7 @@ Without this section the runtime reads the disc's `PARAM.SFO` and tells the game
 | Name | How often | What it is for |
 |---|---|---|
 | `states` | 0..1 | list of pipelines, made by `tools/shader_states.py` |
+| `places` | 0..1 | where card programs lie that have no head (`CGB`) in the game's archives, made by `tools/program_places.py`. File names and numbers only. With it the setup finds them in seconds; without it only the decrypted programs of the game are searched, and the rest is met in play |
 
 #### [spu]
 
@@ -207,6 +208,7 @@ Pictures:
 | `card_stop` | the card is idle and is about to be given back, on the thread that ends the renderer: "graphics" | |
 | `scaled_copy` | before every scaled copy of the graphics chip, on "graphics" | true: the game has done the copy itself |
 | `flat` | every draw, on "graphics" | the part of the width it takes and where it begins (0 to 1), for signs in a picture wider than 16:9; `alone`: it is a film or the like, what is beside it becomes black. Without it, or with 1 and 0, nothing changes |
+| `standard` | when the first `user/settings.ini` is written, for every setting of the kit's table | the value that this game wants there; nullptr, or one that the setting does not take: the kit's |
 | `option` | a setting of `[picture]` that the kit does not know was changed while the game runs. On any thread: a menu, "graphics" in tests | false: there is no such option or value |
 
 Players. A port is a controller of the console, 0 to 6:
@@ -219,6 +221,7 @@ Players. A port is a controller of the console, 0 to 6:
 | `in_match` | at every picture on "graphics" until it was true once, and on the window's thread when the player closes the window | true: something is lost by leaving. Then the player is asked |
 | `players` | from the thread of the devices, before every look at the controllers | the ports that have a player of this PC in the game now, a bit for each; 0: not known. Two controllers that both have a player are never taken for one |
 | `triggers` | from the thread of the devices, about a hundred times a second while the option `adaptive_triggers` is on | what lies in the triggers of this player now (`input::Feels`), for a DualSense |
+| `happens` | from the thread of the devices, about a hundred times a second while the option `haptics` is on full | what is happening to this player now (`input::Happens`, haptics.h): engine, ground, turbo from 0 to 1, and counters of shots and blows that only grow. Without it "Full" is as "Vibration" |
 | `in_play` | from a thread of `pause_self.cpp`, every 10 ms while the window is behind or the controller is gone | only together. `in_play`: one player of this PC is in the middle of the game and its clock runs; `paused`: the game's own pause is on. Then the game stands still while a reason lasts. Without them START is pressed once, if `where` says that somebody plays |
 | `paused` | the same | see `in_play` |
 

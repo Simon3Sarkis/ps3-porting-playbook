@@ -2,6 +2,7 @@
 // watch() is called once per block (187.5 a second) by the thread of the sound clock and by nobody else. Nothing here waits for anything.
 // Only the beat of the pictures (rate.cpp) moves the rate: rate_wish() hands it a wish that ends by itself.
 #include "sound_watch.h"
+#include "sound.h"
 #include <algorithm>
 #include "game.h"
 namespace tmx::rt::sound {
@@ -18,11 +19,15 @@ void Part::add(const Second& s) { seconds++; pictures += s.pictures; if (s.pictu
 std::string Part::text(const char* what) const {
     char b[300]; double n = std::max(1u, seconds);
     snprintf(b, sizeof b, "sound, %s of %.0f:%02.0f min: %u holes, %u of %u blocks missing (%.2f %%), the longest %.0f ms; its engine %.0f %% busy, at most %.0f %%; %.0f pictures a second, the slowest %.0f",
-        what, floor(seconds / 60.), fmod(seconds, 60.), holes, missing, blocks, blocks ? 100. * missing / blocks : 0, longest * 16 / 3., busy / n, most, pictures / n, least < 1e8 ? least : 0); std::string s = b; if (braked) s += "; the pictures gave way for " + std::to_string(braked) + " s"; return s;
+        what, floor(seconds / 60.), fmod(seconds, 60.), holes, missing, blocks, blocks ? 100. * missing / blocks : 0, longest * 16 / 3., busy / n, most, pictures / n, least < 1e8 ? least : 0); std::string s = b;
+    if (broke || behind) { snprintf(b, sizeof b, "; HEARD: it broke off %llu times and fell behind %llu times (%.1f s), because it comes late: fewer pictures a second or a smaller resolution leave it more of the processor", (unsigned long long)broke, (unsigned long long)behind, behind / 10.); s += b; }
+    else if (waited_ms >= 1000) { snprintf(b, sizeof b, "; nothing of it was heard, but it came late for %.1f s in all", waited_ms / 1000.); s += b; }
+    if (braked) s += "; the pictures gave way for " + std::to_string(braked) + " s"; return s;
 }
 static Part part; static Brake brake; static bool playing; static u32 in_second, holes_now, gap; static const u32 KEEP = 180;
-static void say(const char* what) { if (part.seconds >= 5 && (playing || part.holes)) log("%s", part.text(what).c_str()); part = {}; }
-void last() { say(playing ? "the end of a match" : "the menus"); }      // when the program ends
+static SoundHeard before;                                               // at the beginning of this part
+static void say(const char* what, bool at_end = false) { const SoundHeard h = sound_heard(at_end); part.broke = h.broke - before.broke; part.behind = h.behind - before.behind; part.waited_ms = (h.waited_us - before.waited_us) / 1000; before = h; if (part.seconds >= 5 && (playing || part.holes || part.behind)) log("%s", part.text(what).c_str()); part = {}; }
+void last() { say(playing ? "the end of a match" : "the menus", true); }      // when the program ends
 void watch(bool missed, bool late) {
     static const bool first = [] { const char* e = getenv("TMX_SOUND_FIRST"); return !(e && *e == '0'); }(); part.blocks++;
     if (missed) { part.missing++; if (!gap++) { part.holes++; holes_now++; } part.longest = std::max(part.longest, gap); } else gap = 0; if (late && !missed) holes_now++;   // nothing is missing, but the clock had to wait for it: for the pictures that is the same sign

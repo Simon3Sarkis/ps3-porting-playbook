@@ -1,5 +1,7 @@
 // The middle of the input layer: which device belongs to which player, what the game sees at each look, and which pictures belong on the screen. The devices themselves are in input_devices.cpp.
 #include "input_inner.h"
+#include "input_haptics.h"
+#include <atomic>
 #include <cstdarg>
 
 namespace tmx::input {
@@ -101,7 +103,7 @@ uint32_t pictures_changed() {
     static uint32_t last_seen; static uint8_t last[PORTS * 2 + 1]; uint8_t is[PORTS * 2 + 1]{}; for (uint32_t p = 0; p < PLAYERS; p++) { is[p * 2] = (uint8_t)where_of(p); is[p * 2 + 1] = (uint8_t)scheme_of(p); } is[PORTS * 2] = (uint8_t)(host.first_port ? host.first_port() : 0);
     Lock l; late(now()); if (memcmp(is, last, sizeof is)) { memcpy(last, is, sizeof is); changes++; } if (config_version != last_seen) { last_seen = config_version; changes++; } return changes;
 }
-static double pointing_at = -10, clicks_at = -10; static uint32_t left_clicks; void pointing(bool clicks) { Lock l; pointing_at = now(); if (clicks) clicks_at = pointing_at; } uint32_t clicks_seen() { Lock l; return left_clicks; }
+static double pointing_at = -10, clicks_at = -10; static std::atomic<bool> menus_point; static uint32_t left_clicks; void menus_point_everywhere(bool on) { menus_point = on; }      /* no lock: a game may say it while it is asked where its players are, and that is asked with the lock held, too */ void pointing(bool clicks) { Lock l; pointing_at = now(); if (clicks) clicks_at = pointing_at; } uint32_t clicks_seen() { Lock l; return left_clicks; }
 bool uses_mouse() { if (paused_by_us) return false; uint32_t p; { Lock l; if (config.keyboard_port < 0 || shown_port[config.keyboard_port] != -1) return false; p = (uint32_t)config.keyboard_port; } Where w = where_of(p); return w != IN_MENU && (w != IN_CAR || config.mouse_car); }
 
 // ---- the game's schemes. What an action presses; two entries = both together
@@ -136,7 +138,7 @@ static bool active(Target t, Where w) { return t < (int)INPUTS || (w == IN_MENU)
 
 // What goes on over several looks, for each port
 struct Player {
-    bool turbo_was, back_was; int turbo_step; float steer; double looked_at; float mouse_x, mouse_y; int menu_x, menu_y, menu_way, menu_wait; int dash; bool dash_was; int wheel_gap;
+    bool turbo_was, back_was; int turbo_step; float steer; double looked_at; float mouse_x, mouse_y; float menu_x, menu_y; double menu_at; int menu_way, menu_wait; int dash; bool dash_was; int wheel_gap;
 };
 static bool photo_was[PORTS], photo_asked; static struct { bool taps[CODES_KEYS]; int dx, dy, wheel, x, y; } spied;      // hands()
 static Player players[PORTS]; static double aim_taken; static int keys_menu = -1, keys_were = -1;                            // the keys at the last look: in a menu, and at which place
@@ -191,9 +193,9 @@ void read(uint32_t port, Pad& o) {
             me.mouse_x = std::clamp(me.mouse_x - x, -3.f, 3.f); me.mouse_y = std::clamp(me.mouse_y - y, -3.f, 3.f); ax = 0; if (w == IN_CAR) y = 0;
         } else if (w == IN_SHOT || (w == IN_CAR && config.mouse_car)) { const bool wheel = w == IN_SHOT || config.mouse_car == 2;
             bool still = !keys.dx && !keys.dy; me.mouse_x = std::clamp(me.mouse_x + dx / 400, -1.f, 1.f); if (still) { me.mouse_x -= std::copysign(std::min(std::fabs(me.mouse_x), (float)dt * (wheel ? 4 : 2)), me.mouse_x); } x = std::fabs(me.mouse_x) < 0.08f ? 0 : me.mouse_x; ax = wheel ? 2 : 0; me.mouse_y = 0;
-        } else if (w == IN_MENU && config.mouse_menu && t - pointing_at > 0.25) {
-            me.mouse_x = me.mouse_y = 0; me.menu_x += (int)dx; me.menu_y += (int)dy; const int step = 90; if (me.menu_wait) me.menu_wait--;
-            if (!me.menu_wait) { me.menu_way = 0; int mx = std::abs(me.menu_x), my = std::abs(me.menu_y); if (std::max(mx, my) >= step) { me.menu_way = my >= mx ? (me.menu_y < 0 ? UP : DOWN) : (me.menu_x < 0 ? LEFT : RIGHT); me.menu_x = me.menu_y = 0; me.menu_wait = 4; } } if (me.menu_wait > 2) press(me.menu_way, 255);
+        } else if (w == IN_MENU && config.mouse_menu && !menus_point && t - pointing_at > 0.25) {
+            me.mouse_x = me.mouse_y = 0; const float stays = (float)std::exp((me.menu_at - t) / 0.2); me.menu_at = t; me.menu_x = me.menu_x * stays + dx; me.menu_y = me.menu_y * stays + dy; const float step = 90;      /* a swipe is one move: what trembles or creeps never adds up to a step */ if (me.menu_wait) me.menu_wait--;
+            if (!me.menu_wait) { me.menu_way = 0; const float mx = std::fabs(me.menu_x), my = std::fabs(me.menu_y); if (std::max(mx, my) >= step) { me.menu_way = my >= mx ? (me.menu_y < 0 ? UP : DOWN) : (me.menu_x < 0 ? LEFT : RIGHT); me.menu_x = me.menu_y = 0; me.menu_wait = 4; } } if (me.menu_wait > 2) press(me.menu_way, 255);
         } else me.mouse_x = me.mouse_y = 0;
         auto lean = [&](int minus, float v) { if (v == 0) return; int b = std::abs(stick_byte(v) * 2 - 255); uint8_t& c = way[v < 0 ? minus : minus + 1]; c = std::max(c, (uint8_t)std::min(b, 255)); };
         if (ax == 0) { lean(RX_MINUS, x); lean(RY_MINUS, y); } else if (ax == 2) lean(LX_MINUS, x);
@@ -231,7 +233,7 @@ void look(Pad& o, bool with_keys) {
     if (front && with_keys) for (int t = T_MENU_UP; t <= T_MENU_SELECT; t++) for (int c : config.key[t]) if (c < CODES_KEYS && keys.down[c]) o.press[presses((Target)t, IN_MENU, CLASSIC).a] = 255;
     for (int i = 0; i < 4; i++) o.stick[i] = (uint8_t)std::clamp((int)std::lround(127.5f + x[i] * 127.5f), 0, 255);
 }
-void rumble(uint32_t port, uint8_t small, uint8_t large) { { Lock l; Slot* s = pad_at(port); if (!s || ((s->small != 0) == (small != 0) && s->large == large)) return; s->small = small ? 1 : 0; s->large = large; s->fresh = true; } devices_wake(); }
+void rumble(uint32_t port, uint8_t small, uint8_t large) { if (port == 0) line_motors = small << 8 | large; { Lock l; Slot* s = pad_at(port); if (!s || ((s->small != 0) == (small != 0) && s->large == large)) return; s->small = small ? 1 : 0; s->large = large; s->fresh = true; } devices_wake(); }
 void light(uint32_t port, uint32_t rgb) { Lock l; if (Slot* s = pad_at(port)) if (s->rgb != rgb) { s->rgb = rgb; s->fresh = true; } }
 bool works_behind() { Lock l; return config.background; }
 void pause(bool on) { Lock l; paused_by_us = on; }

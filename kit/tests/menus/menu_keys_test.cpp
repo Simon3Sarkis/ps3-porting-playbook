@@ -9,7 +9,8 @@ static int bad, all;
 static std::atomic<int> where_[PORTS], first_{ -1 }; static std::atomic<uint32_t> menu_{ 0x7F };
 template <class F> static bool soon(F f, int ms = 3000) { for (int i = 0; i < ms / 2; i++) { if (f()) return true; Sleep(2); } return f(); }
 static int port_of(uint32_t id) { for (auto& d : devices()) if (d.id == id) return d.port; return -9; }
-static uint32_t plug(Kind k) { uint32_t id = pretend(k); CHECK(id); CHECK(soon([&] { return port_of(id) != -9; })); return id; } static void unplug(uint32_t id) { pretend_gone(id); CHECK(soon([&] { return port_of(id) == -9; })); }
+constexpr int PLUGGED = 150;     // a button counts after it was up once, and "up" says nothing in the first 0.1 s after the controller came (input_devices.cpp, take): what is held while it arrives must do nothing
+static uint32_t plug(Kind k) { uint32_t id = pretend(k); CHECK(id); CHECK(soon([&] { return port_of(id) != -9; })); Sleep(PLUGGED); return id; } static void unplug(uint32_t id) { pretend_gone(id); CHECK(soon([&] { return port_of(id) == -9; })); }
 struct Seen { int buttons[PORTS]; bool sticks[PORTS]; };
 static Seen frame() { uint32_t m = connected(); Seen s{}; for (uint32_t p = 0; p < PORTS; p++) if (m >> p & 1) { Pad x; read(p, x); for (int i = 0; i < 16; i++) if (x.press[i]) s.buttons[p] |= 1 << i; for (auto v : x.stick) s.sticks[p] |= v < 100 || v > 156; } return s; }      // one picture of the game: it only looks at what is connected
 static int count(const Seen& s, Input i) { int n = 0; for (int b : s.buttons) n += b >> i & 1; return n; }

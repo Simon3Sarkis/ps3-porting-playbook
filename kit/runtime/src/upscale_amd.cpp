@@ -11,7 +11,7 @@
 #pragma clang diagnostic ignored "-Wmissing-field-initializers"          // the makers' structures begin with their type, the rest is zero
 #pragma clang diagnostic ignored "-Wsign-compare"
 namespace tmx::rt::gpu::upscale {
-using u64 = uint64_t;
+using u64 = unsigned long long;
 struct Calls { u32 (*create)(void**, void*); u32 (*destroy)(void**); u32 (*query)(void**, void*); u32 (*dispatch)(void**, const void*); };
 static const Calls kOwn{ fsr3_create, fsr3_destroy, fsr3_query, fsr3_dispatch };
 static HMODULE library; static PfnFfxCreateContext create_; static PfnFfxDestroyContext destroy_; static PfnFfxQuery query_; static PfnFfxDispatch dispatch_; static u64 version4;      // AMD's number for the FSR 4 that suits this card

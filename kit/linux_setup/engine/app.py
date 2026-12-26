@@ -113,7 +113,7 @@ def text(a):
         lacks = s.lacks()
         if lacks: print(json.dumps(say_lines(s.found, s), ensure_ascii=False, indent=1)); print('missing:', ', '.join(lacks)); return 3
         to = s.to_chosen = s.to(); log.to = to; D.remember(to)
-        if w := desk.usable(to): raise build.No(w)
+        if w := desk.usable(to) or ('' if launcher else desk.others_things(to)): raise build.No(w)
         if D.running(): raise build.No(_('{GAME} is running. Close it first.'))
         log.open(to); log(about_device()[0]); t = time.time(); s.install(tell, stop, int(after('--jobs', 0)) or None).run(); log(f'installed in {time.time() - t:.0f} s')
         if has('--no-steam') or launcher: D.write_entry(to)

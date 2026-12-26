@@ -32,6 +32,7 @@
 "{w} is not what this port was made from. Check that your copy of the disc and of the update are as they were made.": "{w} no es aquello a partir de lo que se hizo esta versión. Comprueba que tus copias del disco y de la actualización estén intactas.",
 "A file of the game is damaged: {f}. Repair needs your copy of the game: put it into the folder and look again.": "Un archivo del juego está dañado: {f}. Para reparar hace falta tu copia del juego: ponla en la carpeta y busca otra vez.",
 "This is a file, not a folder.": "Esto es un archivo, no una carpeta.",
+"This folder has other files in it. Choose an empty or a new one.": "Esta carpeta contiene otros archivos. Elige una vacía o nueva.",
 "This folder cannot be written to.": "No se puede escribir en esta carpeta.",
 "Programs cannot be started from this drive ({k}). Use the device itself, or an SD card that the Steam Deck has formatted.": "Desde esta unidad no se pueden iniciar programas ({k}). Usa el propio dispositivo o una tarjeta SD formateada por la Steam Deck.",
 "To have it in Steam: menu \"Games\", \"Add a Non-Steam Game to My Library\", choose {GAME}, or \"Browse\" and this file: {p}": "Para tenerlo en Steam: menú «Juegos», «Añadir un juego que no es de Steam a mi biblioteca», elige {GAME}, o «Explorar» y este archivo: {p}",

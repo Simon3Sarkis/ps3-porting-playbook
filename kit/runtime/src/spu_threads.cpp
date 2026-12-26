@@ -6,6 +6,7 @@
 //   A conditional store writes only the 16-byte parts it changes, each at once, and never undoes a plain store that lands meanwhile.
 // - A raw SPU is a SpuThread without a group: the PPU works it by hand, through registers. Its local store is guest memory at E0000000 + number * 100000, see "raw SPUs" below.
 // - A waiting SPU looks for a moment, rests for a while (waits.h), then sleeps on `poke`. Conditional stores and transfers into the line wake it; a plain PPU store is seen within 1 ms.
+#include <map>
 #include <array>
 #include <tmx/spu.h>
 #include "game.h"
@@ -79,11 +80,17 @@ u64 sound::engine_idle() {                                            // SPU5 is
 void line_changed(u32 ea, u32 size) {                                 // called after a store when line_sleepers is not 0
     for (u32 i = 0, n = made_count; i < n; i++) if (SpuThread* t = made[i]) { u32 l = t->sleeps_on; if (l != ~0u && l + 128 > ea && l < ea + size) poke(*t); }
 }
-// Who sleeps on a line says so first and looks at the line once more then; who writes must have written before looking for sleepers. The fence for that stands here, 10 ns for a transfer. At the sleeper FlushProcessWriteBuffers, which interrupts every core of the PC each time, stays until the fences alone have been reviewed: TMX_FLUSH=0 leaves it out (no difference in speed was measured)
 static const bool flush_way = [] { const char* e = getenv("TMX_FLUSH"); return !e || *e != '0'; }();
+static bool same_line(const u8* a, const u8* b) { __m256i x = _mm256_setzero_si256(); for (u32 i = 0; i < 128; i += 32) x = _mm256_or_si256(x, _mm256_xor_si256(_mm256_loadu_si256((const __m256i*)(a + i)), _mm256_loadu_si256((const __m256i*)(b + i)))); return _mm256_testz_si256(x, x); }
+// Sony's libraries put work up with plain stores (cellSpursReadyCountStore: one byte), which nobody sees but the processor of the console. An SPU that slept noticed them when its time was over, a millisecond late:
+// in one game 20,000 times in half a minute, and the main thread stood still meanwhile. So import_call looks after each call of such a library. TMX_LINES=0: not
+void lines_looked_at() {
+    static const bool off = [] { const char* e = getenv("TMX_LINES"); return e && *e == '0'; }(); if (off) return; if (!flush_way) _mm_mfence();
+    for (u32 i = 0, n = made_count; i < n; i++) if (SpuThread* t = made[i]) { const u32 l = t->sleeps_on; if (l != ~0u && !same_line(g + l, t->kept)) poke(*t); }
+}
+// Who sleeps on a line says so first and looks at the line once more then; who writes must have written before looking for sleepers. The fence for that stands here, 10 ns for a transfer. At the sleeper FlushProcessWriteBuffers, which interrupts every core of the PC each time, stays until the fences alone have been reviewed: TMX_FLUSH=0 leaves it out (no difference in speed was measured)
 TM_INLINE void changed(u32 ea, u32 size) { if (!flush_way) _mm_mfence(); if (line_sleepers.load(std::memory_order_relaxed)) line_changed(ea, size); }
 TM_INLINE void copy_line(u8* to, const u8* from) { for (u32 i = 0; i < 128; i += 16) _mm_store_si128((V*)(to + i), _mm_load_si128((const V*)(from + i))); }
-static bool same_line(const u8* a, const u8* b) { __m256i x = _mm256_setzero_si256(); for (u32 i = 0; i < 128; i += 32) x = _mm256_or_si256(x, _mm256_xor_si256(_mm256_loadu_si256((const __m256i*)(a + i)), _mm256_loadu_si256((const __m256i*)(b + i)))); return _mm256_testz_si256(x, x); }
 static u32 read_line(u32 ea, u8* to) { for (;;) { u32 v = line_read(ea); copy_line(to, g + ea); _ReadWriteBarrier(); if (*(volatile u32*)&line_version(ea) == v) return v; } }
 static bool line_lost(SpuThread& t) { return *(volatile u32*)&line_version(t.line) != t.version || !same_line(g + t.line, t.kept); }
 static bool put_conditional(SpuThread& t, u32 ea, const u8* from) {
@@ -267,16 +274,27 @@ void spu_sleep(SpuThread& t, LONG seen, bool on_line, u64 us) {       // until p
     if (on_line) { t.sleeps_on = ~0u; line_sleepers--; }
 }
 static const u64 patience = [] { const char* e = getenv("TMX_PATIENCE"); return e ? strtoull(e, nullptr, 10) : processors() >= 16 ? 200ull : 20ull; }();            // microseconds to rest before sleeping: a resting thread keeps its processor, and with few of them that may be the one the awaited thread needs
+// For a fault hunt: TMX_UNRUNG=1 names the words of main memory that changed under a sleeping SPU without anybody poking it (a plain store of a game's thread): it notices them only when its time is over, up to a millisecond late
+static const bool unrung = getenv("TMX_UNRUNG") != nullptr;
+static void unrung_news(SpuThread& t, u32 line, u64 slept) {
+    static SRWLOCK lock = SRWLOCK_INIT; static std::map<u32, std::array<u64, 3>> seen; static u64 n; AcquireSRWLockExclusive(&lock);
+    for (u32 i = 0; i < 128; i += 4) if (memcmp(g + line + i, t.kept + i, 4)) { auto& x = seen[line + i]; if (!x[0]++) log("UNRUNG: %s slept on %X, and %08X became %08X at %X (waits at %X)", t.name, line, (u32)ld32(t.kept + i), (u32)ld32(g + line + i), line + i, t.c.at); x[1] += slept; x[2] = std::max(x[2], slept); }
+    if (++n % 1000 == 0) for (auto& [a, x] : seen) log("UNRUNG %X: %llu times, the sleep was %.0f us long on average, at most %llu", a, x[0], (double)x[1] / x[0], x[2]);
+    ReleaseSRWLockExclusive(&lock);
+}
+// A thread of the game often stands and waits for the answer of a raw SPU, and that answer takes 5 microseconds. Stepping aside while it rested, the raw SPU had to queue for a processor in 4 % of the questions, 46 microseconds each, a third of all that waiting. TMX_RAW_STAYS=0: it steps aside like the others
+static const bool raw_stays = [] { const char* e = getenv("TMX_RAW_STAYS"); return !(e && *e == '0'); }();
 template <class F> static void wait_until(SpuThread& t, const char* what, bool line, bool dec, F ready) {   // ready() is asked by this thread only
     for (int i = 0; i < 40; i++) { if (ready()) return; for (int k = 0; k < 8; k++) _mm_pause(); }
     Idle rests(t); if (counted) handover.rests++; t.doing = what; {                                                 // others poke this thread from here on; a store that just misses that is seen at the next look
         struct On { SpuThread& t; bool on; On(SpuThread& x, bool y) : t(x), on(y) { if (on) { t.sleeps_on = t.line; line_sleepers++; } } ~On() { if (on) { t.sleeps_on = ~0u; line_sleepers--; } } } on(t, line && t.reserved);
-        if (rest_until(&t.poke, patience, [&] { return t.dying.load(std::memory_order_relaxed) || ready(); }) && !t.dying) { t.doing = nullptr; return; }
+        if (rest_until(&t.poke, patience, [&] { return t.dying.load(std::memory_order_relaxed) || ready(); }, !(t.raw && raw_stays)) && !t.dying) { t.doing = nullptr; return; }
     }
     for (;;) {
         die_if_told(t); LONG seen = t.poke; if (ready()) break; u64 us = 0; if (line && t.reserved) us = 1000;
         if (dec && t.dec_armed) { s32 left = (s32)decrementer(t); u64 d = left <= 0 ? 1 : (u64)left * 10 / 798 + 1; if (d < 1500) { rest_until(&t.poke, d, [&] { return t.poke != seen || t.dying; }); continue; } d -= 1000; us = us ? std::min(us, d) : d; }
-        if (t.poke == seen) spu_sleep(t, seen, line && t.reserved, us);
+        const u64 from = unrung ? micros() : 0; if (t.poke == seen) spu_sleep(t, seen, line && t.reserved, us);
+        if (unrung && line && t.reserved && t.poke == seen && !same_line(g + t.line, t.kept)) unrung_news(t, t.line, micros() - from);
     }
     t.doing = nullptr;
 }
@@ -574,6 +592,10 @@ void spu_write_channel(Spu& c, u8*, u32 k, u32 x) {
 }
 // The game's own code on an SPU has given up (an assertion of its authors). Why is in its memory, and that is gone with the program: 256 KB of local store, then the 128 registers as the PC keeps them
 bool rt::spu_keep(const void* store, const void* registers, const char* path) { FILE* o = fopen(path, "wb"); if (!o) return false; bool all = fwrite(store, 1, LS, o) == LS && fwrite(registers, 16, 128, o) == 128; return !fclose(o) && all; }
+void rt::spu_moved_near(u32 from, u32 to) {                                // the log, before a stop: which of the last transfers of every SPU touched this memory, and how long ago
+    const u32 now = (u32)(__rdtsc() >> 12); for (u32 i = 0; i < made_count && i < 64; i++) if (const SpuThread* t = made[i]) { const u32 n = t->sent_count; for (u32 k = n > 256 ? n - 256 : 0; k < n; k++) { const auto& x = t->sent[k & 255]; const bool list = (x.op & 0xF4) == 0x24 || (x.op & 0xF4) == 0x44;
+        if (!list && (x.ea >= to || x.ea + x.size <= from)) continue; log("  %08X %s: %u of %u: op %02X at %05X, link %05X, local %05X, memory %08X, %X bytes, tag %u, %u steps ago%s", t->id, t->name, k, n, x.op, x.pc, x.link, x.lsa, x.ea, x.size, x.tag, now - x.when, list ? " (a list)" : ""); } }
+}
 static void keep_beside_log(const SpuThread& t) { static std::atomic<bool> once; const char* l = getenv("TMX_LOG"); if (!l || once.exchange(true)) return; std::string p = std::string(l) + ".spu.bin"; bool kept = spu_keep(t.ls, t.c.r, p.c_str()); if (FILE* o = kept ? fopen(p.c_str(), "ab") : nullptr) { const u32 x[] = { t.mfc.lsa, t.mfc.eah, t.mfc.eal, t.mfc.size, t.mfc.tag, 0, t.c.at, t.sent_count }; fwrite(x, 4, 8, o); const u32 now = (u32)(__rdtsc() >> 12); const u64 ms = micros() / 1000; for (auto e : t.sent) { e.when = e.op ? (u32)(ms - (u64)((now - e.when) * 4096.0 / ticks_per_micro / 1000)) : 0; fwrite(&e, sizeof e, 1, o); } fclose(o); } if (kept) log("%s: its memory is in %s. Parts of the game are in that file: please never pass it on", t.name, p.c_str()); }
 u32 spu_stop(Spu& c, u8*, u32 signal, u32 next) {
     SpuThread& t = *(SpuThread*)c.thread;

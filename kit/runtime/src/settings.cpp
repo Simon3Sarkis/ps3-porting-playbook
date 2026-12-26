@@ -1,5 +1,6 @@
 // user/settings.ini: the player's settings, read once at the start. Settings in the environment (TMX_...) win over it, so automatic runs do not depend on it. A missing file is made with the defaults and explanations.
 #ifndef TMX_SETTINGS_RULE_ONLY                                        // the menus and the setup take in the table and fits() from here (launcher/src/options.cpp): one table, one rule
+#include "game.h"
 #include "game_file.h"
 #include "rt.h"
 #include "input.h"
@@ -63,9 +64,10 @@ static const Setting kSettings[] = {
 static std::string lower(std::string s) { for (char& x : s) if (x >= 'A' && x <= 'Z') x += 32; return s; }
 static std::string trim(const std::string& s) { size_t a = s.find_first_not_of(" \t\r"), b = s.find_last_not_of(" \t\r"); return a == s.npos ? "" : s.substr(a, b - a + 1); }
 #ifndef TMX_SETTINGS_RULE_ONLY
+static bool fits(const Setting& s, const std::string& v);
 static std::string defaults() {
     std::string o = "; " + game_file().title + ": the settings of this PC version, read when the game starts. Everything behind ; is explanation.\n; Without this file the game makes a new one with the settings it came with.\n", part;
-    for (auto& s : kSettings) { if (part != s.part) o += "\n[" + (part = s.part) + "]\n"; std::string l = std::string(s.name) + " = " + s.otherwise; l.resize(std::max<size_t>(l.size() + 1, 28), ' '); o += l + "; " + s.text + "\n"; }
+    for (auto& s : kSettings) { if (part != s.part) o += "\n[" + (part = s.part) + "]\n"; const char* own = game.standard ? game.standard(s.part, s.name) : nullptr; std::string l = std::string(s.name) + " = " + (own && fits(s, own) ? own : s.otherwise); l.resize(std::max<size_t>(l.size() + 1, 28), ' '); o += l + "; " + s.text + "\n"; }
     // the input layer's options: [controls] by their own names, [keys] and [buttons] for the lists of keys and of controller buttons
     static const char* const kParts[3][3] = { { "controls", "", "" }, { "keys", "key.", "; Action = keys, separated by commas, at most four; none: no key. The names of keys are those on the keyboard: W, 5, F3, Space, Left Shift, Up arrow, Numpad 5, Comma, Left mouse button, Wheel up ...\n; The actions mean the same in all three control layouts of the game (its menu: Options, Controls). The first 24 are the single buttons of the controller.\n" }, { "buttons", "pad.", "; Button or action = buttons of the controller, by their place: Pad bottom, right, left, top, L1, R1, L2, R2, select, start, d-pad up ..., touchpad, share, paddle left 1 ...\n" } };
     std::vector<input::Option> all = input::options(); for (auto& p : kParts) { o += "\n[" + std::string(p[0]) + "]\n" + p[2]; for (auto& x : all) {

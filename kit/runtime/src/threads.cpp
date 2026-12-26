@@ -18,10 +18,12 @@ Thread* current() { return mine; }
 
 // ---- time
 u64 micros() { static const u64 f = [] { LARGE_INTEGER x; QueryPerformanceFrequency(&x); return (u64)x.QuadPart; }(); LARGE_INTEGER t; QueryPerformanceCounter(&t); t.QuadPart = slowed(t.QuadPart); return (u64)t.QuadPart / f * 1000000 + (u64)t.QuadPart % f * 1000000 / f; }
+#ifdef _WIN32                                                          // Linux: runtime/linux/clocks.cpp
 void sleep_roughly(u64 us) {
     struct Timer { HANDLE h = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS); ~Timer() { if (h) CloseHandle(h); } }; static thread_local Timer timer;
     LARGE_INTEGER due; due.QuadPart = -(LONGLONG)(us * 10); if (timer.h && SetWaitableTimerEx(timer.h, &due, 0, nullptr, nullptr, nullptr, 0)) WaitForSingleObject(timer.h, INFINITE); else Sleep((DWORD)((us + 999) / 1000));
 }
+#endif
 // Windows' timers go in steps of half a millisecond. The game polls with usleep(40) to usleep(150) for what the SPUs finish, so short times are waited out exactly, and only they
 void sleep_micros(u64 us) {
     if (!us) { SwitchToThread(); return; } us *= time_slow(); if (us > 400) { sleep_roughly(us); return; }
@@ -36,11 +38,14 @@ USES("waitpkg") static void arm_u(const volatile void* p) { _umonitor((void*)p);
 USES("waitpkg") static void rest_u(u64 n) { _umwait(1, __rdtsc() + n); }
 bool can_rest() { return rest_kind != 0; }
 void rest_arm(const volatile void* p) { if (rest_kind == 1) arm_x(p); else if (rest_kind == 2) arm_u(p); }
-// A rest leaves the core to its other thread, but Windows still takes the thread for busy. With 8 logical processors or fewer the game has more threads at work than that, and the one that is waited for may stand in line behind this very rest: so step aside after each. TMX_ASIDE=0 or 1 says otherwise
-void rest(u64 n) {
+// A rest leaves the core to its other thread, but Windows still takes the thread for busy. With 8 logical processors or fewer the game has more threads at work than that, and the one that is waited for may stand in line behind this very rest: so step aside after each, but not before the news was looked at (rest_until): that is a call of the system, and somebody else may take the processor while the news lies there. TMX_ASIDE=0: never, 1: always, 2: before looking
+static const int aside = [] { const char* e = getenv("TMX_ASIDE"); return e && *e ? atoi(e) : processors() <= 8 ? 1 : 0; }();
+void rest_short(u64 n) {
     if (rest_kind == 1) rest_x(n); else if (rest_kind == 2) rest_u(n); else for (int i = 0; i < 16; i++) _mm_pause();
-    static const bool few = [] { const char* e = getenv("TMX_ASIDE"); return e && *e ? atoi(e) != 0 : processors() <= 8; }(); if (few) SwitchToThread();
+    if (aside == 2) SwitchToThread();
 }
+void step_aside() { if (aside == 1) SwitchToThread(); }
+void rest(u64 n) { rest_short(n); step_aside(); }
 void clock_init() {  // waits exact to 1 ms; Windows 11 ignores that for programs without a visible window unless they say otherwise
     timeBeginPeriod(1); PROCESS_POWER_THROTTLING_STATE s{ PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION | PROCESS_POWER_THROTTLING_EXECUTION_SPEED, 0 }; SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &s, sizeof s);
 }
@@ -71,6 +76,7 @@ Places places_for(const std::vector<Cpu>& all) {
 // when all have the same cache, when it has fewer than six cores, or when somebody has restricted this process already
 // Windows wakes (unparks) only as many cores as it thinks are needed: two to four for the whole game, measured on that processor, and after a quiet moment fewer. Then threads that work all the time share a core, and a picture takes up to twice as long. A thread that may
 // run on one core only makes Windows wake that core. So the threads that work all the time get a core each (place_own, by name: a thread that comes again gets the same one), and two cores stay for all others
+#ifdef _WIN32
 static std::vector<u64> own_cores; static u64 rest_cores;
 void place_own(const char* name) {                                    // the calling thread; nullptr: one of the others
     if (own_cores.empty() || (!name && !rest_cores)) return; static std::mutex lock; static std::map<std::string, size_t> given; u64 mask = rest_cores; if (name) { std::lock_guard l(lock); auto x = given.find(name); if (x == given.end() && given.size() < own_cores.size()) x = given.emplace(name, given.size()).first; if (x != given.end()) mask = own_cores[x->second]; if (!mask) return; }
@@ -94,13 +100,19 @@ void place_process() {
     for (u64 both : one_each) if (std::popcount(rest_cores) < 2 * std::popcount(one_each[0])) rest_cores |= both; else own_cores.push_back(both);
     if (free_) rest_cores = 0;
 }
+#else
+void place_own(const char*) {} void place_process() {}
+#endif
 void place_thread(bool spu) {
     static const Places places = [] { const char* e = getenv("TMX_PLACE"); if (!e || strcmp(e, "1") || processors() < GetActiveProcessorCount(ALL_PROCESSOR_GROUPS)) return Places(); return places_for(cpus()); }();
     auto& v = spu ? places.spu : places.other; if (!v.empty() && !SetThreadSelectedCpuSets(GetCurrentThread(), v.data(), (ULONG)v.size())) log("Windows does not place this thread (error %lu)", GetLastError());
 }
 
 // The sound engine works in bursts of a few milliseconds, and one that ends too late is a hole in the sound: Windows gives it a processor first. Its load is one thread's at most. TMX_SOUND_PRIORITY=0: like all others
-void place_sound() { static const char* const e = getenv("TMX_SOUND_PRIORITY"); if (!(e && *e == '0') && !SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST)) log("Windows does not let the sound go first (error %lu)", GetLastError()); }
+// On a processor with quick and slow cores it also stays on the quick ones: on a slow one it needs about twice as long, and one such core is not enough for a big fight (a log from an Iris Xe laptop, December 2026: 99 % busy, behind 320 times in 24 minutes)
+std::vector<ULONG> quick_cores(const std::vector<Cpu>& all) { u32 most = 0, least = ~0u; std::vector<ULONG> r; for (auto& c : all) most = std::max(most, c.kind), least = std::min(least, c.kind); if (!all.empty() && most != least) for (auto& c : all) if (c.kind == most) r.push_back(c.set); return r; }
+void place_sound() { static const char* const e = getenv("TMX_SOUND_PRIORITY"); if (!(e && *e == '0')) { static const std::vector<ULONG> quick = quick_cores(cpus()); static bool told; if (!quick.empty() && SetThreadSelectedCpuSets(GetCurrentThread(), quick.data(), (ULONG)quick.size()) && !std::exchange(told, true)) log("the sound engine stays on the %zu quick processors of this PC", quick.size()); }
+    if (!(e && *e == '0') && !SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST)) log("Windows does not let the sound go first (error %lu)", GetLastError()); }
 
 // ---- thread local storage: { 0x30 bytes for the system, the program's image, zeros }; r13 points 0x7000 behind the image's start
 void tls_layout(u32 image, u32 file_size, u32 memory_size) { tls_image = image; tls_file = file_size; tls_size = memory_size; }
@@ -162,7 +174,7 @@ u64 guest_call(Ppu& c, u32 descriptor, std::initializer_list<u64> args) {
 namespace tmx {
 using namespace rt;
 #ifndef __linux__
-// The console's time base out of the processor's own counter. Windows' QueryPerformanceCounter is right but takes 30 to 40 ns, and a game may ask thousands of times in a picture (the second game: an eighth of its main thread's time). So Windows is asked only once in a while (every 2^28 ticks,
+// The console's time base out of the processor's own counter. Windows' QueryPerformanceCounter is right but takes 30 to 40 ns, and a game may ask thousands of times in a picture (second game: an eighth of its main thread's time). So Windows is asked only once in a while (every 2^28 ticks,
 // some 60 ms) and the counter carries on from there. Never backwards: when it has run ahead, the new start is where it was. TMX_CLOCK=windows: as before
 struct Anchor { u64 tsc, ticks; double each; };                       // ticks: of the time base; each: of them in one of the processor's
 static u64 qpc_ticks() { static const u64 f = [] { LARGE_INTEGER x; QueryPerformanceFrequency(&x); return (u64)x.QuadPart; }(); LARGE_INTEGER t; QueryPerformanceCounter(&t); return (u64)t.QuadPart / f * 79800000 + (u64)t.QuadPart % f * 79800000 / f; }
@@ -199,10 +211,14 @@ std::string guest_stack(const Ppu& c) {
     return s;
 }
 // One line: what the threads do at this moment, for a picture that takes too long. A thread that waits says for what; of one that runs, where: the module and place of the PC's code, and the last call of the game's own
+#ifndef _WIN32
+static std::string host_place(HANDLE) { return "?"; }
+#else
 static std::string host_place(HANDLE t) {
     CONTEXT c{}; c.ContextFlags = CONTEXT_CONTROL; if (SuspendThread(t) == (DWORD)-1) return "?"; const bool ok = GetThreadContext(t, &c); ResumeThread(t); if (!ok) return "?"; HMODULE m = nullptr; char p[MAX_PATH] = "?", b[MAX_PATH + 32];
     if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (const char*)c.Rip, &m) || !m) return "no module"; GetModuleFileNameA(m, p, MAX_PATH); const char* n = strrchr(p, '\\'); snprintf(b, sizeof b, "%s+%llX", n ? n + 1 : p, (u64)c.Rip - (u64)m); return b;
 }
+#endif
 std::string threads_now() {
     std::string s; if (!TryAcquireSRWLockShared(&all_lock)) return "(the list of threads is in use)"; char b[300];
     for (auto& [id, t] : all) { if (t->finished) continue; const char* d = t->doing; if (d) snprintf(b, sizeof b, "%s: %s %X lr %llX; ", t->name, d, t->on, t->cpu.lr); else snprintf(b, sizeof b, "%s: runs %s lr %llX; ", t->name, t == mine ? "" : host_place(t->host).c_str(), t->cpu.lr); s += b; }

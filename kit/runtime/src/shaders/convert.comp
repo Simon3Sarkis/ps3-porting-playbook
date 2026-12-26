@@ -18,7 +18,16 @@ layout(push_constant) uniform P {
 };
 const uint ONE = 11520;          // kOne in surfaces.cpp
 uint from(uint v, uint o, uint i, uint k) { uint t = v + o; if (grid == 1) t = (2 * t + 1) * ONE / (2 * k); else if (grid == 2) t = (2 * t + 1) * k / (2 * ONE); return t - i; }
-uint turn(uint v) { return v << 24 | (v & 0xFF00) << 8 | (v >> 8 & 0xFF00) | v >> 24; }
+// Turning bytes round in steps, not with one expression for four bytes beside one for two: Intel's driver for Windows (Arc, December 2026) gave bytes 0 and 2 of `v` with bytes 1 and 3 of its turned form,
+// and the whole picture was yellow and blue. PLAIN: the same with divisions, taken when the check at the start (surfaces.cpp, convert_check) finds the other one wrong
+#ifdef PLAIN
+uint halves(uint v) { uvec4 b = uvec4(v, v / 256u, v / 65536u, v / 16777216u) % 256u; return b.y + b.x * 256u + b.w * 65536u + b.z * 16777216u; }
+uint across(uint v) { return v / 65536u + v % 65536u * 65536u; }
+#else
+uint halves(uint v) { return (v & 0x00FF00FFu) << 8 | (v >> 8 & 0x00FF00FFu); }
+uint across(uint v) { return v << 16 | v >> 16; }
+#endif
+uint turn(uint v) { return across(halves(v)); }
 // n / (2^24 - 1) rounded to the nearest float: a division may be off by a few units, which would change the number when it comes back
 float to_real(uint n) { if (n == 0) return 0; int up = 23 - findMSB(n); return ldexp(float((n << up) + 1), -(24 + up)); }
 void main() {
@@ -27,7 +36,7 @@ void main() {
     if (n >= 4) {
         uint parts = n / 4, x = w / parts; if (x >= width) return; uint ix = from(x, out_x, in_x, kx), v = a[a_at + iy * (in_row / 4) + ix * parts + w % parts];
         if (mode == 1) { v = turn(v) >> 8; r = real != 0 ? floatBitsToUint(to_real(v)) : v; }
-        else r = (swap == 4 ? turn(v) : swap == 2 ? (v & 0x00FF00FF) << 8 | (v >> 8 & 0x00FF00FF) : v) & keep | set;
+        else { if (swap >= 2) v = halves(v); if (swap == 4) v = across(v); r = v & keep | set; }
     } else for (uint i = 0, m = 4 / n; i < m; i++) {
         uint x = w * m + i; if (x >= width) break; uint ix = from(x, out_x, in_x, kx), v;
         if (mode == 2) v = a[a_at + iy * (in_row / 4) + ix] >> 24;                // the last of the four bytes

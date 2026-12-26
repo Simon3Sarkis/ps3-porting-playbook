@@ -3,12 +3,14 @@
 // One thread for each player carries out the game's orders one after the other and calls the game back, as the console does; between them it reads and decodes. The sound that the game fetches is the clock. Without a sound track (or if nobody fetches it) the time of day is.
 // From memory and not checked against a console: the numbers of the commands in "command done", of the errors, the fields of the formats that no game has read yet, and which colour matrix a film without a note of its own gets (BT.709, as the standard says)
 #include "rt.h"
+#ifdef _WIN32
 #include <initguid.h>
 #include <mfapi.h>
 #include <mferror.h>
 #include <mftransform.h>
 #include <wmcodecdsp.h>
 #include <wrl/client.h>
+#endif
 #include <algorithm>
 #include <cmath>
 #include <condition_variable>
@@ -17,7 +19,10 @@
 #pragma comment(lib, "ole32.lib")
 
 namespace tmx::rt {
-using Microsoft::WRL::ComPtr; using std::string;
+#ifdef _WIN32
+using Microsoft::WRL::ComPtr;
+#endif
+using std::string;
 static const u64 SAIL_BAD = 0xFFFFFFFF80610701ull, SAIL_STATE = 0xFFFFFFFF80610702ull, SAIL_UNSUPPORTED = 0xFFFFFFFF80610703ull, SAIL_RANGE = 0xFFFFFFFF80610704ull, SAIL_EMPTY = 0xFFFFFFFF80610705ull, SAIL_CANCEL = 0xFFFFFFFF80610709ull, SAIL_MEMORY = 0xFFFFFFFF806107F0ull;
 enum Major : u32 { CALL_DONE = 2, STATE_CHANGED = 3, PAUSE_CHANGED = 7 }; enum State : u32 { INITIALIZED = 0, CLOSED = 2, OPENED = 4, RUNNING = 6 }; enum Command : u32 { BOOT = 1, OPEN_STREAM = 2, CLOSE_STREAM = 3, START = 13, STOP = 14 };
 enum : u32 { AVI = 2, SOUND_ES = 0, PICTURE_ES = 1, FS_READ_PARAMETER = 0x21, BLOCK = 256, RATE = 48000, PCM_FLOAT = 1, FCC_VIDS = 0x76696473, FCC_AUDS = 0x61756473 };
@@ -44,6 +49,7 @@ bool read_header(const u8* d, u64 size, Avi& a) {
 // a chunk's name: "01wb" = sound of stream 1, "00dc" or "00db" = a picture of stream 0
 bool chunk_of(u32 id, u32& stream, bool& sound) { const u32 a = id >> 24, b = id >> 16 & 255; if (a < '0' || a > '9' || b < '0' || b > '9') return false; stream = (a - '0') * 10 + b - '0'; const u32 k = id & 0xFFFF; sound = k == 0x7762; return sound || k == 0x6463 || k == 0x6462; }
 
+#ifdef _WIN32
 static struct { decltype(&MFStartup) startup; decltype(&MFCreateMediaType) media_type; decltype(&MFCreateSample) sample; decltype(&MFCreateMemoryBuffer) buffer; } mf;
 static void must(HRESULT r, const char* what) { if (FAILED(r)) stop("the film decoder of Windows failed: %s (error %08lX)", what, r); }
 static void load() {
@@ -86,7 +92,11 @@ struct Pictures : Decoder {                                           // -> R, G
         got(std::move(x), time);
     }
 };
-struct Sound : Decoder {                                              // MP3 -> two channels, 48000 Hz, floating point
+using SoundDecoder = Decoder;
+#else
+#include "../linux/film_decoder.inl"
+#endif
+struct Sound : SoundDecoder {                                              // MP3 -> two channels, 48000 Hz, floating point
     std::vector<u8> bytes; u32 frequency = 0; std::vector<float> in; double place = 0; bool floating = false;      // in: decoded, at its own rate; place: where the next sample lies in it
     static u32 frame(const u8* p) {                                    // bytes of the MP3 frame that begins here, 0: none does
         if (p[0] != 0xFF || (p[1] & 0xE0) != 0xE0) return 0; const u32 version = p[1] >> 3 & 3, layer = p[1] >> 1 & 3, b = p[2] >> 4, f = p[2] >> 2 & 3; if (version == 1 || layer != 1 || !b || b == 15 || f == 3) return 0;
@@ -94,10 +104,15 @@ struct Sound : Decoder {                                              // MP3 -> 
         return (version == 3 ? 144000 * one[b] / hz[f] : 72000 * two[b] / (hz[f] >> (version == 2 ? 1 : 2))) + (p[2] >> 1 & 1);
     }
     void start(u32 hz, u32 channels) {
+#ifdef _WIN32
         frequency = hz; open(__uuidof(CMP3DecMediaObject), "MP3"); ComPtr<IMFMediaType> i, o; must(mf.media_type(&i), "media type"); i->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio); i->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_MP3); i->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, channels); i->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, hz); i->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 16000); i->SetUINT32(MF_MT_AUDIO_BLOCK_ALIGNMENT, 1);
         const u8 extra[12] = { 1, 0, 2, 0, 0, 0, 0, 0, 1, 0, 0, 0 }; i->SetBlob(MF_MT_USER_DATA, extra, 12); must(t->SetInputType(0, i.Get(), 0), "kind of the sound");
         for (DWORD k = 0;; k++) { must(t->GetOutputAvailableType(0, k, &o), "no output for the sound"); GUID g{}; o->GetGUID(MF_MT_SUBTYPE, &g); UINT32 bits = 0, n = 0; o->GetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, &bits); o->GetUINT32(MF_MT_AUDIO_NUM_CHANNELS, &n); if (n == channels && ((floating = g == MFAudioFormat_Float) || (g == MFAudioFormat_PCM && bits == 16)) && SUCCEEDED(t->SetOutputType(0, o.Get(), 0))) break; }
-        mono = channels == 1; begin(); in.assign(2 * TAPS, 0); place = TAPS / 2 - 1;
+        begin();
+#else
+        frequency = hz; floating = true; begin(hz, channels);
+#endif
+        mono = channels == 1; in.assign(2 * TAPS, 0); place = TAPS / 2 - 1;
     }
     bool mono = false; static constexpr u32 TAPS = 32;
     void add(const u8* p, u32 n, std::vector<float>& to) {             // a piece of the track; complete frames are decoded
@@ -219,9 +234,10 @@ LIB(cellSailPlayerInitialize2) {  // (player*, allocator*, handler(arg, event (6
     Thread* t = thread_create("film", 0, 0, 500, 0x20000, false, [p](Thread& t) { run_player(t, p); }); if (!t) return SAIL_MEMORY; thread_start(t); return OK;
 }
 LIB(cellSailPlayerFinalize) {
-    auto p = find(players, A(0)); if (!p) return SAIL_BAD; { std::unique_lock l(p->lock); p->leave = true; p->news.notify_all(); Thread& t = self(c); t.doing = "the end of the film player"; p->news.wait(l, [&] { return p->gone; }); t.doing = nullptr; }
+    const u32 at = A(0); auto p = find(players, at); if (!p) return SAIL_BAD; { std::unique_lock l(p->lock); p->leave = true; p->news.notify_all(); Thread& t = self(c); t.doing = "the end of the film player"; p->news.wait(l, [&] { return p->gone; }); t.doing = nullptr; }
     for (u32 a : { p->graphics, p->sound }) if (auto k = find(adapters, a); k && k->release && !k->buffers.empty()) { const u32 list = take(c, *p, 32); for (u32 i = 0; i < k->buffers.size(); i++) st32(m + list + i * 4, k->buffers[i]); guest_call(c, k->release, { k->arg, k->buffers.size(), list }); give(c, *p, list); k->buffers.clear(); }
-    std::lock_guard l(all); std::erase_if(descriptors, [&](auto& x) { return x.second->player == A(0); }); players.erase(A(0)); return OK;
+    std::lock_guard l(all); std::erase_if(descriptors, [&](auto& x) { return x.second->player == at; }); players.erase(at);      // not A(0): the game's functions that were called have used the register
+    return OK;
 }
 LIB(cellSailPlayerSetParameter) {  // (player, which, 64 bits, 64 bits). 21: the game's own functions for files, { what they can, open, open a second time, close, state, read, seek, cancel }
     auto p = find(players, A(0)); if (!p) return SAIL_BAD; if (A(1) == FS_READ_PARAMETER) { for (u32 i = 0; i < 7; i++) p->files[i] = rd(A(2) + 4 + i * 4); p->own_files = true; } else log("film: parameter %X = %llX, %llX has no use here", A(1), A64(2), A64(3)); return OK;
@@ -244,7 +260,7 @@ LIB(cellSailPlayerAddDescriptor) { auto p = find(players, A(0)); if (!p || !find
 LIB(cellSailDescriptorSetAutoSelection) { return find(descriptors, A(0)) ? (u64)OK : SAIL_BAD; }
 LIB(cellSailDescriptorOpen) { auto d = find(descriptors, A(0)); if (!d) return SAIL_BAD; auto p = find(players, d->player); if (!p) return SAIL_STATE; return (d->open = read_film(c, *p, *d)) ? (u64)OK : SAIL_UNSUPPORTED; }
 LIB(cellSailDescriptorClose) { auto d = find(descriptors, A(0)); if (!d) return SAIL_BAD; d->open = false; return OK; }
-LIB(cellSailDescriptorCreateDatabase) { auto d = find(descriptors, A(0)); if (!d || !A(1) || A(2) < 4) return SAIL_BAD; if (d->avi.stream.empty()) { auto p = find(players, d->player); if (!p || !read_film(c, *p, *d)) return SAIL_UNSUPPORTED; } st32(m + A(1), A(0)); return OK; }      // (descriptor, room*, bytes, 0): what follows asks the room
+LIB(cellSailDescriptorCreateDatabase) { const u32 who = A(0), room = A(1); auto d = find(descriptors, who); if (!d || !room || A(2) < 4) return SAIL_BAD; if (d->avi.stream.empty()) { auto p = find(players, d->player); if (!p || !read_film(c, *p, *d)) return SAIL_UNSUPPORTED; } st32(m + room, who); return OK; }      // (descriptor, room*, bytes, 0): what follows asks the room
 LIB(cellSailDescriptorDestroyDatabase) { return find(descriptors, A(0)) ? (u64)OK : SAIL_BAD; }
 LIB(cellSailDescriptorSetEs) {  // (descriptor, 0 sound or 1 pictures, number, to be used, stream*)
     auto d = find(descriptors, A(0)); if (!d) return SAIL_BAD; if (A(1) > PICTURE_ES) { log("film: a stream of kind %u is not played", A(1)); return OK; } int n = -1; if (A(4)) n = (int)rd(A(4) + 4); else { u32 k = A(2); for (size_t i = 0; i < d->avi.stream.size(); i++) if (d->avi.stream[i].type == (A(1) ? FCC_VIDS : FCC_AUDS) && !k--) { n = (int)i; break; } } if (n < 0 || n >= (int)d->avi.stream.size()) return SAIL_RANGE; (A(1) ? d->picture : d->sound) = (A(3) & 255) ? n : -1; return OK;

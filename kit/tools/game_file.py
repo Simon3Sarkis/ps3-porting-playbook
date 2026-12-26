@@ -20,7 +20,7 @@ SECTIONS = {
  'data': ('*', True, {'file': ('1', 'path'), 'sha1': ('1', 'sha1'), 'bytes': ('1', 'number'), 'from': ('1', 'from')}),
  'update': ('0', False, {'version': ('1', 'version'), 'must_have': ('*', 'sized'), 'package': ('*', 'package')}),
  'disc': ('1', False, {'longest_name': ('1', 'number'), 'sample': ('*', 'sized')}),
- 'pictures': ('0', False, {'states': ('0', 'list')}),
+ 'pictures': ('0', False, {'states': ('0', 'list'), 'places': ('0', 'list')}),
  'spu': ('0', False, {'sizes': ('0', 'list'), 'natives': ('0', 'list'), 'repairs': ('0', 'list'), 'not_in_picture': ('0', 'words')}),
  'threads': ('0', False, {'second_cache': ('0', 'words'), 'sound': ('0', 'words')}),
  'folders': ('0', False, {'renamed': ('*', 'renamed')}),
@@ -180,7 +180,7 @@ def lists_text(g, folder):                                             # for the
     return [', '.join(f'{count(Path(folder) / x[k])} {k}' if x[k] else f'no {k}' for k in ('hooks', 'patches')) for x in g.programs]
 def pictures_inc(g):
     head = '// Made from game.txt by tools/game_file.py: do not change it here. The list of pipelines of the game, for runtime/src/pipes.cpp\n'
-    return head + (f'#include "{g.pictures.states}"\n' if g.pictures.states else 'constexpr u32 kStates[1][44] = {};      // game.txt names none: what the game needs is learned while it is played\n')
+    return head + (f'#include "{g.pictures.states}"\n' if g.pictures.states else 'constexpr u32 kStates[1][44] = {};      // game.txt names none: what the game needs is learned while it is played\n') + (f'#include "{g.pictures.places}"\n' if g.pictures.places else 'constexpr ProgramPlace kPlaces[] = { { nullptr, 0 } };      // and no places of programs without a head\n')
 def recipe(g, template):
     """launcher/code/prepare.txt with the programs and libraries of the game: a line that names {program} or {library} stands there once for each of them. A list that the game has not falls out with its option."""
     def fill(l, x=None, k=0):

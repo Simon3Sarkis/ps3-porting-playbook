@@ -62,14 +62,22 @@ static bool look() {                                                  // once a 
 // ---- the menu: its rows are the game's
 static State* menu;
 static string page_name(const string& p) { const string u = rt::menus::upper(p), t = tr(u); return t != u ? t : tr(p); }      // as the game's own pages are called: "Display" alone may also be the display's own size in a row
+// "Pad bottom" is the place of a button, which counts for every controller. Here nobody knows which one the player has, so the names of the two best known stand there
+static string on_controllers(const string& places) {
+    static const std::pair<const char*, const char*> k[] = { { "Pad bottom", "Cross / A" }, { "Pad right", "Circle / B" }, { "Pad left", "Square / X" }, { "Pad top", "Triangle / Y" }, { "Pad L1", "L1 / LB" }, { "Pad R1", "R1 / RB" }, { "Pad L2", "L2 / LT" }, { "Pad R2", "R2 / RT" }, { "Pad left stick press", "L3 / LS" }, { "Pad right stick press", "R3 / RS" }, { "Pad select", "Select / View" }, { "Pad start", "Start / Menu" } };
+    string r; for (size_t a = 0; a < places.size();) { const size_t e = std::min(places.find(", ", a), places.size()); const string one = places.substr(a, e - a); string is = rt::menus::tr(one); for (auto& [p, n] : k) if (one == p) is = n; r += (r.empty() ? "" : ", ") + is; a = e + 2; } return r;
+}
+// A number (mouse sensitivity) is typed like in a field: digits begin it, Enter, another key, a click or three seconds end it
+static string typed, typed_row; static double typed_at; static string plain(double x) { return std::format("{:g}", x); }
+static bool type_end(bool keep) { if (typed_row.empty()) return false; const string v = typed, k = typed_row; typed.clear(); typed_row.clear(); if (keep && !v.empty()) { pc::Row r; if (!pc::set_value(k, plain(std::round(atof(v.c_str()) * 10) / 10)) && pc::row(k, r) && (atof(v.c_str()) < r.from || atof(v.c_str()) > r.to)) note = filled(tr("Only from %1."), plain(r.from) + " - " + plain(r.to)); } return true; }
 struct Table : PauseMenuSettings {
     std::vector<Row> Rows() override {
         std::vector<Row> v; for (auto& r : pc::rows()) {
-            Row y; y.key = r.key; y.page = page_name(r.page); y.label = tr(r.label); y.help = tr(r.help); if (!r.is_key && y.help.empty() && r.index >= 0 && r.index < (int)r.choices.size()) y.help = tr(r.choices[(size_t)r.index].tip); y.is_key = r.is_key; y.grey = tr(r.page == "Buttons" ? "The buttons of a controller cannot be changed yet. That comes with a later version." : r.grey); y.changed = pc::unsaved(r.key);
-            for (auto& c : r.choices) y.choices.push_back(r.is_key ? c.value == "none" ? string() : rt::menus::tr_keys(c.label) : tr(c.label)); y.index = r.index; v.push_back(std::move(y)); } return v; }
+            Row y; y.key = r.key; y.page = page_name(r.page); y.label = tr(r.label); y.help = tr(r.help); if (!r.is_key && y.help.empty() && r.index >= 0 && r.index < (int)r.choices.size()) y.help = tr(r.choices[(size_t)r.index].tip); y.is_key = r.is_key; y.grey = tr(r.page == "Buttons" ? "The buttons of a controller are changed in the game: PC SETTINGS, CONTROLS, CONTROLLER BUTTONS." : r.grey); y.changed = pc::unsaved(r.key);
+            for (auto& c : r.choices) y.choices.push_back(r.is_key ? c.value == "none" ? string() : r.page == "Buttons" ? on_controllers(c.label) : rt::menus::tr_keys(c.label) : tr(c.label)); y.index = r.index; if (r.from < r.to) { y.help += (y.help.empty() ? "" : "  ") + tr("Left, right: one less or more. Or type a number."); if (r.key == typed_row && r.index >= 0) y.choices[(size_t)r.index] = typed + "_"; } v.push_back(std::move(y)); } return v; }
     void Hold(bool) override {} bool HasPendingChanges() override { return pc::unsaved(); } void Revert() override { note.clear(); pc::revert(); } void Apply() override { save(); }
     void Choose(std::string_view k, int i) override {                 // over what this PC cannot have to the next one that it can
-        note.clear(); pc::Row r; if (!pc::row(k, r)) return; const int n = (int)r.choices.size(), step = i > r.index || (i == 0 && r.index == n - 1) ? 1 : -1; for (int j = i; j >= 0 && j < n; j += step) if (r.choices[(size_t)j].unavailable.empty()) { pc::set(k, j); return; }
+        note.clear(); pc::Row r; if (!pc::row(k, r)) return; if (r.from < r.to) { pc::step(k, i > r.index || (i == 0 && r.index == (int)r.choices.size() - 1) ? 1 : -1, seconds()); return; } const int n = (int)r.choices.size(), step = i > r.index || (i == 0 && r.index == n - 1) ? 1 : -1; for (int j = i; j >= 0 && j < n; j += step) if (r.choices[(size_t)j].unavailable.empty()) { pc::set(k, j); return; }
         if (i >= 0 && i < n) note = tr(r.choices[(size_t)i].label) + ": " + tr(r.choices[(size_t)i].unavailable); }
     void ChooseKey(std::string_view k, std::string_view b) override {
         note.clear(); for (auto& r : pc::rows("Buttons")) if (r.key == k) return; string v(b); if (v == "F2" || v == "F11") { note = filled(tr("%1 cannot be used: this key belongs to the window (F2 performance display, F11 full screen)."), v); return; }
@@ -146,14 +154,20 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM a, LPARAM b) {
     case WM_PAINT: { paint_now(); PAINTSTRUCT p; HDC d = BeginPaint(h, &p); const ui::Picture& x = canvas->pic; BITMAPINFO i{}; i.bmiHeader = { sizeof(BITMAPINFOHEADER), x.width, -x.height, 1, 32, BI_RGB, 0, 0, 0, 0, 0 }; SetDIBitsToDevice(d, 0, 0, (DWORD)x.width, (DWORD)x.height, 0, 0, 0, (UINT)x.height, x.px.data(), &i, DIB_RGB_COLORS); EndPaint(h, &p); return 0; }
     case WM_ERASEBKGND: return 1; case WM_SIZE: dirty = true; InvalidateRect(h, nullptr, FALSE); return 0; case WM_DPICHANGED: { const RECT& r = *(const RECT*)b; SetWindowPos(h, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE); return 0; }
     case WM_GETMINMAXINFO: { const int d = args.dpi ? args.dpi : (int)GetDpiForWindow(h); ((MINMAXINFO*)b)->ptMinTrackSize = { std::min(MulDiv(820, d, 96), GetSystemMetrics(SM_CXMAXIMIZED)), std::min(MulDiv(560, d, 96), GetSystemMetrics(SM_CYMAXIMIZED)) }; return 0; }
-    case WM_TIMER: if (a == 1) { if (look()) act(); } else pads(); return 0;
+    case WM_TIMER: if (a == 1) { bool ended = !typed_row.empty() && seconds() - typed_at > 3 && type_end(true); if (look() || ended) act(); } else pads(); return 0;
     case WM_ACTIVATE: if (LOWORD(a) == WA_INACTIVE) s.ReleaseInput(); else if (look()) act(); break;
     case WM_KEYDOWN: case WM_SYSKEYDOWN: {
         int k = (int)a; if (s.capturing_key()) { const UINT scan = b >> 16 & 0xFF; const bool ext = b >> 24 & 1; if (k == VK_SHIFT) k = (int)MapVirtualKeyW(scan, MAPVK_VSC_TO_VK_EX); if (k == VK_CONTROL) k = ext ? VK_RCONTROL : VK_LCONTROL; if (k == VK_MENU) k = ext ? VK_RMENU : VK_LMENU; }
+        if (!s.capturing_key() && s.in_settings() && m == WM_KEYDOWN) {
+            const string row = s.pages()[s.tab()].rows[s.focused_setting()].key; pc::Row r; if (!typed_row.empty() && row != typed_row) type_end(true); const int digit = k >= '0' && k <= '9' ? k - '0' : k >= VK_NUMPAD0 && k <= VK_NUMPAD9 ? k - VK_NUMPAD0 : -1; const bool point = k == VK_DECIMAL || k == VK_OEM_COMMA || k == VK_OEM_PERIOD;
+            if (pc::row(row, r) && r.from < r.to && r.grey.empty() && (digit >= 0 || (!typed_row.empty() && (point || k == VK_BACK || k == VK_RETURN || k == VK_ESCAPE)))) {
+                note.clear(); if (digit >= 0 && typed.size() < 6) typed_row = row, typed += (char)('0' + digit); if (point && !typed.empty() && typed.find('.') == string::npos) typed += '.'; if (k == VK_BACK && !typed.empty()) typed.pop_back(); typed_at = seconds(); if (k == VK_RETURN || k == VK_ESCAPE) type_end(k == VK_RETURN); act(); return 0; }
+            if (type_end(true)) act();
+        }
         const auto v = (VirtualKey)k; const bool alt = m == WM_SYSKEYDOWN && a != VK_MENU && a != VK_F10; if (!s.TakesKey(v, !first, alt)) break; if (s.KeyDown(v, !first, alt, t)) act(); return 0; }
     case WM_KEYUP: case WM_SYSKEYUP: s.KeyUp((VirtualKey)a); for (int k : { VK_LSHIFT, VK_RSHIFT, VK_LCONTROL, VK_RCONTROL, VK_LMENU, VK_RMENU }) if ((a == VK_SHIFT && (k == VK_LSHIFT || k == VK_RSHIFT)) || (a == VK_CONTROL && (k == VK_LCONTROL || k == VK_RCONTROL)) || (a == VK_MENU && (k == VK_LMENU || k == VK_RMENU))) s.KeyUp((VirtualKey)k); break;
     case WM_SYSCHAR: return 0; case WM_MOUSEMOVE: { static LPARAM before = -1; const bool real = b != before; before = b; if (at(real)) act(); return 0; }
-    case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: case WM_RBUTTONDOWN: case WM_RBUTTONDBLCLK: case WM_MBUTTONDOWN: case WM_MBUTTONDBLCLK: SetCapture(h); at(false); if (s.PointerDown(m == WM_LBUTTONDOWN || m == WM_LBUTTONDBLCLK ? 0 : m == WM_RBUTTONDOWN || m == WM_RBUTTONDBLCLK ? 1 : 2, t)) act(); return 0;
+    case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: case WM_RBUTTONDOWN: case WM_RBUTTONDBLCLK: case WM_MBUTTONDOWN: case WM_MBUTTONDBLCLK: SetCapture(h); if (type_end(true)) act(); at(false); if (s.PointerDown(m == WM_LBUTTONDOWN || m == WM_LBUTTONDBLCLK ? 0 : m == WM_RBUTTONDOWN || m == WM_RBUTTONDBLCLK ? 1 : 2, t)) act(); return 0;
     case WM_LBUTTONUP: case WM_RBUTTONUP: case WM_MBUTTONUP: if (GetCapture() == h) ReleaseCapture(); paint_now(); if (s.PointerUp(m == WM_LBUTTONUP ? 0 : m == WM_RBUTTONUP ? 1 : 2, t)) act(); return 0;
     case WM_XBUTTONDOWN: { const auto k = (VirtualKey)(HIWORD(a) == XBUTTON1 ? VK_XBUTTON1 : VK_XBUTTON2); if (s.capturing_key()) { const bool c = s.KeyDown(k, false, false, t); s.KeyUp(k); if (c) act(); } return TRUE; }
     case WM_MOUSEWHEEL: paint_now(); if (s.Wheel((float)GET_WHEEL_DELTA_WPARAM(a) / WHEEL_DELTA)) act(); return 0; case WM_SETCURSOR: if (LOWORD(b) == HTCLIENT) { SetCursor(pointer_hidden ? nullptr : arrow()); return TRUE; } break;

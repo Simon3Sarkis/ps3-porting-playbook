@@ -11,6 +11,7 @@ struct Option {
     std::string key, page, label, help, part, name, otherwise;        // part and name: where it is in user/settings.ini; otherwise: the value without an entry
     bool ready, live;                                                 // ready: the game reads it. False: hidden from players. live: a change works while the game runs, else at its next start
     std::vector<Value> values; bool is_key = false;                   // is_key: the value is a list of keys, "W, Up"
+    double from = 0, to = 0;                                          // from < to: a number. Every one between them counts, with one place behind the point at most, and can be typed; the values are then only some of them
 };
 std::vector<Option>& options();                                       // the table; the display's own values are filled in by options_for_display
 void options_for_display(bool any = false);                             // lists of monitors and window sizes of this PC; any: every size instead, for files that are passed on

@@ -1,3 +1,8 @@
+#ifndef _WIN32
+#include "sound_device.h"
+#include <algorithm>
+#include "../linux/sound_devices.inl"
+#else
 #include "sound_device.h"
 #include <functiondiscoverykeys_devpkey.h>
 #include <propvarutil.h>
@@ -41,3 +46,4 @@ std::vector<SoundDevice> sound_devices() {
         if (c) c->Release(); if (all) all->Release(); CoUninitialize(); return 0; }, &v, 0, nullptr); if (t) { WaitForSingleObject(t, INFINITE); CloseHandle(t); } return v;
 }
 }
+#endif

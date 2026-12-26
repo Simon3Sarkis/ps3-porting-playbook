@@ -30,8 +30,8 @@ extern KeyState keys;
 
 struct Config {                                                       // the options in the form they are used in
     int pictures = -1, keyboard_port = 0; bool keyboard_shares = true, background = false;
-    int rumble = 100, trigger_motors = 0, adaptive = 0, light = -1, dead_zone = 0, trigger_zone = 12; bool direct_sticks = false, nintendo_labels = false, swap_sticks = false, motion = true, pressure = true; int ps3_driver = 2, poll = 4;
-    int mouse_car = 1, mouse_speed = 100, mouse_menu = 1, steer_ramp = 100; bool invert_y = false;
+    int rumble = 100, trigger_motors = 0, adaptive = 0, haptics = 0, haptics_strength = 100, light = -1, dead_zone = 0, trigger_zone = 12; bool direct_sticks = false, nintendo_labels = false, swap_sticks = false, motion = true, pressure = true; int ps3_driver = 2, poll = 4;
+    int mouse_car = 1, mouse_menu = 1, steer_ramp = 100; float mouse_speed = 100; bool invert_y = false;
     std::vector<int> key[TARGETS], pad[TARGETS];
 };
 extern Config config; extern uint32_t config_version;
@@ -49,7 +49,8 @@ void say(const char* f, ...); bool in_front();
 void used(int slot, double t);                                        // slot -1 = keyboard and mouse: this one was used just now (with the lock held)
 void give_ports();                                                    // after a controller came or went (with the lock held)
 void leaves(int slot);                                                // this one is about to go (with the lock held)
-bool devices_start(); void devices_stop(); void devices_wake();       // the thread that owns SDL and the raw keyboard and mouse
+bool devices_start(); void devices_stop(); void devices_wake();
+void lost_releases(double t); extern bool (*windows_says)(int code);     // a key whose release never came (input_devices.cpp); windows_says: is it down? For tests       // the thread that owns SDL and the raw keyboard and mouse
 Pictures pictures_of(Kind);
 int stick_byte(float x);                                              // -1..1 as the game understands it -> 0..255, the opposite of the game's own dead zone
 }

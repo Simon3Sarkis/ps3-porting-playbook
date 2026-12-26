@@ -131,6 +131,8 @@ extern u32 sdk_version;
 // ---- SPU threads
 extern u32 raw_spus;                                                  // how many raw SPUs the game asked for when it began (system call 169)
 extern std::atomic<u32> line_sleepers; void line_changed(u32 ea, u32 size);   // to be called behind a store that an SPU may wait for, when line_sleepers is not 0
+void spu_moved_near(u32 from, u32 to);                                 // the log, before a stop: the last transfers of the SPUs that touched this memory (spu_threads.cpp)
+void lines_looked_at();                                                // the same when nobody says where the stores went: every sleeping SPU's line is compared
 const char* spu_name(); std::string spu_load(); std::string spu_handover(); void report_spus(FILE* f); bool spu_keep(const void* store, const void* registers, const char* path);   // spu_keep: local store and registers to a file
 u32 spu_place(const struct tmx::SpuProgram& p);                                   // where it lies in the version of the game that runs (GameFunctions::spu_place)
 

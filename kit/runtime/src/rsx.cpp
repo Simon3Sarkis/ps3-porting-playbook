@@ -330,8 +330,9 @@ static void send_early(Chip& c) {                                     // at the 
 }
 static bool looks_at_depth(const State& s) { return (s(0xA74) | s(0x328) | s(0x380)) & 1; }
 static float aa_across(const Chip& c) { return c.s && ((*c.s)(0x208) >> 12 & 15) ? 2.f : 1.f; }
-static bool shaken(const Chip& c, const State& s) { return scene_two_samples && upscale::shake.x != 0 && c.bound.width == 1280 && c.bound.height == 720 && s(0x208) >> 12 & 15; }
-static float shifted(const Chip& c, u32 k) { if (!scene_two_samples) return 0; const float x = (float)c.bound.width * c.scale[0] / (float)std::max(1.f, aa_across(c)); return k ? -2 * upscale::shake.y / ((float)c.bound.height * c.scale[1]) : 2 * upscale::shake.x / x; }      // of the whole picture, by a part of a pixel of the scene
+static bool scene_draw(const Chip& c, const State& s) { return c.bound.width == 1280 && c.bound.height == 720 && (scene_two_samples ? s(0x208) >> 12 & 15 : scene_marked && scene_open()); }      // it goes into the scene
+static bool shaken(const Chip& c, const State& s) { return upscale::shake.x != 0 && scene_draw(c, s); }
+static float shifted(const Chip& c, u32 k) { if (!scene_two_samples && !scene_marked) return 0; const float x = (float)c.bound.width * c.scale[0] / (float)std::max(1.f, aa_across(c)); return k ? -2 * upscale::shake.y / ((float)c.bound.height * c.scale[1]) : 2 * upscale::shake.x / x; }      // of the whole picture, by a part of a pixel of the scene
 static void fill_vertex(Chip& c, const State& s) {
     VertexBlock& v = c.vblock; memcpy(v.attribute, c.geo.attribute, sizeof v.attribute); memcpy(v.current, c.geo.current, sizeof v.current); viewport(s, c.bound.width, c.bound.height, v);
     // For an upscaler the whole scene is shifted by a part of a pixel, each picture another one. All its draws, the triangles over the whole picture too: they find their pixels by the place on the screen and take only the ray of the view from the
@@ -349,6 +350,7 @@ static u32 fill_fragment(Chip& c, const State& s) {                   // returns
     for (u32 a = 0; a < kAttributes; a++) c.vblock.attribute[a][3] = c.formats[a];
     u32 w = s(0x1D88); bool bottom = w >> 12 & 1; float whole = w >> 16 & 1 ? 0.5f : 0.0f; f.position_scale[0] = 1 / sx; f.position_scale[1] = (bottom ? -1 : 1) / sy; f.position_scale[2] = -whole; f.position_scale[3] = (bottom ? (float)(w & 0xFFF) : 0) - whole;   // height, where row 0 is, whether pixels sit at whole numbers
     f.fog[0] = (float)s(0x8CC); f.fog[1] = s.f(0x8D0); f.fog[2] = s.f(0x8D4); u32 a = s(0x30C), t = s(0x208) & 31; f.alpha_reference = t == 11 ? half(a & 0xFFFF) : float_target(t) ? s.f(0x30C) : (a & 0xFF) / 255.0f; if (!float_target(t)) { u32 how = s(0x308) & 7, r = a & 0xFF; if (!r && (how == 1 || how == 6)) f.alpha_reference = -1e30f; if (r == 255 && (how == 3 || how == 4)) f.alpha_reference = 1e30f; }   // such a target knows nothing below 0 or above 1
+    f.fog[3] = 0; if (scene_glow && light_target && hdr::active && s(0x310) & 1 && (s(0x318) & 0xFFFF) == 1 && (s(0x320) & 0xFFFF) == 0x8006) { const float k = hdr::wish.look == hdr::FAITHFUL ? 0.f : hdr::wish.look == hdr::STRONG ? 7.f : 3.f; f.fog[3] = (s(0x314) & 0xFFFF) == 0x302 ? -k : k; }      // light that is added
     f.stipple = s(0x147C) & 1; return n;
 }
 // Tests: how much a faster drawing thread could bring. TMX_SLOW_DRAW=NS makes every draw so many nanoseconds longer: as the picture's time follows, so it would the other way. TMX_SKIP_DRAW=SECONDS: from then on nothing is drawn at all, the most that can be won
@@ -380,7 +382,7 @@ static bool draw(Chip& c, State& s, bool again) {
     const bool shelf = shelf_begin(); c.geo.find = shelf ? shelf_find : nullptr; c.geo.narrow = !shelf;
     if (!geometry(s, c.primitive, c.indexed, c.parts, c.inline_data, c.inline_indices, c.geo)) { ONCE("rsx: vertices of a draw (primitive %u) cannot be read", c.primitive); chip_stats.lost++; return false; } if (!c.geo.count) { chip_stats.empty++; return false; }
     for (auto& p : c.geo.pieces) if (!s.memory->at(p.space, p.offset, 1) || (p.bytes && !s.memory->at(p.space, p.offset + p.bytes - 1, 1))) ONCE("rsx: vertices (attributes %X) lie at %X (%X bytes) of %s, where not everywhere is memory: what is missing is read as zero", p.attributes, p.offset, p.bytes, p.space ? "main memory" : "graphics memory");
-    u32 used = units_used(c); textures(c, s, used); if (scene_two_samples && !again && light_due(c.bound.colour[0])) { bool glow = false; for (u32 m = used & 0xFFFF; m; m &= m - 1) glow |= light_glow(c.unit[std::countr_zero(m)].image.imageView); if (!glow) { leave_pass(c); light_finish(); c.new_pictures = true; c.unit_bound = 0; c.dirty |= TARGETS | STATE; } } if (s(0x17CC) & 1) room_for_query(c);
+    u32 used = units_used(c); textures(c, s, used); if ((scene_two_samples || scene_marked) && !again && light_due(c.bound.colour[0])) { bool glow = false; for (u32 m = scene_marked ? 0 : used & 0xFFFF; m; m &= m - 1) glow |= light_glow(c.unit[std::countr_zero(m)].image.imageView); if (!glow) { leave_pass(c); light_finish(); c.new_pictures = true; c.unit_bound = 0; c.dirty |= TARGETS | STATE; } } if (s(0x17CC) & 1) room_for_query(c);
     fill_vertex(c, s); u32 n = fill_fragment(c, s); constexpr u32 tail = sizeof(FragmentBlock) - sizeof(FragmentBlock::constants), at_tail = sizeof(FragmentBlock::constants);
 
     // Memory: the vertices, indices and blocks of this draw in one piece. A block that did not change since the last draw stays where it is, unless room() had to begin new commands.
@@ -400,6 +402,7 @@ static bool draw(Chip& c, State& s, bool again) {
     chip_stats.vertex_bytes += c.geo.vertex_bytes; chip_stats.index_bytes += indices; set_for(c, used, r, vertices + indices + at_tail);
 
     VkCommandBuffer b = open_pass(c); c.recorded = c.touched = true;
+    VkViewport second{}; VkRect2D second_part{};
     const Flat flat = game.flat ? game.flat(s, c.primitive, c.inline_data) : Flat{};
     const bool all = fresh(c), other = all || c.dirty & STATE || !c.pipe || c.key.vertex != c.vertex_now || c.key.fragment != c.fragment_now || c.sent.topology != (u32)c.geo.topology || c.restart != c.geo.restart || flat.part != 1 || flat.from || c.was_flat;      // otherwise nothing that pipe_key() and dynamic_state() look at is new
     if (other) { PipeKey k; pipe_key(c, s, k); if (!c.pipe || !(k == c.key)) { c.pipe = pipe_of(k, s, std::span<const TextureKind, kTextures>(c.kinds), c.vs, c.fs); c.key = k; } } const VkPipeline now = c.pipe->now.load(std::memory_order_acquire); if (!now) { chip_stats.lost++; return false; }     // it may become another one: the exact one, made in the background
@@ -412,6 +415,10 @@ static bool draw(Chip& c, State& s, bool again) {
             VkClearAttachment black{ VK_IMAGE_ASPECT_COLOR_BIT, 0, {} }; black.clearValue.color.float32[3] = 1; const VkClearRect q{ { { at, 0 }, { (u32)(end - at), (u32)std::ceil(d.viewport[1]) } }, 0, 1 }; vkCmdClearAttachments(b, 1, &black, 1, &q);
         }
     }
+    if (flat.right >= 0) {                                             // two halves: the viewport and the scissor of the second one wait until the first is drawn
+        const float middle = d.from + d.viewport[0] / 2, x = flat.right * d.viewport[0] / flat.part, to = x + d.viewport[0] / 2; const s32 end = d.scissor[0] + d.scissor[2]; const float moved = x - d.from; second = { x, d.viewport[1], d.viewport[0], -d.viewport[1], 0, 1 };
+        const s32 from = std::max((s32)std::lround(to), d.scissor[0] + (s32)std::floor(moved)); second_part = { { from, d.scissor[1] }, { (u32)std::max(0, end + (s32)std::ceil(moved) - from), (u32)d.scissor[3] } }; d.scissor[2] = std::max(0, std::min(end, (s32)std::lround(middle)) - d.scissor[0]);
+    }
     send_dynamic(c, b, d, all); c.restart = c.geo.restart; c.dirty &= ~STATE;
         u32 what = 0; for (u32 i = 0; i < c.key.targets; i++) if (c.key.mask[i]) what |= 1u << i; auto writes = [](const StencilSide& x) { return x.write && !(x.fail == VK_STENCIL_OP_KEEP && x.pass == VK_STENCIL_OP_KEEP && x.depth_fail == VK_STENCIL_OP_KEEP); }; if (d.depth_write || (d.stencil_on && (writes(d.side[0]) || writes(d.side[1])))) what |= d.depth_write ? 16 : 48; c.what = what;
     }
@@ -419,10 +426,11 @@ static bool draw(Chip& c, State& s, bool again) {
     if (s(0x17CC) & 1) { if (c.active < 0) begin_query(c, b); } else end_query(c);
     if (c.condition == Chip::ASK) { VkConditionalRenderingBeginInfoEXT i{ VK_STRUCTURE_TYPE_CONDITIONAL_RENDERING_BEGIN_INFO_EXT }; i.buffer = c.condition_buffer; i.offset = c.condition_slot * 4; c.begin_condition(b, &i); }
     if (all) c.sent_index_buffer = VK_NULL_HANDLE;                    // also when this draw has no indices: the next one must not take it for bound
-    if (c.geo.indexed) { const VkBuffer indices_in = c.geo.ready ? shelf_memory().buffer : r.buffer; const VkIndexType type = c.geo.as_shorts ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32; if (indices_in != c.sent_index_buffer || type != c.sent_index_type) { vkCmdBindIndexBuffer(b, indices_in, 0, type); c.sent_index_buffer = indices_in; c.sent_index_type = type; } vkCmdDrawIndexed(b, c.geo.count, 1, (u32)((c.geo.ready ? c.geo.got.at : index_at) / (c.geo.as_shorts ? 2 : 4)), c.geo.as_shorts ? -(s32)c.geo.lowest : 0, 0); } else vkCmdDraw(b, c.geo.count, 1, 0, 0);
-    if (moves_on && c.bound.width == 1280 && c.bound.height == 720 && s(0x208) >> 12 & 15 && s(0xA74) & 1 && s(0xA70) & 1 && !c.vs->info.textures && c.inline_data.empty())      // the scene: a target with two samples a pixel
+    const auto paint = [&] { if (c.geo.indexed) { const VkBuffer indices_in = c.geo.ready ? shelf_memory().buffer : r.buffer; const VkIndexType type = c.geo.as_shorts ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32; if (indices_in != c.sent_index_buffer || type != c.sent_index_type) { vkCmdBindIndexBuffer(b, indices_in, 0, type); c.sent_index_buffer = indices_in; c.sent_index_type = type; } vkCmdDrawIndexed(b, c.geo.count, 1, (u32)((c.geo.ready ? c.geo.got.at : index_at) / (c.geo.as_shorts ? 2 : 4)), c.geo.as_shorts ? -(s32)c.geo.lowest : 0, 0); } else vkCmdDraw(b, c.geo.count, 1, 0, 0); };
+    paint(); if (flat.right >= 0) { vkCmdSetViewport(b, 0, 1, &second); vkCmdSetScissor(b, 0, 1, &second_part); paint(); c.sent.from = -1; c.sent.scissor[2] = -1; }
+    if (moves_on && scene_draw(c, s) && s(0xA74) & 1 && s(0xA70) & 1 && !c.vs->info.textures && c.inline_data.empty())      // the scene: a target with two samples a pixel
     { if (!c.vs->place.known) vertex_place(s, c.vs->place); if (!c.vs->way_asked) moves_seen_first(c.vs); scene_depth = c.bound.depth; for (u32 i = 0; i < 4; i++) { scene_view[i] = c.vblock.clip_scale[i]; scene_view[i + 4] = c.vblock.clip_offset[i]; } scene_view[4] -= shifted(c, 0); scene_view[5] -= shifted(c, 1);
-        moves_note(s, c.vs->place, c.vertex_now, c.vs->info.attributes, c.indexed, c.parts, { c.vs, r.buffer, c.sent_index_buffer, c.offsets[0], (u32)c.geo.topology, c.sent.cull, c.sent.front, c.geo.count, (u32)((c.geo.ready ? c.geo.got.at : index_at) / (c.geo.as_shorts ? 2 : 4)), c.geo.as_shorts ? -(s32)c.geo.lowest : 0, (u8)c.geo.as_shorts, c.geo.indexed, c.geo.restart }); }
+        moves_note(s, c.vs->place, c.vertex_now, c.vs->info.attributes, c.indexed, c.parts, { c.vs, r.buffer, c.sent_index_buffer, c.offsets[0], (u32)c.geo.topology, c.sent.cull, c.sent.front, c.geo.count, (u32)((c.geo.ready ? c.geo.got.at : index_at) / (c.geo.as_shorts ? 2 : 4)), c.geo.as_shorts ? -(s32)c.geo.lowest : 0, (u8)c.geo.as_shorts, c.geo.indexed, c.geo.restart }, c.vblock); if (std::abs(scene_view[0]) < 0.99f || std::abs(scene_view[1]) < 0.99f) scene_halves = true; }
     if (c.condition == Chip::ASK) c.end_condition(b);
     if (again) return true; if (scene_two_samples && !light_target) scene_light_too(c, s, used); after_drawing(c, c.what, c.sent.scissor); if (chip_watch) chip_watch(0, c.bound); if (hdr::active) light_too(c, s, used); return true;
 }
@@ -441,12 +449,12 @@ static u32 clears_all(const State& s, u32 x) {                          // the t
 }
 static void clear(Chip& c, const State& s, u32 x) {                         // 1 depth, 2 stencil, 0x10 red, 0x20 green, 0x40 blue, 0x80 alpha
     if (!(x & 0xF3) || !targets(c, s, x & 3, x & 0xF0, clears_all(s, x))) return; if (x & 3 && x & 0xF0 && depth_alone(s, true, false)) ONCE("rsx: colour and depth at one place (%X) are cleared together: only the colour is", s(0x210)); Dynamic d{}; s32 (&r)[4] = d.scissor; scissor(c, s, false, r); if (r[2] <= 0 || r[3] <= 0) return;
-    if (s(0x1D98) >> 16 && s(0x1D98) >> 16 != 0x1000) ONCE("rsx: a clear rectangle (%X, %X) is not used", s(0x1D98), s(0x1D9C)); VkCommandBuffer b = open_pass(c); c.recorded = c.touched = true; chip_stats.clears++; end_query(c);
+    if (s(0x1D98) >> 16 && s(0x1D98) >> 16 != 0x1000) ONCE("rsx: a clear rectangle (%X, %X) is not used", s(0x1D98), s(0x1D9C)); if (scene_marked && moves_on && scene_depth && x & 1 && !(x & 0xF0) && c.bound.depth && scene_draw(c, s)) { leave_pass(c); scene_depth_kept(*c.bound.depth); } VkCommandBuffer b = open_pass(c); c.recorded = c.touched = true; chip_stats.clears++; end_query(c);
     u32 mask = (x >> 4 & 1 ? VK_COLOR_COMPONENT_R_BIT : 0) | (x >> 5 & 1 ? VK_COLOR_COMPONENT_G_BIT : 0) | (x >> 6 & 1 ? VK_COLOR_COMPONENT_B_BIT : 0) | (x >> 7 & 1 ? VK_COLOR_COMPONENT_A_BIT : 0), z = s(0x1D8C); const bool signs = mask && hdr_tracks(c.bound.colour[0]); if (signs) mask = mask & 7 ? mask | 8 : 0; bool d16 = (s(0x208) >> 5 & 7) == 1; VkClearAttachment a[5]; u32 n = 0;
     VkClearDepthStencilValue ds = d16 ? VkClearDepthStencilValue{ (z & 0xFFFF) / 65535.f, 0 } : VkClearDepthStencilValue{ (float)((z >> 8) / 16777215.0), z & 0xFF }; VkImageAspectFlags aspects = (x & 1 && c.bound.depth ? VK_IMAGE_ASPECT_DEPTH_BIT : 0) | (x & 2 && has_stencil(c) ? VK_IMAGE_ASPECT_STENCIL_BIT : 0);
     u32 write = s(0x32C) & 0xFF; bool part_stencil = aspects & VK_IMAGE_ASPECT_STENCIL_BIT && write && write != 0xFF; if (write != 0xFF) aspects &= ~VK_IMAGE_ASPECT_STENCIL_BIT;   // the stencil's write mask holds for clears too, with the test on or off (the game sets FF before them); colour masks do not
     if (aspects) { a[n] = {}; a[n].aspectMask = aspects; a[n++].clearValue.depthStencil = ds; } VkClearValue colour; clear_colour(s, colour.color.float32); if (signs) colour.color.float32[3] = 0;      /* nothing of the scene is left there */ bool part_colour = mask && mask != 15 && (s(0x208) & 31) != 9 && (s(0x208) & 31) != 10;
-    if (mask && !part_colour) for (u32 i = 0; i < kTargets; i++) if (c.bound.colour[i]) { a[n] = {}; a[n].aspectMask = VK_IMAGE_ASPECT_COLOR_BIT; a[n].colorAttachment = i; a[n++].clearValue = colour; }
+    if (mask && !part_colour) for (u32 i = 0;  i < kTargets; i++) if (c.bound.colour[i]) { a[n] = {}; a[n].aspectMask = VK_IMAGE_ASPECT_COLOR_BIT; a[n].colorAttachment = i; a[n++].clearValue = colour; }
     if (n) { VkClearRect q{ { { r[0], r[1] }, { (u32)r[2], (u32)r[3] } }, 0, 1 }; vkCmdClearAttachments(b, n, a, 1, &q); }
     if (part_colour || part_stencil) {                                // Vulkan's clears know no masks: a triangle over everything
         PipeKey k; memset(&k, 0, sizeof k); target_key(c, k); k.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST; if (part_colour) for (u32 i = 0; i < k.targets; i++) if (k.formats[i]) k.mask[i] = (u8)mask;
@@ -643,6 +651,7 @@ void chip_answers(State&, void (*tell)(u32 where, u64 samples)) {
 }
 bool chip_asked(u32 report) { return chip && std::any_of(chip->asked.begin(), chip->asked.end(), [&](auto& q) { return !((q.report ^ report) & 0xFFFFFF); }); }
 void chip_ask(u32 report, u32 where) { if (chip) chip->asked.push_back({ report, where }); }
+bool chip_scene_finished(Space space, u32 offset, u32 pitch, u32 width, u32 height) { if (!chip) return false; Chip& c = *chip; leave_pass(c); end_query(c); const bool done = scene_finished(space, offset, pitch, width, height); c.recorded = true; changed_outside(c); return done; }
 void chip_flip(State& s, const Shown& shown) {
     if (!chip) return; Chip& c = *chip; chip_before_label(s); leave_pass(c); end_query(c); show(shown); c.recorded = false; changed_outside(c); chip_stats.frames++; moves_picture(); shelf_flip(); mirror_flip(); pipes_flip();
 }

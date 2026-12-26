@@ -520,7 +520,7 @@ struct FragmentTranslator {
         u32 control = s(0x1D60), used = results_used(); bool exact = control & 0x40; string end, declared; auto& regs = exact ? full : half; const char letter = exact ? 'r' : 'h';
         if (alpha_test()) { u32 f = s(0x308) & 7; static const char* const pass[] = { "", "<", "==", "<=", ">", "!=", ">=" }; regs[0] = true; if (general) end += string("if (!alpha_passes(") + letter + "0.w)) discard;\n"; else if (f == 2 || f == 5) end += string("if (") + (f == 2 ? "!" : "") + "alpha_equal(" + letter + "0.w)) discard;\n"; else end += f ? string("if (!(") + letter + "0.w " + pass[f] + " alpha_reference)) discard;\n" : "discard;\n"; r.discards = true; }
         for (u32 t = 0; t < 4; t++) if (used >> t & 1) { const u32 to = t, reg = result_register(t);      /* target B alone is bound as the first one (bind in rsx.cpp) */ r.colours |= 1u << to; regs[reg] = true; declared += "layout(location = " + n(to) + ") out vec4 target" + n(to) + ";\n"; const char* curve = general && !exact ? "stored(" : !general && stores_curve(s) ? "to_srgb(" : ""; end += "target" + n(to) + " = " + curve + letter + n(reg) + (*curve ? ");\n" : ";\n"); }
-        if (r.colours & 1 && (general ? scene_two_samples_ever || scene_two_samples : into_light(s))) end += string(general ? "if ((modes & 0x10000u) != 0u) " : "") + "target0 = vec4(max(target0.rgb, vec3(0.0)), clamp(target0.a, 0.0, 1.0));\n";      // light_scene.inc: a target with floats in place of 8 bits. Colours may be brighter than white in it, but what blends must not leave its range
+        if (r.colours & 1 && (general ? scene_two_samples_ever || scene_two_samples : into_light(s))) end += string(general ? "if ((modes & 0x10000u) != 0u) " : "") + "target0 = vec4(max(target0.rgb, vec3(0.0)), clamp(target0.a, 0.0, 1.0));\n" + (scene_glow ? string(general ? "if ((modes & 0x10000u) != 0u) " : "") + "{ float glow_ = max(target0.r, max(target0.g, target0.b)) * (fog.w < 0.0 ? target0.a : 1.0); target0.rgb *= 1.0 + abs(fog.w) * glow_ * glow_; }\n" : string());      // light_scene.inc: a target with floats in place of 8 bits. Colours may be brighter than white in it, but what blends must not leave its range
         if (control & 0xE) { r.writes_depth = true; full[1] = true; end += "gl_FragDepth = r1.z;\n"; }
         if (end.empty() && !kills) { r.glsl = "#version 450\n// a fragment program without any result\nvoid main() {}\n"; return r; }        // depth only passes: one shader for all of them
         string g = "#version 450\n"; if (kills) g += "#extension GL_EXT_demote_to_helper_invocation : require\n"; g += "// fragment program, constants at"; for (u16 p : places) g += " " + n(p); g += "\n";                        // in the text, so that programs with constants at other places do not count as equal
@@ -603,7 +603,7 @@ bool store_write(const string& name, const u64 key[2], const std::vector<u32>& w
 u64 vertex_key(const State& s) { return known_vertex.key(vertex_raw(s), 11, [&] { return VertexTranslator(s).run(); }); }
 u64 fragment_key(const State& s, std::span<const TextureKind, kTextures> k) { return known_fragment.key(fragment_raw(s, k), 12, [&] { return FragmentTranslator(s, k).run(); }); }
 // ---- general shaders, and programs without what their shaders depend on (gpu.h)
-bool scene_two_samples = false, light_target = false;                 // the first: the game says so (game.cpp)
+bool scene_marked = false, scene_halves = false, scene_glow = false; bool scene_two_samples = false, light_target = false;                 // the first: the game says so (game.cpp)
 bool scene_two_samples_ever = false;                                  // one of the game's programs has such a scene: said by the game before main begins (a variable that is set at the start), so that the general shaders have one text for all programs and are prepared once for all of them
 u32 curve_of(const State& s) { return (u32)stores_curve(s) | (u32)into_light(s) << 16; }
 VertexShader general_vertex(const State& s) { return VertexTranslator(s, true).run(); }
@@ -643,6 +643,12 @@ u64 fragment_code(const State& s, u32& units, u32& inputs) {
     ProgramText t(s); Hash h(6); u32 far_end = 0; bool relative = false; units = inputs = 0;
     for (u32 slot = 0; slot < kLongest - 1;) { FragmentWords i; t.get(slot++, i.w); h.words(i.w); if (i.has_constant()) slot++; if (i.lookup()) units |= 1u << i.unit(); if (i.reads_input()) { inputs |= 1u << i.input(); relative |= i.w[3] >> 30 & 1; } far_end = std::max(far_end, farthest(i)); if ((i.end() || (i.op() == F_RET && i.bits(1, 18, 3) == 7)) && slot > far_end) break; }
     if (relative) inputs |= 0x3FF0; return h.done();
+}
+u64 bare_code(const u8* p, size_t bytes, bool fragment, size_t& length);
+bool raw_program(const State& s, bool fragment, u64 code, std::vector<u8>& text) {      // the program that is set now, as it would stand in a file. code: its number, to be sure. false: it cannot be moved (it jumps, and does not begin at the first place)
+    size_t n = 0; if (fragment) { ProgramText t(s); if (bare_code(t.p, sizeof t.copy, true, n) != code) return false; text.assign(t.p, t.p + n); return true; }
+    const u32 start = s(0x1EA0) % kProgram; std::vector<u8> d((kProgram - start) * 16); for (u32 i = 0; i < (kProgram - start) * 4; i++) { const u32 w = s.program[start + i / 4][i % 4]; for (u32 b = 0; b < 4; b++) d[i * 4 + b] = (u8)(w >> (24 - b * 8)); }
+    if (bare_code(d.data(), d.size(), false, n) != code) return false; if (start) for (u32 i = 0; i < n / 16; i++) { VertexWords x{ s.program[start + i] }; if (x.jump() || x.call()) return false; } d.resize(n); text = std::move(d); return true;
 }
 u64 bare_code(const u8* p, size_t bytes, bool fragment, size_t& length) {      // the same walks over a file
     Hash h(fragment ? 6 : 5); u32 far_end = 0; const u32 slots = (u32)std::min<size_t>(bytes / 16, fragment ? kLongest - 1 : 512); length = 0;

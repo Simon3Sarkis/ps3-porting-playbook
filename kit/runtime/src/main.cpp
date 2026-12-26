@@ -21,7 +21,7 @@ static Target targets[1024]; static std::atomic<u32> used[kImportNumbers], sys_u
 static void args(const char* what, const char* name, u32 lr, const Ppu& c) { log("%s %s from %X (%llX, %llX, %llX, %llX, %llX)", what, name, lr, c.r[3], c.r[4], c.r[5], c.r[6], c.r[7]); }
 void import_call(Ppu& c, u8* m, u32 i) {                              // numbers from kFirstLibraryImport on are what Sony's libraries import
     const Target& t = i < kFirstLibraryImport ? targets[i] : *module_target(i); st64(m + (u32)c.r[1] + 40, c.r[2]); if (!used[i]++ || trace) args(i < kFirstLibraryImport ? kImports[i].library : "  in library:", t.name, (u32)c.lr, c);
-    if (t.code) { u64 toc = c.r[2]; c.r[2] = t.toc; t.code(c, m); c.r[2] = toc; return; }
+    if (t.code) { u64 toc = c.r[2]; c.r[2] = t.toc; t.code(c, m); c.r[2] = toc; if (line_sleepers.load(std::memory_order_relaxed)) lines_looked_at(); return; }
     if (!t.native) stop("%s is called, which is not written yet (import %u%s%08X)", t.name, i, i < kFirstLibraryImport ? ", number " : "", i < kFirstLibraryImport ? kImports[i].nid : 0); c.r[3] = t.native(c, m);
 }
 void system_call(Ppu& c, u8* m) {

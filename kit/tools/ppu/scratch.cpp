@@ -96,7 +96,7 @@ void Scratch::find(const Program& p) {
                 }
                 if (!x.code.empty()) grow(y.li, x.code[0] == x.start ? y.live[0] : (u32)ALL);
             }
-            if (!all) for (size_t i = 0; i < n; i++) if (taken[i] && p.functions[i].start != p.im.be((size_t)std::max<s64>(0, p.im.off(p.im.entry)))) grow(any_li, f[i].li & ~(u32)R12);      // r12: what the runtime gives to the very first function (one game reads it), never to one behind a pointer
+            if (!all) for (size_t i = 0; i < n; i++) if (taken[i] && p.functions[i].start != p.im.be((size_t)std::max<s64>(0, p.im.off(p.im.entry)))) grow(any_li, f[i].li & ~(u32)R12);      // r12: what the runtime gives to the very first function (102A4 in the second game reads it), never to one behind a pointer
         }
     }
     for (size_t i = 0; i < n; i++) { index[p.functions[i].start] = i; locals += f[i].local; with_li += f[i].li != 0; with_ret += f[i].ret != 0; }

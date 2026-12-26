@@ -2,6 +2,8 @@
 // Every decoder has one thread. It decodes and calls the game back: for each access unit AUDONE when its place in the queue is free again, then PICOUT for each picture that came
 // out; at the end of a sequence the pictures still inside, then SEQDONE. The game fetches the picture inside PICOUT and may wait there for room, which holds the decoder back.
 #include "rt.h"
+#include <algorithm>
+#ifdef _WIN32
 #include <initguid.h>
 #include <mfapi.h>
 #include <mferror.h>
@@ -9,11 +11,13 @@
 #include <codecapi.h>
 #include <wmcodecdsp.h>
 #include <wrl/client.h>
-#include <algorithm>
 #pragma comment(lib, "ole32.lib")
+#endif
 
 namespace tmx::rt {
+#ifdef _WIN32
 using Microsoft::WRL::ComPtr;
+#endif
 static const u64 VDEC_BAD = 0xFFFFFFFF80610101ull, VDEC_SEQUENCE = 0xFFFFFFFF80610102ull, VDEC_BUSY = 0xFFFFFFFF80610103ull, VDEC_EMPTY = 0xFFFFFFFF80610104ull, VDEC_DAMAGED = 0xFFFFFFFF80610105ull;
 enum Message : u32 { AUDONE, PICOUT, SEQDONE }; enum : u32 { AVC = 1, QUEUE = 4, READY_PICTURES = 60, NEEDED_MEMORY = 0x10000, ITEM = 80, AVC_INFO = 0x130 };   // QUEUE: access units in flight. The game's memory for the decoder is not used
 
@@ -22,6 +26,7 @@ struct Unit { u32 at, size; u64 pts, dts, user; u8 type; bool idr; };  // what i
 struct Picture { Unit unit; u32 width, height; bool full_range; std::vector<u8> luma, chroma; };   // chroma: U and V side by side, half size both ways
 }
 
+#ifdef _WIN32
 // ---- Windows' decoder
 static struct { decltype(&MFStartup) startup; decltype(&MFCreateMediaType) media_type; decltype(&MFCreateSample) sample; decltype(&MFCreateMemoryBuffer) buffer; } mf;
 static void must(HRESULT r, const char* what) { if (FAILED(r)) stop("the movie decoder of Windows failed: %s (error %08lX)", what, r); }
@@ -67,6 +72,9 @@ struct Coder {
     void flush() { t->ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0); inside.clear(); t->ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0); }
 };
 }
+#else
+#include "../linux/movie_decoder.inl"
+#endif
 static void look_at(const std::vector<u8>& d, Unit& u) {              // kind of picture, from the first slice: a start code, the unit's type, then two exp-Golomb numbers
     for (size_t i = 0; i + 4 < d.size(); i++) if (!d[i] && !d[i + 1] && d[i + 2] == 1) {
         u32 kind = d[i + 3] & 31; if (kind != 1 && kind != 5) { i += 2; continue; } u.idr = kind == 5; size_t at = (i + 4) * 8; auto bit = [&] { size_t k = at++; return k / 8 < d.size() ? d[k / 8] >> (7 - k % 8) & 1u : 1u; };

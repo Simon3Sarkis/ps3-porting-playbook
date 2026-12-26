@@ -6,6 +6,9 @@
 #include <memory>
 #include <mutex>
 #include <thread>
+#ifndef _WIN32
+#include <windows.h>
+#endif
 namespace tmx::rt::menus {
 using std::string; namespace {
 constexpr size_t kLabel = 26;                                         // letters that fit beside the values
@@ -16,7 +19,7 @@ string sentence(const string& s) { return s.empty() || s.back() == '.' || s.back
 More page() {
     trophies::All a; More p; p.title = "TROPHIES"; if (!trophies::all(a)) return p; p.title = upper(tr("TROPHIES")) + "   " + std::to_string(a.earned) + " / " + std::to_string(a.list.size());
     for (auto& t : a.list) {
-        MoreLine l{ "tro:" + std::to_string(t.number), t.secret ? tr("Secret trophy") : cut(t.name), grade(t.grade), false, "", !t.when }; int have = 0, of = 0; const bool lost = !t.when && (trophies::game::needs_servers(t.number) || t.grade == 'P');
+        MoreLine l{ "tro:" + std::to_string(t.number), t.secret ? tr("Secret trophy") : cut(t.name), grade(t.grade), false, "", !t.when }; int have = 0, of = 0; const bool lost = !t.when && (trophies::game::needs_servers(t.number) || (t.grade == 'P' && trophies::game::servers));
         if (t.when > 1) l.value += "  " + day_of(t.when); l.hint = t.secret ? tr("Its name and what to do for it are shown when you have it.") : (cut(t.name) == t.name ? "" : sentence(t.name) + "  ") + sentence(t.detail);
         if (lost) l.hint += "  " + tr(t.grade == 'P' ? "It needs all the others, also those from games over the network." : "Only in games over the network: this port has none, and Sony's servers are gone."); else if (!t.when && trophies::game::progress(t.number, have, of)) { l.value = std::to_string(have) + " / " + std::to_string(of); l.hint += "  " + filled(tr("So far: %1 of %2."), std::to_string(have), std::to_string(of)); }
         p.lines.push_back(std::move(l)); } return p;

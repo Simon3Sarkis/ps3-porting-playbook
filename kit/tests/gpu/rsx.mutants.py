@@ -192,4 +192,9 @@
  ('rsx.cpp', 'c.dirty |= dirty & DIRTY; c.unit_dirty |= units; return', 'return', 'rsx'),
  ('mirror.cpp', '|| g.vertex_bytes >= 16u << 20 ||', '||', 'mirror'),
  ('mirror.cpp', '(g.as_shorts ? g.count / 2 : g.indices.size()) >= 4u << 20', 'false', 'mirror'),
+ ('rsx.cpp', 'paint(); if (flat.right >= 0)', 'paint(); if (false)', 'rsx'),
+ ('rsx.cpp', 'paint(); c.sent.from = -1; c.sent.scissor[2] = -1; }', 'paint(); }', 'rsx'),
+ ('rsx.cpp', 'paint(); c.sent.from = -1; c.sent.scissor[2] = -1; }', 'paint(); c.sent.from = -1; }', 'rsx'),
+ ('rsx.cpp', 'to = x + d.viewport[0] / 2;', 'to = x;', 'rsx'),
+ ('rsx.cpp', '(s32)std::lround(middle)) - d.scissor[0])', 'end) - d.scissor[0])', 'rsx'),
 ]

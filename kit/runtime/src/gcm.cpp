@@ -15,6 +15,17 @@
 #include "shelf.h"
 #include "upscale.h"
 #include "game.h"
+#include <algorithm>
+#include <thread>
+#include <string>
+#include <unordered_map>
+#include <vector>
+#ifdef __linux__
+#include <functional>
+namespace tmx::host { bool written_runs(void* at, size_t size, const std::function<void(u32 from, u32 to)>& tell); }      // linux/memory.cpp
+#else
+#include <tlhelp32.h>
+#endif
 
 namespace tmx::rt {
 static const u32 kLocal = 0xC0000000, kLocalSize = 0x0F900000; static const u64 GCM_FAILURE = 0xFFFFFFFF802100FFull;
@@ -96,6 +107,14 @@ static u64 own_time() { timespec t; clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t); 
 #else
 static u64 own_time() { FILETIME a, b, k, u; GetThreadTimes(GetCurrentThread(), &a, &b, &k, &u); auto n = [](FILETIME f) { return (u64)f.dwHighDateTime << 32 | f.dwLowDateTime; }; return n(k) + n(u); }      // the processor's time for this thread, in 100 ns; idled: of it while rate_wait() waited
 #endif
+#ifndef __linux__
+static std::string threads_work(u32 pictures) {                       // the busiest threads: milliseconds of a processor for one picture. Whoever comes near the time of a picture holds it back
+    struct One { std::string name; u64 time; }; static auto& was = *new std::unordered_map<DWORD, One>; std::unordered_map<DWORD, One> now; std::vector<std::pair<u64, std::string>> order; const HANDLE all = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0); if (all == INVALID_HANDLE_VALUE) return {}; THREADENTRY32 e{}; e.dwSize = sizeof e; const DWORD own = GetCurrentProcessId();
+    for (BOOL k = Thread32First(all, &e); k; k = Thread32Next(all, &e)) if (e.th32OwnerProcessID == own) if (const HANDLE t = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, e.th32ThreadID)) {
+        FILETIME a, b, c, u; if (GetThreadTimes(t, &a, &b, &c, &u)) { auto n = [](FILETIME f) { return (u64)f.dwHighDateTime << 32 | f.dwLowDateTime; }; One o{ {}, n(c) + n(u) }; const auto w = was.find(e.th32ThreadID); if (w != was.end()) o.name = w->second.name; else { wchar_t* l = nullptr; if (SUCCEEDED(GetThreadDescription(t, &l)) && l) { for (const wchar_t* q = l; *q; q++) o.name += *q < 128 ? (char)*q : '?'; LocalFree(l); } if (o.name.empty()) o.name = "thread " + std::to_string(e.th32ThreadID); } if (w != was.end() && o.time > w->second.time) order.push_back({ o.time - w->second.time, o.name }); now[e.th32ThreadID] = std::move(o); } CloseHandle(t); }
+    CloseHandle(all); const bool first = was.empty(); was = std::move(now); if (first) return {}; std::sort(order.rbegin(), order.rend()); std::string s; char x[160]; u64 sum = 0; for (auto& o : order) sum += o.first; for (size_t i = 0; i < std::min<size_t>(order.size(), 7); i++) { snprintf(x, sizeof x, "%s%.100s %.2f", i ? ", " : "", order[i].second.c_str(), order[i].first / 1e4 / pictures); s += x; } snprintf(x, sizeof x, "; all together %.2f", sum / 1e4 / pictures); return s + x;
+}
+#endif
 static void statistics(u32 n) {
     static const bool on = getenv("TMX_STATS") != nullptr; static u64 before; static u64 w[3], w2[4], ticks; static gpu::ChipStats c; static gpu::Statistics y; if (n % 300) return; u64 now = micros(); double k = 300 * 1000.0, all = (now - before) / k, l = (waited[0] - w[0]) / k, q = (waited[1] - w[1]) / k, v = (waited[2] - w[2]) / k; const gpu::ChipStats& x = gpu::chip_stats; const gpu::Statistics& z = gpu::statistics;
     if (on && before) log("a flip takes %.2f ms: the queue's thread waits %.2f for labels, %.2f for commands, %.2f for the screen, works %.2f; draws %llu, passes %llu, new pipelines %llu, lost %llu, waits for the chip %llu, given back %.1f MB", all, l, q, v, all - l - q - v, (x.draws - c.draws) / 300, (x.passes - c.passes) / 300, x.pipelines - c.pipelines, x.lost - c.lost, x.waits - c.waits, (x.written_back - c.written_back) / 300 / 1048576.0);
@@ -106,6 +125,10 @@ static void statistics(u32 n) {
     { static gpu::ShelfStats w; const gpu::ShelfStats& h = gpu::shelf_stats; if (on && before && gpu::shelf_wanted()) log("  the shelf, a picture: %.0f pieces there, %.0f kept off for a while (%.1f MB), %.0f just written, %.0f without room, %.1f put there (%.1f MB), %.0f in main memory (%.1f MB); indices: %.0f there, %.0f not; emptied %llu times", (h.there - w.there) / 300., (h.waits - w.waits) / 300., (h.waits_bytes - w.waits_bytes) / 300. / 1048576, (h.written - w.written) / 300., (h.no_room - w.no_room) / 300., (h.put - w.put) / 300., (h.put_bytes - w.put_bytes) / 300. / 1048576, (h.main - w.main) / 300., (h.main_bytes - w.main_bytes) / 300. / 1048576, (h.indices_there - w.indices_there) / 300., (h.indices_not - w.indices_not) / 300., h.emptied - w.emptied); w = h; }
     static gpu::MirrorStats m; const gpu::MirrorStats& o = gpu::mirror_stats; if (on && before) log("  sent to the card %llu times; %.1f MB of vertices drawn; the mirror: %llu pieces there, %llu not, %llu pages copied, %llu MB in use; commands came into sight %llu times, looked at memory for them %llu times; %llu descriptors written",
         (z.submits - y.submits) / 300, (x.vertex_bytes - c.vertex_bytes) / 300 / 1048576.0, (o.found - m.found) / 300, (o.left - m.left) / 300, (o.copied - m.copied) / 300, o.places, (z.doubts - y.doubts) / 300, (z.looks - y.looks) / 300, (x.descriptors - c.descriptors) / 300); if (on && o.checked) log("  the mirror: %llu pieces compared, %llu had other bytes", o.checked, o.wrong); m = o;
+#ifndef __linux__
+    static std::atomic<bool> counting; if (on && !counting.exchange(true)) std::thread([] {          // Windows needs about 0.1 s to list all threads of the PC: never on the thread that draws
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); if (const std::string t = threads_work(300); !t.empty()) log("  threads at work, ms of a processor a picture: %s", t.c_str()); counting = false; }).detach();
+#endif
     static u64 own; const u64 mine = on ? own_time() - idled : 0; if (on && before) log("  the thread itself needed %.2f ms of a processor for a picture", (mine - own) / 1e4 / 300); own = mine;
     before = now; memcpy(w, waited, sizeof w); memcpy(w2, spent, sizeof w2); ticks = t; c = x; y = z;
 }
@@ -129,19 +152,21 @@ static void capture_flip(u32 id) {
     for (size_t i = 0; !rest && !capture.on && i < marks.size(); i++) if (drawn >= marks[i] && drawn < marks[i] + 300) { marks.erase(marks.begin() + (long)i); rest = 300; capture.at.push_back(flips + 2); }
     for (u32 a : capture.at) if (a == flips + 2) { capture.on = true; capture.commands.clear(); if (!capture.start) capture.start = std::make_unique<gpu::State>(); *capture.start = chip; }
 }
+std::atomic<u32> shots_wanted;                                         // game.h
 static void shots(const gpu::Shown& s) {                              // pictures of the running game
     static const char* folder = getenv("TMX_SHOT"); if (!folder || !drawing) return; struct Moment { double at, every; bool seconds, done; }; static std::vector<Moment> list; static bool read; double now = seconds();
     if (!read) { read = true; CreateDirectoryA(folder, nullptr); const char* a = getenv("TMX_SHOT_AT"); for (std::string x = a ? a : "+10s"; !x.empty(); x = x.find(',') == x.npos ? "" : x.substr(x.find(',') + 1)) { bool again = x[0] == '+'; char* end; double v = strtod(x.c_str() + again, &end); list.push_back({ v, again && v > 0 ? v : 0, *end == 's', false }); } }
     static const bool asked = getenv("TMX_SHOT_ASK") != nullptr; if (asked) if (std::string f = std::string(folder) + "/ask.txt"; FILE* q = fopen(f.c_str(), "rb")) {      // TMX_SHOT_ASK=1: a file ask.txt with a name in it asks for a picture of the next flip
         char n[80]{}; fread(n, 1, sizeof n - 1, q); fclose(q); remove(f.c_str()); std::string to = std::string(folder) + "/" + n + ".png"; if (gpu::screenshot(s, to.c_str())) log("picture %s", to.c_str()); }
     bool shoot = false; for (Moment& m : list) if (!m.done && (m.seconds ? now >= m.at : flips + 1 >= m.at)) { shoot = true; if (m.every > 0) while (m.at <= (m.seconds ? now : flips + 1)) m.at += m.every; else m.done = true; }
-    if (!shoot) return; char name[300]; snprintf(name, sizeof name, "%s/shot_%05.1fs_flip%05u.png", folder, now, flips + 1); static const bool as_shown = getenv("TMX_SHOT_WINDOW") != nullptr; RECT r{}; if (as_shown) GetClientRect(gpu::window(), &r);       /* as the window shows it, scaled down */
+    static const u32 row = [] { const char* e = getenv("TMX_SHOT_ROW"); return e ? (u32)std::max(1, atoi(e)) : 1u; }(); if (shots_wanted) { shots_wanted--; shoot = true; } else if (shoot) shots_wanted = row - 1;      /* TMX_SHOT_ROW: so many pictures one after the other at each moment */ if (!shoot) return; char name[300]; snprintf(name, sizeof name, "%s/shot_%05.1fs_flip%05u.png", folder, now, flips + 1); static const bool as_shown = getenv("TMX_SHOT_WINDOW") != nullptr; RECT r{}; if (as_shown) GetClientRect(gpu::window(), &r);       /* as the window shows it, scaled down */
     if (as_shown && r.right > 0 && r.bottom > 0 ? gpu::window_picture(s, (u32)r.right, (u32)r.bottom, name) : gpu::screenshot(s, name)) log("picture %s", name); else log("no picture of flip %u: nothing was drawn there", flips + 1);
 }
 static void tour() {                                                  // TMX_PICTURE_TOUR=70:resolution=2560x1440,75:effects=gpu,80:scale=2 (seconds after the start : what the menu would change)
     static const char* s = getenv("TMX_PICTURE_TOUR"); double at; char name[32], v[32]; int n = 0; while (s && sscanf(s, "%lf:%31[^=]=%31[^,]%n", &at, name, v, &n) == 3 && seconds() >= at) {
         log("tour: %s = %s from flip %u on", name, v, flips + 1); if (!strcmp(name, "resolution")) gpu::picture_size(gpu::lines_of(v), 0); else if (!strcmp(name, "scale")) gpu::picture_size(~0u, (float)atof(v)); else if (!game.option || !game.option(name, v)) log("tour: there is no such option"); s += n; s = *s == ',' ? s + 1 : nullptr; }
 }
+static struct Passed { u32 place, value, came, went, looks; } passed[64]; static u32 passed_count;      // the last labels that the reader waited for, for the log before a stop (lost_way)
 static void method(Thread& t, u32 at, u32 x) {
     if (at == 0x1800 && gpu::chip_asked(x)) answer_reports();
     if (at == 0x1800 && x >> 28 == 7 && game.marked) { game.marked(x >> 24 & 15); return; }      // no kind of report of the chip: a mark that the game's own part here put among the commands
@@ -149,14 +174,14 @@ static void method(Thread& t, u32 at, u32 x) {
     switch (at) {
     case 0x0100: if (auto* p = photo::hooks.load(); p && x == photo::kFlat) { p->flat(chip); } break;
     case 0x0050: before_label(); _ReadWriteBarrier(); st32(g + control + 8, x); break;
-    case 0x0068: { u32 a = semaphore_place(chip(0x60), chip(0x64)); t.on = a; Waiting w{ ON_LABEL }; for (u32 i = 0; rd(a) != x; i++) { if (i == 1) t.doing = "label"; w.a_little(a, [&] { return rd(a) == x; }); } t.doing = nullptr; if (drawing) { gpu::Ticks k{ spent[3] }; gpu::chip_waited(chip); } break; }
+    case 0x0068: { u32 a = semaphore_place(chip(0x60), chip(0x64)); t.on = a; Passed& p = passed[passed_count++ & 63]; p = { a, x, (u32)(__rdtsc() >> 12), 0, 0 }; Waiting w{ ON_LABEL }; for (u32 i = 0; rd(a) != x; i++, p.looks++) { if (i == 1) t.doing = "label"; w.a_little(a, [&] { return rd(a) == x; }); } p.went = (u32)(__rdtsc() >> 12); t.doing = nullptr; if (drawing) { gpu::Ticks k{ spent[3] }; gpu::chip_waited(chip); } break; }
     case 0x0104: before_label(); if ((chip(0x180) & ~7u) == 0x66604208) { u32 a = io_address(0x0F100000 + ((chip(0x180) & 7) ^ 7) * 0x40); if (!a) { log("a notification, but its place is not mapped"); break; } st64(g + a, micros() * 1000); _ReadWriteBarrier(); st64(g + a + 8, 0); } break;   // { time, 0 = done }
     case 0x006C: before_label(); st32(g + semaphore_place(chip(0x60), chip(0x64)), x); break;
     case 0x1D70: before_label(); st32(g + semaphore_place(0, chip(0x1D6C)), (x & 0xFF00FF00) | (x & 0xFF) << 16 | (x >> 16 & 0xFF)); break;
     case 0x1D74: before_label(); st32(g + semaphore_place(0, chip(0x1D6C)), x); break;
     case 0x1800: { const u32 to = chip(0x1A8), o = x & 0xFFFFFF, a = to == 0xBAD68000 ? io_address(0x0E000000 + o) : to == 0xFEED0001 ? io_address(o) : to == 0xFEED0000 ? kLocal + o : reports + (o & 0x7FFF); if (!a) { log("report to %X, which is not mapped", x); break; }      // where to: a window for reports in main memory, main memory itself (an early game waits 0.2 s for each that does not come), graphics memory, the library's own place
         if (drawing && (to == 0xFEED0001 || to == 0xFEED0000)) { if (game.asked) game.asked(a); gpu::chip_ask(x, a); break; } before_label(); u64 samples = 0; gpu::chip_report(chip, x >> 24, samples); write_report(a, samples); break; }
-    case 0xE920: case 0xE924: { if (x > 7) stop("flip to screen %u", x); answer_reports(); gpu::Shown s{ gpu::LOCAL, screens[x].offset, screens[x].pitch, screens[x].width, screens[x].height }; { gpu::Ticks t{ spent[2] }; if (auto* p = photo::hooks.load()) { gpu::chip_tell(0x100); p->flip(s); } gpu::show_moment = rate_moment(flips_shown + 1); gpu::hold_picture = rate_hold; gpu::chip_flip(chip, s); } tour(); shots(s); capture_flip(x); while (gpu::window_hooks.held && gpu::window_hooks.held()) { gpu::game_held++; close_when_asked(); Sleep(2); } flip(x); close_when_asked(); break; }
+    case 0xE920: case 0xE924: { if (x > 7) stop("flip to screen %u", x); answer_reports(); gpu::Shown s{ gpu::LOCAL, screens[x].offset, screens[x].pitch, screens[x].width, screens[x].height }; { gpu::Ticks t{ spent[2] }; if (auto* p = photo::hooks.load()) { gpu::chip_tell(0x100); gpu::light_end(); p->flip(s); } gpu::show_moment = rate_moment(flips_shown + 1); gpu::hold_picture = rate_hold; gpu::chip_flip(chip, s); } tour(); shots(s); capture_flip(x); while (gpu::window_hooks.held && gpu::window_hooks.held()) { gpu::game_held++; close_when_asked(); Sleep(2); } flip(x); close_when_asked(); break; }
     case 0xEB00: before_label(); if (u32 f = user_handler) interrupt(f, x); break;
     }
 }
@@ -174,6 +199,7 @@ static void start_drawing() {
     if (std::string e = gpu::shader_trouble(); !e.empty()) stop("%s", e.c_str());
     card_thread = GetCurrentThreadId(); card_quiet = quiet; gpu::recorder_begins = [] { place_own("recorder"); }; gpu::window_closes = gpu::pipes_halt; if (gpu::window_asked()) gpu::pipes_halt(); { int x = UNUSED; if (!card.compare_exchange_strong(x, USED)) for (;;) Sleep(1000); } gpu::upscale::home = paths.user + "/upscalers"; gpu::chip_start(chip, s); drawing = gpu::device.device != nullptr; if (drawing && game.card_start) game.card_start(g); if (!drawing) stop("The graphics card or its driver cannot be used: Vulkan 1.3 is needed. A newer driver may help.");
 }
+u32 chip_offset_of(u32 ea) { u32 o; return to_offset(ea, o) == OK ? o : ~0u; }      // game.h
 u32 commands_read() { return control ? io_address(rd(control + 4)) : 0; }      // game.h: where the drawing thread reads
 static u32 released(u32 at, u32 back) {                               // how many steps of run_queue's loop lie ahead before PUT or a closed gate: what they draw was written before they were released, that is before now
     u32 put = rd(control), n = 0; for (; at != put && n < 1u << 18; n++) {
@@ -181,6 +207,15 @@ static u32 released(u32 at, u32 back) {                               // how man
         else if ((h & 3) == 2) { if (back) break; back = at + 4; at = h & 0xFFFFFFFC; } else if ((h & 0xFFFF0003) == 0x00020000) { if (!back) break; at = back; back = 0; } else if (h & 0xA0030003) break; else at += 4 + (h >> 18 & 0x7FF) * 4;
     }
     return n;
+}
+// Something that is no command where the reader is: what stands there and before it, and around the call it came in by. For the log, before the stop. Then a second look: words that are others now were being written at that moment
+void (*lost_more)();                                                  // tests: what a game's part has to say about it
+static void lost_way(u32 get, u32 back) {
+    if (lost_more) lost_more();
+    static u32 was[2][160]; const u32 from[2] = { get - 0x100, back - 0x240 }; for (int k = 0; k < 2; k++) for (u32 i = 0; i < 160; i++) { const u32 a = io_address(from[k] + i * 4); was[k][i] = a ? rd(a) : 0; }
+    { const u32 now = (u32)(__rdtsc() >> 12); for (u32 i = passed_count > 24 ? passed_count - 24 : 0; i < passed_count; i++) { const Passed& p = passed[i & 63]; log("  the reader waited for label %X to be %X: came %d steps ago, went on after %d, looked %u times", p.place - labels, p.value, (int)(now - p.came), (int)(p.went - p.came), p.looks); } spu_moved_near(labels, labels + 0x1000); }
+    log("what the SPUs have moved there last, a step is about 1 us:"); if (const u32 a = io_address(get)) spu_moved_near(a - 0x100, a + 0x100); log("and where the call is:"); if (const u32 a = io_address(back)) spu_moved_near(a - 0x40, a + 0x10);
+    Sleep(20); log("graphics commands: the reader is at %X, came by a call before %X, put %X, flips %u", get, back, rd(control), (u32)flips); for (int k = 0; k < (back ? 2 : 1); k++) for (u32 i = 0; i < 160; i += 8) { char b[200]; int n = snprintf(b, sizeof b, "  %8X:", from[k] + i * 4); for (u32 j = 0; j < 8; j++) { const u32 a = io_address(from[k] + (i + j) * 4), now = a ? rd(a) : 0; n += snprintf(b + n, sizeof b - (size_t)n, now == was[k][i + j] ? " %08X" : " %08X!", was[k][i + j]); } log("%s", b); }
 }
 static void run_queue(Thread& t) {
     start_drawing(); u32 get = rd(control + 4), back = 0, ahead = 0; const bool shelf = gpu::shelf_wanted() || gpu::mirror_wanted();
@@ -190,10 +225,10 @@ static void run_queue(Thread& t) {
             const u32 put = rd(control); u32 bytes = std::min(0x100000 - (get & 0xFFFFF), 0x2000u), headers; if (put > get) bytes = std::min(bytes, put - get); if (const u32 k = gpu::chip_run(chip, g + a, bytes, shelf ? ahead : ~0u, headers, taken)) { get += k; if (shelf) ahead -= headers; _ReadWriteBarrier(); st32(g + control + 4, get); if (!taken) continue; }
         }
         if (ahead) ahead--; else if (shelf) { ahead = released(get, back); if (ahead) ahead--; gpu::memory_doubt(); }      // new commands came into sight. The next draw looks
-        u32 a = io_address(get); _mm_prefetch((const char*)g + a + 512, _MM_HINT_T0); _mm_prefetch((const char*)g + a + 576, _MM_HINT_T0); if (!a) stop("the graphics commands go on at offset %X, which is not mapped (put %X)", get, rd(control)); u32 h = rd(a);
-        if ((h & 0xE0000003) == 0x20000000) { u32 to = h & 0x1FFFFFFC; if (to == get) { t.doing = "a gate in the graphics commands"; Waiting w{ ON_COMMANDS }; while (rd(a) == h) w.a_little(a, [&] { return rd(a) != h; }); t.doing = nullptr; continue; } get = to; say_flipped(); } else if ((h & 3) == 1) get = h & 0xFFFFFFFC; else if ((h & 3) == 2) { if (back) stop("a second call inside graphics commands at %X", get); back = get + 4; get = h & 0xFFFFFFFC; }
-        else if ((h & 0xFFFF0003) == 0x00020000) { if (!back) stop("a return without a call in graphics commands at %X", get); get = back; back = 0; }
-        else if (h & 0xA0030003) stop("graphics command %08X at %X is not one", h, get);
+        static u32 before, now_at; before = now_at; now_at = get; u32 a = io_address(get); _mm_prefetch((const char*)g + a + 512, _MM_HINT_T0); _mm_prefetch((const char*)g + a + 576, _MM_HINT_T0); if (!a) lost_way(before, back), stop("the graphics commands go on at offset %X, which is not mapped (put %X)", get, rd(control)); u32 h = rd(a);
+        if ((h & 0xE0000003) == 0x20000000) { u32 to = h & 0x1FFFFFFC; if (to == get) { t.doing = "a gate in the graphics commands"; Waiting w{ ON_COMMANDS }; while (rd(a) == h) w.a_little(a, [&] { return rd(a) != h; }); t.doing = nullptr; continue; } get = to; say_flipped(); } else if ((h & 3) == 1) get = h & 0xFFFFFFFC; else if ((h & 3) == 2) { if (back) lost_way(get, back), stop("a second call inside graphics commands at %X", get); back = get + 4; get = h & 0xFFFFFFFC; }
+        else if ((h & 0xFFFF0003) == 0x00020000) { if (!back) lost_way(get, 0), stop("a return without a call in graphics commands at %X", get); get = back; back = 0; }
+        else if (h & 0xA0030003) lost_way(get, back), stop("graphics command %08X at %X is not one", h, get);
         else {
             u32 at = h & 0xFFFC, n = h >> 18 & 0x7FF, step = h & 0x40000000 ? 0 : 4, i = taken; at += taken * step; const u32 p = !n || capture.on ? 0 : (get & 0xFFFFC) != 0xFFFFC ? a + 4 : io_address(get + 4);
             if (p && (p & 0xFFFFF) + n * 4 <= 0x100000) for (; i < n; i++, at += step) { const u32 k = gpu::chip_values(chip, at, step, g + p + i * 4, n - i); i += k; at += k * step; if (i == n) break; method(t, at & 0xFFFC, rd(p + i * 4)); }

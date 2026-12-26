@@ -67,7 +67,7 @@ def main():
     except Exception as e: bad.append(f'work cannot be spread over processes: {type(e).__name__} {e}')
     if not (tools / 'spu/facts.py').exists() and 'import facts' in (tools / 'spu/translate.py').read_text(encoding='utf8'): bad.append('tools/spu/facts.py is missing')
 
-    loops = re.findall(r'^LOOP\((\w+)', (tools / 'code/split/spu_natives.inc').read_text(encoding='utf8'), re.M); listed = [l.split()[3] for f in (tools / 'game').glob('natives.txt') for l in (l.split(';')[0] for l in f.read_text(encoding='utf8').splitlines()) if l.strip()]
+    loops = re.findall(r'^(?:LOOP|WHOLE|PIECE)\((\w+)', (tools / 'code/split/spu_natives.inc').read_text(encoding='utf8'), re.M); listed = [w[3 + (w[3] in ('function', 'piece'))] for f in (tools / 'game').glob('natives.txt') for l in (l.split(';')[0] for l in f.read_text(encoding='utf8').splitlines()) if (w := l.split()) and w[3] not in ('entry', 'closely')]      # those two are for the translator alone
     if loops != listed: bad.append(f'the native loops of the SPU programs do not fit: spu_natives.inc has {loops}, tools/game/natives.txt {listed}')
     for p in (q for q in R.rglob('*') if q.suffix.lower() in ('.exe', '.dll', '.pyd')):
         for d in dlls(p):

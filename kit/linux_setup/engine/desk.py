@@ -22,6 +22,8 @@ def usable(p):                                                         # why the
     if not os.access(q, os.W_OK): return _('This folder cannot be written to.')
     if 'noexec' in opt or kind in ('vfat', 'exfat', 'ntfs', 'ntfs3', 'fuseblk', 'msdos'): return _('Programs cannot be started from this drive ({k}). Use the device itself, or an SD card that the Steam Deck has formatted.', k=kind)
     return ''
+def others_things(p):                                                  # a folder that is not empty and holds no installation of ours, finished or not: files of the same name would be written over
+    p = Path(p); ours = ('files.json', '~setup', 'player'); return _('This folder has other files in it. Choose an empty or a new one.') if p.is_dir() and any(p.iterdir()) and not any((p / n).exists() for n in ours) else ''
 def cards(): U = os.environ.get('USER', ''); return [Path(m) for m, (k, o) in mounts().items() if k in GOOD and 'noexec' not in o and any(str(m).startswith(x) and str(m) != x.rstrip('/') for x in ('/run/media/', '/media/', '/mnt/')) and os.access(m, os.W_OK) and not str(m).startswith('/mnt/wsl')]
 def deck():
     try: return Path('/sys/devices/virtual/dmi/id/product_name').read_text().strip() in ('Jupiter', 'Galileo')
