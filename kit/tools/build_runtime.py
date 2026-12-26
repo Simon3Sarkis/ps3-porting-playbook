@@ -19,7 +19,7 @@ rule lib
   deps = msvc
   description = $in
 rule link
-  command = "{where.LLD_LINK}" -nologo -out:$out @$out.rsp -debug -opt:ref -stack:67108864 {os.environ.get('TMX_LINK_MORE', '')} user32.lib gdi32.lib shell32.lib
+  command = "{where.LLD_LINK}" -nologo -out:$out @$out.rsp -debug -opt:ref -stack:67108864 {os.environ.get('TMX_LINK_MORE', '')} user32.lib gdi32.lib shell32.lib bcrypt.lib winhttp.lib
   rspfile = $out.rsp
   rspfile_content = $in_newline
 '''

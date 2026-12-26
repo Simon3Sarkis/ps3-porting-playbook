@@ -79,7 +79,7 @@ class Program:
         s.closely = hashlib.sha1(b).hexdigest() in CLOSELY and os.environ.get('TMX_SPU_CLOSELY') != '0'
         s.whole = {a: h for (image, sha, a), h in FUNCTIONS.items() if image == p['image'] and hashlib.sha1(b).hexdigest() == sha}
         if s.kind == 0:
-            sh = section_ranges(b) if p['kind'] == 'elf' else None; s.entry = p['entry']; s.pic = False
+            sh = section_ranges(b) if p['kind'] == 'elf' else None; s.entry = p['entry']; s.pic = p['kind'] == 'module' and p['loads'][0]['at'] < 0x200 and struct.unpack_from('>I', b, 24)[0] < 0x2000      # a module linked for the very beginning is a piece that other SPU code loads wherever it has room; with much empty memory (+18) it is a whole program for an SPU of its own
             for l in p['loads']:
                 x = b[l['file']:l['file'] + l['bytes']]; data.append((l['at'], x))
                 for k in range(0, len(x) & ~3, 4):
@@ -139,7 +139,7 @@ class Program:
         if a in s.ins and not a & 3 and (a in s.code or s.sound(a)):
             s.enter.add(a); s.heads.add(a); call and s.calls.add(a); s.follow(a); return True
     def discover(s):
-        if not s.pic:  # absolute addresses: in data and in constants
+        if not s.pic or s.kind == 0:  # absolute addresses: in data and in constants
             for at, x in s.data:
                 for k in range(0, len(x) & ~3, 4):
                     if at + k in s.code: continue
@@ -149,7 +149,7 @@ class Program:
             n = len(s.code), len(s.enter)
             for a in sorted(s.code):
                 i = s.ins[a]
-                if i.op == 'ila' and not s.pic: s.guess(i.i)
+                if i.op == 'ila' and (not s.pic or s.kind == 0): s.guess(i.i)
                 if i.op in IND or i.op == 'bisl':  # "branch to the next but one", used to switch interrupts
                     s.guess(a + 4)
             # what stands behind the end of a block and was not reached yet: jump table targets and functions called through pointers

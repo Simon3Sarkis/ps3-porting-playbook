@@ -279,7 +279,7 @@ static bool shaders(Chip& c, const State& s) {
     c.values_old |= c.unit_dirty || c.dirty & (VERTEX | FRAGMENT);
     if (u32 d = c.unit_dirty) { c.unit_dirty = 0; for (u32 i = 0; i < kTextures + kVertexTextures; i++) if (d >> i & 1 && unit_info(c, s, i)) c.dirty |= i < kTextures ? FRAGMENT : VERTEX; }
     if (c.dirty & VERTEX) {
-        c.dirty &= ~VERTEX; bool before = vertex_as_before(c, s); u64 k = before ? c.vertex_now : vertex_key(s); chip_stats.vertex_keys += !before; if (k != c.vertex_now || !c.vs) { Ticks t{ chip_stats.translating }; c.vs = vertex_part(s, k); c.vertex_now = k; if (c.vs->reads.empty()) vertex_constants(s, c.vs->reads); }
+        c.dirty &= ~VERTEX; bool before = vertex_as_before(c, s); u64 k = before ? c.vertex_now : vertex_key(s); chip_stats.vertex_keys += !before; if (k != c.vertex_now || !c.vs) { Ticks t{ chip_stats.translating }; c.vs = vertex_part(s, k); c.vertex_now = k; if (c.vs->reads.empty()) vertex_constants(s, c.vs->reads); if (moves_on && !c.vs->place.known) vertex_place(s, c.vs->place); }
     }
     if (c.dirty & FRAGMENT) {
         c.dirty &= ~FRAGMENT; for (u32 i = 0; i < kTextures; i++) { c.kinds[i] = c.unit[i].kind; if (c.unit[i].on && c.kinds[i].compare && c.kinds[i].type == VK_IMAGE_VIEW_TYPE_CUBE) ONCE("rsx: unit %u compares with the depth in a cube, which is not written: if a shader reads it, that light is wrong", i); } std::span<const TextureKind, kTextures> kinds(c.kinds); u64 k = fragment_key(s, kinds); chip_stats.fragment_keys++;
@@ -329,11 +329,15 @@ static void send_early(Chip& c) {                                     // at the 
     if (every && n >= (c.in_pass ? every * 4 : every)) { send(c); c.sent_number = recording_number(); c.unsent = 1; chip_stats.early++; }
 }
 static bool looks_at_depth(const State& s) { return (s(0xA74) | s(0x328) | s(0x380)) & 1; }
+static float aa_across(const Chip& c) { return c.s && ((*c.s)(0x208) >> 12 & 15) ? 2.f : 1.f; }
+static bool shaken(const Chip& c, const State& s) { return scene_two_samples && upscale::shake.x != 0 && c.bound.width == 1280 && c.bound.height == 720 && s(0x208) >> 12 & 15; }
+static float shifted(const Chip& c, u32 k) { if (!scene_two_samples) return 0; const float x = (float)c.bound.width * c.scale[0] / (float)std::max(1.f, aa_across(c)); return k ? -2 * upscale::shake.y / ((float)c.bound.height * c.scale[1]) : 2 * upscale::shake.x / x; }      // of the whole picture, by a part of a pixel of the scene
 static void fill_vertex(Chip& c, const State& s) {
     VertexBlock& v = c.vblock; memcpy(v.attribute, c.geo.attribute, sizeof v.attribute); memcpy(v.current, c.geo.current, sizeof v.current); viewport(s, c.bound.width, c.bound.height, v);
     // For an upscaler the whole scene is shifted by a part of a pixel, each picture another one. All its draws, the triangles over the whole picture too: they find their pixels by the place on the screen and take only the ray of the view from the
     // corners, and that has to be shifted with the rest. Smoke is drawn at half the size into the same pictures: half the way there
     if (upscale::shake.x != 0 && of_the_scene(c.bound)) { const float half = 1280.f > std::abs(s.f(0xA30)) * 3 ? 0.5f : 1; v.clip_offset[0] += 2 * upscale::shake.x * half / ((float)c.bound.width * c.scale[0]); v.clip_offset[1] -= 2 * upscale::shake.y * half / ((float)c.bound.height * c.scale[1]); }
+    if (shaken(c, s)) { v.clip_offset[0] += shifted(c, 0); v.clip_offset[1] += shifted(c, 1); }
     v.first_index = c.geo.first_index; v.base_index = (s32)s(0x173C); v.frequency_modulo = s(0x1FC0); v.point_size = s.f(0x1EE0) * c.scale[1];       // the rest: fill_fragment
 }
 static u32 fill_fragment(Chip& c, const State& s) {                   // returns the number of constants
@@ -410,6 +414,9 @@ static bool draw(Chip& c, State& s, bool again) {
     if (c.condition == Chip::ASK) { VkConditionalRenderingBeginInfoEXT i{ VK_STRUCTURE_TYPE_CONDITIONAL_RENDERING_BEGIN_INFO_EXT }; i.buffer = c.condition_buffer; i.offset = c.condition_slot * 4; c.begin_condition(b, &i); }
     if (all) c.sent_index_buffer = VK_NULL_HANDLE;                    // also when this draw has no indices: the next one must not take it for bound
     if (c.geo.indexed) { const VkBuffer indices_in = c.geo.ready ? shelf_memory().buffer : r.buffer; const VkIndexType type = c.geo.as_shorts ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32; if (indices_in != c.sent_index_buffer || type != c.sent_index_type) { vkCmdBindIndexBuffer(b, indices_in, 0, type); c.sent_index_buffer = indices_in; c.sent_index_type = type; } vkCmdDrawIndexed(b, c.geo.count, 1, (u32)((c.geo.ready ? c.geo.got.at : index_at) / (c.geo.as_shorts ? 2 : 4)), c.geo.as_shorts ? -(s32)c.geo.lowest : 0, 0); } else vkCmdDraw(b, c.geo.count, 1, 0, 0);
+    if (moves_on && c.bound.width == 1280 && c.bound.height == 720 && s(0x208) >> 12 & 15 && s(0xA74) & 1 && s(0xA70) & 1 && !c.vs->info.textures && c.inline_data.empty())      // the scene: a target with two samples a pixel
+    { if (!c.vs->place.known) vertex_place(s, c.vs->place); if (!c.vs->way_asked) moves_seen_first(c.vs); scene_depth = c.bound.depth; for (u32 i = 0; i < 4; i++) { scene_view[i] = c.vblock.clip_scale[i]; scene_view[i + 4] = c.vblock.clip_offset[i]; } scene_view[4] -= shifted(c, 0); scene_view[5] -= shifted(c, 1);
+        moves_note(s, c.vs->place, c.vertex_now, c.vs->info.attributes, c.indexed, c.parts, { c.vs, r.buffer, c.sent_index_buffer, c.offsets[0], (u32)c.geo.topology, c.sent.cull, c.sent.front, c.geo.count, (u32)((c.geo.ready ? c.geo.got.at : index_at) / (c.geo.as_shorts ? 2 : 4)), c.geo.as_shorts ? -(s32)c.geo.lowest : 0, (u8)c.geo.as_shorts, c.geo.indexed, c.geo.restart }); }
     if (c.condition == Chip::ASK) c.end_condition(b);
     if (again) return true; after_drawing(c, c.what, c.sent.scissor); if (chip_watch) chip_watch(0, c.bound); if (hdr::active) light_too(c, s, used); return true;
 }
@@ -523,7 +530,7 @@ static u32 constants(State& s, u32 method, const u8* words, u32 n) {    // verte
     auto word = [&](u32 i) { u32 x; memcpy(&x, words + i * 4, 4); return _byteswap_ulong(x); };
     const u32 w = (method - 0x1F00) >> 2, at = s(0x1EFC) * 4 + w; u32 *r = &s.reg[method >> 2], i = 0; const __m128i order = _mm_set_epi8(12, 13, 14, 15, 8, 9, 10, 11, 4, 5, 6, 7, 0, 1, 2, 3);
     if (!(at & 3)) for (; i + 4 <= n; i += 4) { __m128i x = _mm_shuffle_epi8(_mm_loadu_si128((const __m128i*)(words + i * 4)), order); _mm_storeu_si128((__m128i*)(r + i), x); _mm_store_si128((__m128i*)s.constants[(at + i) >> 2 & 511], x); }
-    for (; i < n; i++) s.constants[(at + i) >> 2 & 511][(at + i) & 3] = r[i] = word(i); return n;
+    for (; i < n; i++) s.constants[(at + i) >> 2 & 511][(at + i) & 3] = r[i] = word(i); if (moves_on) moves_constants(at >> 2 & 511, (n + (at & 3) + 3) >> 2); return n;
 }
 u32 chip_values(State& s, u32 method, u32 step, const u8* words, u32 n) {
     if (!chip || !n) return 0; Chip& c = *chip; auto word = [&](u32 i) { u32 x; memcpy(&x, words + i * 4, 4); return _byteswap_ulong(x); };
@@ -631,6 +638,6 @@ void chip_answers(State&, void (*tell)(u32 where, u64 samples)) {
 bool chip_asked(u32 report) { return chip && std::any_of(chip->asked.begin(), chip->asked.end(), [&](auto& q) { return !((q.report ^ report) & 0xFFFFFF); }); }
 void chip_ask(u32 report, u32 where) { if (chip) chip->asked.push_back({ report, where }); }
 void chip_flip(State& s, const Shown& shown) {
-    if (!chip) return; Chip& c = *chip; chip_before_label(s); leave_pass(c); end_query(c); show(shown); c.recorded = false; changed_outside(c); chip_stats.frames++; shelf_flip(); mirror_flip(); pipes_flip();
+    if (!chip) return; Chip& c = *chip; chip_before_label(s); leave_pass(c); end_query(c); show(shown); c.recorded = false; changed_outside(c); chip_stats.frames++; moves_picture(); shelf_flip(); mirror_flip(); pipes_flip();
 }
 }

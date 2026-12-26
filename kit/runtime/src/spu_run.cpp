@@ -1,5 +1,10 @@
 // Runs SPU code: translated where the address can be entered, interpreted everywhere else.
 #include <tmx/spu.h>
+#include <algorithm>
+#include <atomic>
+#include <cstdio>
+#include <cstdlib>
+#include <vector>
 namespace tmx {
 void spu_load(Spu& c, const SpuProgram* p, u32 at, u32 from, u32 to) {
     u32 bias = p->relocatable ? at : 0, lo = p->lo + bias, hi = p->hi + bias; lo = lo > from ? lo : from; hi = hi < to ? hi : to; if (lo >= hi) return;
@@ -19,15 +24,25 @@ void spu_overwritten(Spu& c, u32 k, u32 from, u32 to) {
 int spu_repair(const SpuProgram& p, u32 k, u8* memory, u32& there) {
     const SpuRepair& r = p.repairs[k]; u8* at = memory + p.guest + r.at; there = (u32)ld32(at); if (there == r.is) return 0; if (there != r.was) return -1; st32(at, r.is); return 1;
 }
+// TMX_SPU_STEPS=1: where the interpreter had to begin, how often, and how many instructions it did from there, until translated code could go on. For natives.txt (`entry`) and for the translator; spu_steps_report writes it at the end of the log
+struct Step { std::atomic<u64> key, times, count; }; static Step steps[4096]; static const bool steps_on = [] { const char* e = getenv("TMX_SPU_STEPS"); return e && *e == '1'; }();
+static Step* step_at(Spu& c, u32 pc) {
+    u32 k = c.loaded_count; for (u32 i = 0; i < c.loaded_count; i++) if (pc >= c.loaded[i].lo && pc < c.loaded[i].hi) { k = i; break; } const SpuProgram* p = k < c.loaded_count ? c.loaded[k].program : nullptr; const u64 key = (u64)(uintptr_t)p >> 3 << 18 | ((p ? pc - c.loaded[k].bias : pc) & 0x3FFFF);
+    for (u32 i = (u32)((key ^ key >> 21) * 0x9E3779B1u >> 7) & 4095, n = 0; n < 64; i = (i + 1) & 4095, n++) { u64 was = 0; if (steps[i].key == key + 1 || steps[i].key.compare_exchange_strong(was, key + 1) || was == key + 1) return &steps[i]; } return nullptr;
+}
+void spu_steps_report(FILE* f) {
+    if (!steps_on) return; std::vector<const Step*> v; for (auto& s : steps) if (s.key) v.push_back(&s); std::sort(v.begin(), v.end(), [](auto a, auto b) { return a->count > b->count; });
+    fprintf(f, "  interpreted SPU code: program, address as it was linked, times begun, instructions\n"); for (size_t i = 0; i < v.size() && i < 200; i++) { const u64 k = v[i]->key - 1; const SpuProgram* p = (const SpuProgram*)(uintptr_t)(k >> 18 << 3); fprintf(f, "  step %-28s %05X %10llu %12llu\n", p ? p->name : "-", (u32)(k & 0x3FFFF), (unsigned long long)v[i]->times.load(), (unsigned long long)v[i]->count.load()); }
+}
 u32 spu_run(Spu& c, u8* ls, u32 pc, u32 until) {
-    u32 bias = c.bias, depth = c.depth; c.depth = 0; SpuUntil here{ until, c.until }; c.until = &here;
+    u32 bias = c.bias, depth = c.depth; c.depth = 0; SpuUntil here{ until, c.until }; c.until = &here; Step* step = nullptr;
     // A nested run also ends where an outer one does: the callers in between see an address that is not theirs and return too
     auto ends = [&] { for (SpuUntil* u = c.until; u; u = u->outer) if (pc == u->pc) return true; return pc == kSpuExit; };
     while (!ends()) {
         SpuFn* f = nullptr; pc &= 0x3FFFC; const SpuProgram* p = nullptr;
         for (u32 k = 0; k < c.loaded_count && !f; k++) if (pc >= c.loaded[k].lo && pc < c.loaded[k].hi && (f = spu_find(*c.loaded[k].program, c.loaded[k].bias, pc))) { c.bias = c.loaded[k].bias; c.loaded[k].used = ++c.clock; if (pc == c.loaded[k].program->entry + c.bias) p = c.loaded[k].program; }
         if (p && p->kind == 1 && spu_natives) if (SpuNative* n = spu_natives(*p); n && n(c, ls)) { pc = spu::go(c.r[0]); continue; }    // a job at its beginning, done by effects_*.cpp
-        if (!f) { c.interpreted++; c.interpreted_at = pc; }
+        if (!f) { c.interpreted++; c.interpreted_at = pc; if (steps_on) { if (!step && (step = step_at(c, pc))) step->times++; if (step) step->count++; } } else step = nullptr;
         pc = f ? f(c, ls, pc) : spu_step(c, ls, pc); if (pc == kUnwind) { if (here.outer) break; pc = c.resume; continue; } if (!f && c.int_enabled) pc = spu_interrupt(c, pc, true);
     }
     c.until = here.outer; c.bias = bias; c.depth = depth; return pc;

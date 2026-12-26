@@ -1,3 +1,13 @@
-[('services', '(s64)(s32)A(1) * 60000000)', '(s64)(s32)A(1) * 1000000)', 'latercalls'), ('services', '(y - 1980) << 25', '(y - 1900) << 25', 'latercalls'), ('services', 'std::filesystem::remove_all(f.path(), x);', 'std::filesystem::remove(f.path(), x);', 'latercalls'),
- ('saves', 'st32(m + A(1), 1); put_text(A(1) + 4, "Player", 64); } return OK;', 'st32(m + A(1), 0); put_text(A(1) + 4, "Player", 64); } return OK;', 'latercalls'), ('pads', 'mice.exchange(true)', 'mice.load()', 'latercalls'),
- ('spu_threads', 'else if (kind == 2) for (u32 j = 0; j + 4 <= size; j += 4) st32(t.ls + at + j, from); }', '}', 'rawimage'), ('spu_threads', 'if (entry & 3 || entry >= LS) return EINVAL_;', '', 'rawimage')]
+[('services', '(s64)(s32)A(1) * 60000000)', '(s64)(s32)A(1) * 1000000)', 'latercalls'),
+ ('services', '(y - 1980) << 25', '(y - 1900) << 25', 'latercalls'),
+ ('services', 'std::filesystem::remove_all(f.path(), x);', 'std::filesystem::remove(f.path(), x);', 'latercalls'),
+ ('saves', 'st32(m + A(1), 1); put_text(A(1) + 4, "Player", 64); } return OK;', 'st32(m + A(1), 0); put_text(A(1) + 4, "Player", 64); } return OK;', 'latercalls'),
+ ('pads', 'mice.exchange(true)', 'mice.load()', 'latercalls'),
+ ('net', 'return x.first == n || x.second == n;', 'return x.first == n;', 'webcalls'),
+ ('net', 'if (A(3) < need) return HTTP_INSUFFICIENT;', '', 'webcalls'),
+ ('png_dec', 'j.upside_down ? p.height - 1 - y : y', 'y', 'pngcalls'),
+ ('png_dec', 'a << 24 | (v & 0xFFFFFF)', 'v << 8 | a', 'pngcalls'),
+ ('np', 'clan_requests |= 1u << i;', '', 'clancalls'),
+ ('np', ': NP_OFFLINE; }\nLIB(sceNpClansUpdate', ': (u64)OK; }\nLIB(sceNpClansUpdate', 'clancalls'),
+ ('saves', '0x70 + 8 * k', '0x68 + 8 * k', 'quietlist'),
+ ('saves', 'if (r == LAST && q.automatic) return CANCELLED | 1ull << 32;', '', 'quietlist')]

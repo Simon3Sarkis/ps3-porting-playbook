@@ -10,6 +10,7 @@
 #include <new>
 #include <thread>
 #include <tuple>
+#include <vector>
 #include <immintrin.h>
 namespace tmx::rt { void log(const char* format, ...); [[noreturn]] void stop(const char* format, ...); }
 namespace tmx::rt::gpu {
@@ -143,6 +144,10 @@ bool relay_presented(VkResult& r) {
     if (!show_state) return false; if (running) tell(); for (u32 i = 0; show_state == 1 && !halted; i++) if (i < 2000) _mm_pause(); else { u32 one = 1; WaitOnAddress((volatile void*)&show_state, &one, 4, 50); }
     const bool done = show_state == 2; show_state = 0; r = (VkResult)show_result.load(); return done;
 }
+void relay_do(void (*what)(void*), const void* data, unsigned bytes) {
+    if (!running) { std::vector<unsigned char> copy((const unsigned char*)data, (const unsigned char*)data + bytes); what(copy.data()); return; } struct Do { void (*what)(void*); void* unused; }; u8* p; Do* d = start<Do>(bytes, [](u8* q) { Do& x = *(Do*)q; x.what(q + sizeof(Do)); }, p); d->what = what; memcpy((u8*)d + sizeof(Do), data, bytes);
+}
+PFN_vkCmdBlitImage relay_blit() { return running ? real_vkCmdBlitImage : vkCmdBlitImage; }
 void relay_halt() { if (!running) return; halted = true; for (int i = 0; i < 500 && inside; i++) Sleep(1); }
 void relay_stop() {
     if (!running) return; drain(); ending = true; bell++; WakeByAddressSingle((void*)&bell); recorder.join(); running = false;

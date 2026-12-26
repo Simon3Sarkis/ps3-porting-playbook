@@ -463,7 +463,9 @@ static u64 image_open(Ppu& c, u8* m, u32 image, u32 fd, u64 from) {
 SYS(156, spu_image_open) { static Native *open = find_library("cellFsOpen"), *close = find_library("cellFsClose"); u32 image = A(0), fd = library_memory.take(16, 16); c.r[3] = A(1); c.r[4] = 0; c.r[5] = fd; c.r[6] = c.r[7] = 0; u64 r = open(c, m); u32 f = (u32)ld32(m + fd); library_memory.give(fd); if (r) return r; r = image_open(c, m, image, f, 0); c.r[3] = f; close(c, m); return r; }
 SYS(260, spu_image_open_by_fd) { return image_open(c, m, A(0), A(1), A64(2)); }
 
+} namespace tmx { void spu_steps_report(FILE* f); } namespace tmx::rt {      // spu_run.cpp
 void report_spus(FILE* f) {
+    spu_steps_report(f);
     for (u32 i = 0; i < made_count; i++) if (SpuThread* t = made[i]; t && (t->raw ? t->raw->made.load() : t->group && t->group->state == Group::RUNNING)) {
         const Spu& c = t->c; fprintf(f, "  %08X %-28s %s%s%s; last channel at %05X, link %05X; %llu KB moved, %llu commands, %llu instructions interpreted (last at %05X); loaded", t->id, t->name, t == mine ? "THIS ONE " : "", t->raw && !t->raw->runs ? "is stopped" : t->doing ? "waits for " : "runs", t->doing ? t->doing : "", c.at, spu::w0(c, 0) & 0x3FFFF, t->moved >> 10, t->commands, c.interpreted, c.interpreted_at);
         for (u32 k = 0; k < c.loaded_count && k < 16; k++) fprintf(f, " %s@%X", c.loaded[k].program->name, c.loaded[k].bias + c.loaded[k].program->lo); fprintf(f, "\n");

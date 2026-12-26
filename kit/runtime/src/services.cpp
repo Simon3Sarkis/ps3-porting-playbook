@@ -73,7 +73,7 @@ static u64 game_data_check(Ppu& c, u8* m, const char* who) {          // (versio
     put_text(m, par, t["TITLE"], 128); for (u32 i = 0; i < 20; i++) { char k[16]; snprintf(k, sizeof k, "TITLE_%02u", i); put_text(m, par + 128 + 128 * i, t[k], 128); } put_text(m, par + 0xA80, t["TITLE_ID"], 10); put_text(m, par + 0xA8C, t["VERSION"], 6); st32(m + par + 0xA94, n["ATTRIBUTE"]); st32(m + par + 0xA98, n["PARENTAL_LEVEL"]);
     st32(m + par + 0xA9C + 256, ~0u); st32(m + par + 0xAA0 + 256, 0);        // { size of the folder, of what the system adds }, KB; -1: not counted
     log("%s \"%s\": %s", who, name.c_str(), have ? "there" : "new"); guest_call(c, f, { result, get, set }); s32 r = (s32)ld32(m + result); u32 p = (u32)ld32(m + set);
-    if (r == 1) return OK;                                            // "leave it as it is" is no failure: a game of 2008 answers 1 whenever its folder is there, and takes everything but 0 from here for a broken one
+    if (r == 1) return OK;                                            // "leave it as it is" is no failure: one game answers 1 whenever its folder is there, and takes everything but 0 from here for a broken one
     if (r < 0 && r >= -4) { log("%s: the game's function answers with error %d (%u KB are missing)", who, r, (u32)ld32(m + result + 4)); return GAMEDATA_CBRESULT; }
     if (r) stop("%s: the game's function answers %d, which is not known", who, r);
     if (!p) { if (!have) log("%s: a new folder, but no parameters for it", who); return have ? OK : GAMEDATA_PARAM; }

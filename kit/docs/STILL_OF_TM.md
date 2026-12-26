@@ -44,7 +44,7 @@ Both games were brought together: everything of the first game's version 1.0.0 a
 | `runtime/src/player.cpp` | nothing named; notices and dialogs as TM needs them. Not read line by line | 9 |
 | `runtime/src/services.cpp` | nothing: `36524` is a number of days that is also an address | - |
 | `runtime/src/settings.cpp` | rows for signs (`hud`), camera and effects, and `mouse_car` in the renewing of old files. Not moved: the order of the rows is the order in the player's settings.ini, and the setup has the same table (`options.cpp`); both have to change together | 9 |
-| `runtime/src/shaders.cpp` | line 450: the comparison with the depth in a cube texture is left out ("never compared by this game"), so another game would get a wrong picture without a message. Not cured today: the texture's "compare" flag may be set where nobody reads it, so whether a loud stop is safe for TM can only be seen with its recorded frames and the card.  Line 261 is a comment about a rare jump | 8 |
+| `runtime/src/shaders.cpp` | line 450: the comparison with the depth in a cube texture is left out ("never compared by this game"), so another game would get a wrong picture without a message. Not cured today: the texture's "compare" flag may be set where nobody reads it, so whether a loud stop is safe for TM can only be seen with its recorded frames and the card. Before the second game draws. Line 261 is a comment about a rare jump | 8 |
 | `runtime/src/trophies.cpp` | nothing: a colour that is also an address | - |
 | `runtime/src/video.cpp` | H.264 only, "all of the game's movies are H.264": stops with a clear text | 8 |
 

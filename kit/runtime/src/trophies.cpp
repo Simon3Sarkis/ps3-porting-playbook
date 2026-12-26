@@ -126,6 +126,10 @@ LIB(sceNpTrophyUnlockTrophy) {  // (context, handle, number, platinum's number*)
     Lock l(lock); std::shared_ptr<Set> s; if (u64 r = find(A(0), A(1), &s, true)) return r; if (!A(3)) return BAD_ARGUMENT; u32 top; const u64 r = earn(s, A(2), top); if (r == OK) st32(m + A(3), top); return r;
 }
 bool trophies::give(uint32_t n) { Lock l(lock); u32 top; return open_set && earn(open_set, n, top) == OK; }
+LIB(sceNpTrophyGetGameInfo) {  // (context, handle, { all, platinum, gold, silver, bronze, title[128], text[1024], 4 bytes }*, { the same five numbers of what is unlocked }*), one of the two may be 0
+    Lock l(lock); std::shared_ptr<Set> s; if (u64 r = find(A(0), A(1), &s, true)) return r; if (!A(2) && !A(3)) return BAD_ARGUMENT; u32 all[5]{}, got[5]{}; for (auto& [_, t] : s->trophies) { const u32 k = t.grade == 'P' ? 1 : t.grade == 'G' ? 2 : t.grade == 'S' ? 3 : 4; all[0]++; all[k]++; if (t.when) got[0]++, got[k]++; }
+    if (u8* p = m + A(2); A(2)) { memset(p, 0, 1176); for (u32 i = 0; i < 5; i++) st32(p + 4 * i, all[i]); strncpy((char*)p + 20, s->title.c_str(), 127); } if (u8* p = m + A(3); A(3)) for (u32 i = 0; i < 5; i++) st32(p + 4 * i, got[i]); return OK;
+}
 LIB(sceNpTrophyGetTrophyInfo) {  // (context, handle, number, { number, grade, name[128], text[1024], hidden }*, { time, number, unlocked as one byte }*), one of the two may be 0
     Lock l(lock); std::shared_ptr<Set> s; if (u64 r = find(A(0), A(1), &s, true)) return r; if (!A(3) && !A(4)) return BAD_ARGUMENT; auto i = s->trophies.find(A(2)); if (i == s->trophies.end()) return NO_SUCH_TROPHY; const Trophy& t = i->second; if (t.hidden && !t.when) return HIDDEN;
     if (u8* p = m + A(3); A(3)) { memset(p, 0, 1164); st32(p, i->first); st32(p + 4, t.grade == 'P' ? 1 : t.grade == 'G' ? 2 : t.grade == 'S' ? 3 : 4); strncpy((char*)p + 8, t.name.c_str(), 127); strncpy((char*)p + 136, t.detail.c_str(), 1023); p[1160] = t.hidden; }

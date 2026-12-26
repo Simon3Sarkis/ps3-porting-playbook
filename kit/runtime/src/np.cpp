@@ -33,6 +33,7 @@ MANAGER(sceNpManagerRegisterCallback, !A(0), return OK)
 MANAGER(sceNpManagerUnregisterCallback, false, return OK)
 MANAGER(sceNpManagerGetStatus, !A(0), st32(m + A(0), ~0u); return OK)  // SCE_NP_MANAGER_STATUS_OFFLINE
 MANAGER(sceNpManagerGetCachedInfo, !A(1), return ENOENT_)             // (user, info*): what was kept from the last sign-in. This user has no PSN account; the game says so and leaves its online menu.
+MANAGER(sceNpManagerGetAvatarUrl, !A(0), return NP_OFFLINE)
 MANAGER(sceNpManagerGetNpId, !A(0), return NP_OFFLINE)
 MANAGER(sceNpManagerGetNetworkTime, !A(0), return NP_OFFLINE)
 MANAGER(sceNpManagerGetAccountRegion, !A(0) || !A(1), return NP_OFFLINE)
@@ -55,12 +56,48 @@ BASIC(sceNpBasicAddBlockListEntry, !A(0), BASIC_NOT_CONNECTED)
 BASIC(sceNpBasicAddPlayersHistoryAsync, !A(0), BASIC_NOT_CONNECTED)
 BASIC(sceNpBasicRecvMessageAttachmentLoad, !A(1) || !A(2), BASIC_INVALID_DATA_ID)       // (which, buffer, size*): the game was not started from an invitation
 BASIC(sceNpBasicGetFriendListEntryCount, !A(0), NP_ID_NOT_FOUND)     // the lists belong to an account
+BASIC(sceNpBasicGetFriendPresenceByIndex, !A(1) || !A(2), NP_ID_NOT_FOUND)      // (which, who*, state*, options)
+BASIC(sceNpBasicAddFriend, !A(0), BASIC_NOT_CONNECTED)
+BASIC(sceNpBasicAbortGui, false, BASIC_NOT_CONNECTED)                // no window for messages is open
+BASIC(sceNpBasicRecvMessageCustom, false, BASIC_NOT_CONNECTED)
+BASIC(sceNpBasicGetCustomInvitationEntryCount, !A(0), NP_ID_NOT_FOUND)
 BASIC(sceNpBasicGetFriendPresenceByIndex2, !A(1) || !A(2), NP_ID_NOT_FOUND)
 BASIC(sceNpBasicGetFriendPresenceByNpId2, !A(0) || !A(1), NP_ID_NOT_FOUND)
 BASIC(sceNpBasicGetBlockListEntryCount, !A(0), NP_ID_NOT_FOUND)
 BASIC(sceNpBasicGetBlockListEntry, !A(1), NP_ID_NOT_FOUND)
 BASIC(sceNpBasicGetPlayersHistoryEntryCount, !A(1), NP_ID_NOT_FOUND)
 BASIC(sceNpBasicGetPlayersHistoryEntry, !A(2), NP_ID_NOT_FOUND)
+
+LIB(sceNpCustomMenuRegisterActions) { NpLock l; return np_on ? (u64)OK : NP_NOT_INITIALIZED; }      // entries for the menu of a friend, which nobody opens here
+
+// ---- clans: the library starts and gives out requests, and each one is refused: nobody is signed in. The numbers of its errors are from memory
+static bool clans_on; static u32 clan_requests;                       // a bit for each request that is open, numbers from 1 on
+constexpr u64 CLANS_ALREADY = 0xFFFFFFFF80022701ull, CLANS_NOT_INITIALIZED = 0xFFFFFFFF80022702ull, CLANS_EXCEEDS_MAX = 0xFFFFFFFF80022705ull, CLANS_INVALID_ARGUMENT = 0xFFFFFFFF80022707ull;
+LIB(sceNpClansInit) { NpLock l; if (!np_on) return NP_NOT_INITIALIZED; if (clans_on) return CLANS_ALREADY; clans_on = true; clan_requests = 0; return OK; }
+LIB(sceNpClansTerm) { NpLock l; if (!clans_on) return CLANS_NOT_INITIALIZED; clans_on = false; return OK; }
+LIB(sceNpClansCreateRequest) { NpLock l; if (!clans_on) return CLANS_NOT_INITIALIZED; if (!A(0)) return CLANS_INVALID_ARGUMENT; for (u32 i = 0; i < 32; i++) if (!(clan_requests >> i & 1)) { clan_requests |= 1u << i; st32(m + A(0), i + 1); return OK; } return CLANS_EXCEEDS_MAX; }
+static bool clan_request(u32 n) { return n && n <= 32 && clan_requests >> (n - 1) & 1; }
+LIB(sceNpClansDestroyRequest) { NpLock l; if (!clans_on) return CLANS_NOT_INITIALIZED; if (!clan_request(A(0))) return CLANS_INVALID_ARGUMENT; clan_requests &= ~(1u << (A(0) - 1)); return OK; }
+static u64 clan_ask(u32 n) { NpLock l; return !clans_on ? CLANS_NOT_INITIALIZED : !clan_request(n) ? CLANS_INVALID_ARGUMENT : NP_OFFLINE; }
+LIB(sceNpClansUpdateClanInfo) { return clan_ask(A(0)); }
+LIB(sceNpClansSearchByProfile) { return clan_ask(A(0)); }
+LIB(sceNpClansSearchByName) { return clan_ask(A(0)); }
+LIB(sceNpClansSendInvitation) { return clan_ask(A(0)); }
+LIB(sceNpClansSendInvitationResponse) { return clan_ask(A(0)); }
+LIB(sceNpClansCancelInvitation) { return clan_ask(A(0)); }
+LIB(sceNpClansSendMembershipRequest) { return clan_ask(A(0)); }
+LIB(sceNpClansSendMembershipResponse) { return clan_ask(A(0)); }
+LIB(sceNpClansCancelMembershipRequest) { return clan_ask(A(0)); }
+LIB(sceNpClansDisbandClan) { return clan_ask(A(0)); }
+LIB(sceNpClansLeaveClan) { return clan_ask(A(0)); }
+LIB(sceNpClansKickMember) { return clan_ask(A(0)); }
+LIB(sceNpClansChangeMemberRole) { return clan_ask(A(0)); }
+LIB(sceNpClansCreateClan) { return clan_ask(A(0)); }
+LIB(sceNpClansGetClanInfo) { return clan_ask(A(0)); }
+LIB(sceNpClansGetClanList) { return clan_ask(A(0)); }
+LIB(sceNpClansGetMemberList) { return clan_ask(A(0)); }
+LIB(sceNpClansUpdateMemberInfo) { return clan_ask(A(0)); }
+LIB(sceNpClansUpdateAutoAcceptStatus) { return clan_ask(A(0)); }
 
 // ---- score, lookup and title user storage: three libraries of one pattern. A title context holds transactions; a transaction runs one request, which is polled.
 // The contexts are real, a request is refused when it starts. So no transaction ever has something to wait for: a poll says "finished" with that error.
@@ -90,6 +127,8 @@ LIB(sceNpLookupCreateTitleCtx) { return lookup.open_title(A(0), A(0), A(1)); }  
 LIB(sceNpLookupDestroyTitleCtx) { return lookup.close_title(A(0)); }
 LIB(sceNpLookupCreateTransactionCtx) { return lookup.open_transaction(A(0)); }
 LIB(sceNpLookupDestroyTransactionCtx) { return lookup.close_transaction(A(0)); }
+LIB(sceNpLookupAbortTransaction) { return lookup.abort(A(0)); }
+LIB(sceNpLookupUserProfileAsync) { return lookup.request(); }
 LIB(sceNpLookupPollAsync) { return lookup.poll(A(0), A(1)); }
 LIB(sceNpScoreAbortTransaction) { return score.abort(A(0)); }
 #define REQUEST(name, x) LIB(name) { return x.request(); }

@@ -41,7 +41,7 @@ VkShaderModule module(Module& m) {                                    // by whic
     VkShaderModuleCreateInfo i{ VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO }; i.codeSize = code.size() * 4; i.pCode = code.data(); VkShaderModule x = VK_NULL_HANDLE; if (vkCreateShaderModule(device.device, &i, nullptr, &x)) m.bad = true; m.made = x; m.glsl = {}; return x;
 }
 template <class Part, class Info> Part* part(std::unordered_map<u64, std::unique_ptr<Part>>& all, u64 key, bool vertex, const Info& info) {
-    { Read r; if (auto i = all.find(key); i != all.end()) return i->second.get(); } auto p = std::make_unique<Part>(); p->info = info(); p->module.glsl = std::move(p->info.glsl); p->info.glsl = {}; p->module.vertex = vertex; p->module.key = key;
+    { Read r; if (auto i = all.find(key); i != all.end()) return i->second.get(); } auto p = std::make_unique<Part>(); p->info = info(); if constexpr (requires { p->text; }) p->text = p->info.glsl; p->module.glsl = std::move(p->info.glsl); p->info.glsl = {}; p->module.vertex = vertex; p->module.key = key;
     if (p->module.glsl.starts_with("#error")) { log("rsx: %s program %016llX: %.200s", vertex ? "vertex" : "fragment", key, p->module.glsl.c_str()); chip_stats.bad_shaders++; p->module.bad = true; } Write w; auto [i, fresh] = all.try_emplace(key); if (fresh) i->second = std::move(p); return i->second.get();
 }
 

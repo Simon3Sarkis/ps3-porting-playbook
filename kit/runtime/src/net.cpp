@@ -52,6 +52,7 @@ static void close_socket(const Sock& s) {
 
 LIB(sys_net_initialize_network_ex) { log("network library starts with %X bytes, no cable", (u32)ld32(m + A(0) + 4)); return OK; }   // { memory*, size, flags }
 LIB(sys_net_finalize_network) { Net hold; for (auto& [_, s] : sockets) close_socket(s); sockets.clear(); return OK; }
+LIB(sys_net_free_thread_context) { return OK; }                         // (thread, flags): what the network library keeps for one thread; here that is nothing
 LIB(sys_net_show_ifconfig) { log("GAME: lo0 127.0.0.1; eth0 no carrier"); return OK; }
 LIB(socket) {
     u32 kind = A(1), protocol = A(2); if (A(0) != 2) return fail(c, N_AFNOSUPPORT); if (kind != STREAM && kind != DGRAM && kind != RAW && kind != DGRAM_P2P && kind != STREAM_P2P) return fail(c, N_PROTONOSUPPORT);
@@ -218,6 +219,43 @@ LIB(cellHttpInit) { if (!A(0) || !A(1)) return HTTP_NO_BUFFER; return http.excha
 LIB(cellHttpEnd) { return http.exchange(false) ? OK : HTTP_NOT_INIT; }
 LIB(cellHttpInitCookie) { if (!A(0) || !A(1)) return HTTP_NO_BUFFER; return cookies.exchange(true) ? HTTP_INIT : OK; }
 LIB(cellHttpEndCookie) { return cookies.exchange(false) ? OK : HTTP_NOT_INIT; }
+// Clients and transactions can be made and set up as on a console; a request then finds no connection. The numbers of the errors are from memory
+static SRWLOCK web_lock = SRWLOCK_INIT; static std::map<u32, u32> web; static u32 web_next = 0x100;      // number -> 0: a client, else the client of this transaction
+constexpr u64 HTTP_NO_STRING = 0xFFFFFFFF80710005ull, HTTP_INSUFFICIENT = 0xFFFFFFFF80710006ull, HTTP_BAD_URI = 0xFFFFFFFF80710007ull, HTTP_BAD_CLIENT = 0xFFFFFFFF80710010ull, HTTP_BAD_TRANS = 0xFFFFFFFF80710011ull, HTTP_NO_CONNECTION = 0xFFFFFFFF80710012ull, HTTP_NOT_SENT = 0xFFFFFFFF80710013ull;
+#define WEB struct WebHold { WebHold() { AcquireSRWLockExclusive(&web_lock); } ~WebHold() { ReleaseSRWLockExclusive(&web_lock); } } web_hold; if (!http) return HTTP_NOT_INIT
+static bool is_client(u32 n) { auto i = web.find(n); return i != web.end() && !i->second; } static bool is_trans(u32 n) { auto i = web.find(n); return i != web.end() && i->second; }
+static u64 web_client(u32 n) { WEB; return is_client(n) ? OK : HTTP_BAD_CLIENT; } static u64 web_trans(u32 n, u64 then) { WEB; return is_trans(n) ? then : HTTP_BAD_TRANS; }
+LIB(cellHttpCreateClient) { WEB; if (!A(0)) return HTTP_NO_BUFFER; web[++web_next] = 0; st32(m + A(0), web_next); return OK; }
+LIB(cellHttpDestroyClient) { WEB; if (!is_client(A(0))) return HTTP_BAD_CLIENT; const u32 n = A(0); std::erase_if(web, [n](auto& x) { return x.first == n || x.second == n; }); return OK; }
+LIB(cellHttpCreateTransaction) { WEB; if (!A(0)) return HTTP_NO_BUFFER; if (!is_client(A(1))) return HTTP_BAD_CLIENT; if (!A(2) || !A(3)) return HTTP_NO_STRING; web[++web_next] = A(1); st32(m + A(0), web_next); return OK; }      // (number*, client, method*, address*)
+LIB(cellHttpDestroyTransaction) { WEB; if (!is_trans(A(0))) return HTTP_BAD_TRANS; web.erase(A(0)); return OK; }
+LIB(cellHttpClientSetVersion) { return web_client(A(0)); }
+LIB(cellHttpClientSetPipeline) { return web_client(A(0)); }
+LIB(cellHttpClientSetKeepAlive) { return web_client(A(0)); }
+LIB(cellHttpClientSetAutoRedirect) { return web_client(A(0)); }
+LIB(cellHttpClientSetCookieStatus) { return web_client(A(0)); }
+LIB(cellHttpClientSetConnTimeout) { return web_client(A(0)); }
+LIB(cellHttpClientSetSendTimeout) { return web_client(A(0)); }
+LIB(cellHttpClientSetRecvTimeout) { return web_client(A(0)); }
+LIB(cellHttpClientSetResponseBufferMax) { return web_client(A(0)); }
+LIB(cellHttpClientSetUserAgent) { return web_client(A(0)); }
+LIB(cellHttpClientSetProxy) { return web_client(A(0)); }
+LIB(cellHttpClientSetAutoAuthentication) { return web_client(A(0)); }
+LIB(cellHttpClientSetHeader) { return web_client(A(0)); }
+LIB(cellHttpClientSetSslCallback) { return web_client(A(0)); }
+LIB(cellHttpClientCloseAllConnections) { return web_client(A(0)); }
+LIB(cellHttpClientPollConnections) { return web_trans(~0u, 0) == HTTP_NOT_INIT ? HTTP_NOT_INIT : web_client(A(0)) ? HTTP_BAD_CLIENT : HTTP_NO_CONNECTION; }      // (client, transaction*, time to wait): which of its connections has something; there is none
+LIB(cellHttpRequestSetContentLength) { return web_trans(A(0), OK); }
+LIB(cellHttpSendRequest) { static bool told; if (!told) log("a request to a web server: there is no connection"); told = true; if (A(3)) st32(m + A(3), 0); return web_trans(A(0), HTTP_NO_CONNECTION); }      // (transaction, data*, size, sent*)
+LIB(cellHttpRecvResponse) { if (A(3)) st32(m + A(3), 0); return web_trans(A(0), HTTP_NOT_SENT); }
+LIB(cellHttpResponseGetStatusCode) { return web_trans(A(0), HTTP_NOT_SENT); }
+LIB(cellHttpResponseGetContentLength) { return web_trans(A(0), HTTP_NOT_SENT); }
+LIB(cellHttpUtilParseUri) {  // ({ scheme*, host*, user*, password*, path*, port, 0 }*, text*, pool*, its size, size needed*): the parts are texts in the pool; the port is 0 if the text names none
+    if (!A(1)) return HTTP_NO_STRING; const std::string s = string_at(A(1), 4096); size_t k = s.find("://"); if (k == std::string::npos || !k) return HTTP_BAD_URI; const std::string scheme = s.substr(0, k); k += 3; const size_t slash = std::min(s.find('/', k), s.size()); std::string host = s.substr(k, slash - k), user, pass, path = s.substr(slash); u32 port = 0;
+    if (size_t at = host.rfind('@'); at != std::string::npos) { user = host.substr(0, at); host = host.substr(at + 1); if (size_t c2 = user.find(':'); c2 != std::string::npos) { pass = user.substr(c2 + 1); user = user.substr(0, c2); } } if (size_t c2 = host.rfind(':'); c2 != std::string::npos) { port = (u32)atoi(host.c_str() + c2 + 1); host = host.substr(0, c2); } if (host.empty()) return HTTP_BAD_URI;
+    const std::string* part[5] = { &scheme, &host, &user, &pass, &path }; u32 need = 0; for (auto* p : part) need += (u32)p->size() + 1; if (A(4)) st32(m + A(4), need); if (!A(2)) return A(4) ? OK : HTTP_NO_BUFFER; if (A(3) < need) return HTTP_INSUFFICIENT; if (!A(0)) return HTTP_NO_BUFFER;
+    u32 to = A(2); for (u32 i = 0; i < 5; i++) { st32(m + A(0) + 4 * i, to); memcpy(m + to, part[i]->c_str(), part[i]->size() + 1); to += (u32)part[i]->size() + 1; } st32(m + A(0) + 20, port); st32(m + A(0) + 24, 0); return OK;
+}
 LIB(cellHttpsInit) { if (A(0) && !A(1)) return HTTP_NO_BUFFER; return https.exchange(true) ? HTTP_INIT : OK; }
 LIB(cellHttpsEnd) { return https.exchange(false) ? OK : HTTP_NOT_INIT; }
 }

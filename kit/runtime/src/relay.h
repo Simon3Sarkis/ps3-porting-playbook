@@ -7,6 +7,8 @@
 namespace tmx::rt::gpu {
 void relay_start(VkDevice);                                           // after vk_load_device: changes the pointers, if wanted
 extern void (*recorder_begins)();                                      // called by the new thread
+void relay_do(void (*what)(void* data), const void* data, unsigned bytes);      // done by the recorder in its turn, or at once without one: for what records with functions of its own. Only the driver's own functions may be used there
+PFN_vkCmdBlitImage relay_blit();                                        // the driver's own, for relay_do
 void relay_halt();                                                    // after a lost card: the recorder makes no more calls, and this comes back when it is outside of the driver (or after half a second)
 bool relay_present(VkQueue, VkSwapchainKHR, VkSemaphore ready, unsigned image);   // TMX_RELAY_SHOW=1: the recorder shows the picture too, in its turn. false: it does not, show it yourself. Until relay_presented has been asked nobody else may touch the chain
 bool relay_presented(VkResult& r);                                    // waits until the last one is shown; false: none was given

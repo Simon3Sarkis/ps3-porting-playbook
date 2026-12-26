@@ -37,6 +37,20 @@ An upscaler draws the 3D scene smaller, shifts it a little in each frame, and ma
 - Changing the quality while playing could have taken images away that the card still used. Wait for the card first.
 - Smoke laid over the picture *after* the upscaler made edges crawl in front of fire.
 
+## When the game has no motion of its own
+
+An older game often has no motion blur, so nothing in it says where a pixel was in the last frame. You can find it out in the renderer (`kit/runtime/src/moves.h`, `moves.cpp`, `up_scene.inc`):
+
+1. **The still world** follows from the depth and the two cameras, this frame's and the last one's. That is most of the picture.
+2. **What moves by itself:** for every draw that writes depth, note the constants its position depends on. The vertex program itself tells you which ones (`vertex_place`). Compare them with the same draw of the last frame.
+3. **Draw only those that changed once more**, with both sets of constants, into a small picture of motion. Test for equal depth, or cards with holes (leaves, fences) smear.
+4. **Find out where the game keeps its camera matrix** and where the matrices of its things begin (`move_mark`). Bones that a program counts out need the whole block, not single constants.
+5. A constant that was never noted is "not known", never zero. Zero makes one wrong triangle across the whole screen.
+
+**Make the pipelines for this beside the game.** Made on the drawing thread, they cost us about ten hitches of up to 136 ms in the first minutes; beside it, one of 38 ms.
+
+Smoke and glass still have no motion of their own here. Ours expects a scene of 1280x720 with two samples a pixel; another form of scene needs its own step.
+
 ## What we ship, and what the player fetches
 
 Read in full on 25 December 2026: FSR SDK 2.4.0, DLSS 310.9.16, XeSS 3.0.2. **We are not lawyers. Read the licences yourself before you publish.**

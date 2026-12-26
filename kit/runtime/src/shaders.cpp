@@ -5,6 +5,7 @@
 // nouveau and envytools, and what the game's own programs and frames show. Where they leave a choice, the comment at the place says what was chosen.
 //
 // Registers are initialised with 0, outputs of a vertex program with (0, 0, 0, 1).
+#include "moves.h"
 #include "gpu.h"
 #include <algorithm>
 #include <atomic>
@@ -618,6 +619,21 @@ void vertex_constants(const State& s, std::vector<Span>& to) {         // the sa
     auto one = [&](const u32* w) { VertexWords i{ w }; if (i.jump() || i.call()) { u32 t = i.target(); far_end = std::max(far_end, t); low |= t < start; } for (int k = 0; k < 3; k++) if ((i.source(k) & 3) == 3) { u32 c = i.bits(1, 12, 10) & 511; used[c >> 6] |= 1ull << (c & 63); all |= i.bits(3, 1, 1); } return i.end() || (i.scalar() == S_RET && i.test() == 7); };
     for (u32 pc = start; pc < kProgram; pc++) if (one(s.program[pc]) && pc >= far_end) break; if (low) for (u32 pc = 0; pc < start; pc++) one(s.program[pc]); if (all) { to.push_back({ 0, 512 }); return; }
     for (u32 c = 0; c < 512; c++) if (used[c >> 6] >> (c & 63) & 1) { if (!to.empty() && c < to.back().to + 4) to.back().to = c + 1; else to.push_back({ c, c + 1 }); }
+}
+// Backwards through the program: what does output 0 depend on? With jumps nothing is ever settled and the walk is repeated until nothing is added
+void vertex_place(const State& s, VertexPlace& to) {
+    to = {}; to.known = true; u32 start = s(0x1EA0) % kProgram, last = start; bool jumps = false; for (u32 pc = start; pc < kProgram; pc++) { VertexWords i{ s.program[pc] }; jumps |= i.jump() || i.call() || i.scalar() == S_RET; if (i.jump() || i.call()) last = std::max(last, i.target()); if (i.end() && pc >= last) { last = pc; break; } last = std::max(last, pc); }
+    u8 temporary[64] = {}, codes[2] = {}, counts[2] = {}, output = 15; auto turned = [](u32 m) { return (m >> 3 & 1) | (m >> 1 & 2) | (m << 1 & 4) | (m << 3 & 8); }; bool more = true;
+    auto want = [&](const VertexWords& i, int k, u32 mask, bool each) {      // operand k is needed; mask: the parts of the result; each: every part of the result needs only its own part
+        const u32 x = i.source(k); u32 parts = 0; for (u32 j = 0; j < 4; j++) if (!each || mask >> j & 1) parts |= 1u << (x >> (14 - 2 * j) & 3); const bool relative = (x & 3) == 3 ? i.bits(3, 1, 1) : i.bits(0, 27, 1); auto add = [&](u8& to, u32 m) { if (m & ~(u32)to) { to |= (u8)m; more = true; } };
+        if ((x & 3) == 3) { const u32 c = i.bits(1, 12, 10) & 511; if (relative) to.indexed = true; else to.fixed[c >> 6] |= 1ull << (c & 63); } else if ((x & 3) != 2) add(temporary[x >> 2 & 63], parts); if (relative && (x & 3) >= 2) add(counts[i.bits(0, 24, 1)], 1u << i.bits(0, 0, 2)); };
+    for (int round = 0; more && round < 32; round++) { more = false; for (u32 pc = last + 1; pc-- > start;) {
+        VertexWords i{ s.program[pc] }; const u32 v = i.vector(), sc = i.scalar(), vt = i.bits(0, 15, 6), st = i.bits(3, 7, 6), out = i.bits(3, 2, 5), ccs = i.bits(0, 25, 1); const bool to_output = i.bits(0, 30, 1), update = i.bits(0, 29, 1) || i.bits(0, 14, 1), maybe = i.bits(0, 13, 1) && i.test() != 7; const u32 vm = turned(i.bits(3, 13, 4)), sm = turned(i.bits(3, 17, 4));
+        u32 need_v = 0, need_s = 0; const bool address = v == V_ARL || v == V_ARR || v == V_ARA; if (address) need_v = counts[vt & 1] & vm; else if (v) { if (vt != 63) need_v |= temporary[vt] & vm; if (to_output && out == 0) need_v |= output & vm; if (update) need_v |= codes[ccs] & vm; }
+        if (sc && !i.jump() && !i.call()) { if (st != 63) need_s |= temporary[st] & sm; else if (out == 0) need_s |= output & sm; if (update && !v) need_s |= codes[ccs] & sm; }
+        if (!jumps && !maybe) { if (address) counts[vt & 1] &= ~vm; else if (v) { if (vt != 63) temporary[vt] &= ~vm; if (to_output && out == 0) output &= ~vm; } if (sc) { if (st != 63) temporary[st] &= ~sm; else if (out == 0) output &= ~sm; } }
+        if (need_v) { static const u8 use[32] = { 0, 1, 3, 5, 7, 3, 3, 3, 3, 3, 3, 3, 3, 1, 1, 1, 3, 0, 3, 3, 3, 0, 1, 1, 1, 1 }; const bool each = (v >= 1 && v <= 4) || (v >= 9 && v <= 16) || (v >= 18 && v <= 20) || v >= 22; for (int k = 0; k < 3; k++) if (use[v] >> k & 1) want(i, k, need_v, each); }
+        if (need_s) want(i, 2, need_s, false); if ((need_v || need_s) && maybe) codes[ccs] = 15; if (jumps) codes[0] = codes[1] = 15; } if (!jumps) break; }
 }
 u64 fragment_code(const State& s, u32& units, u32& inputs) {
     ProgramText t(s); Hash h(6); u32 far_end = 0; bool relative = false; units = inputs = 0;
