@@ -82,7 +82,7 @@ static u64 wait_for_block() {                                           // micro
     const u64 from = micros(); while (given_up = late_block(), given_up && micros() - from < sound_waits) sleep_micros(300); if (!given_up) for (int i = 0; i < 10 && half_block(); i++) sleep_micros(100);   // the rest of it
     u64 t = micros() - from; late_now = t >= 3000; Guard g_; report_.waited++; report_.waited_us += t; report_.waited_most = std::max(report_.waited_most, t); return given_up ? t : 0;
 }
-constexpr u64 kLeast = 4600;                                           // microseconds between two blocks at least. A block is 5333. Faster than its sound engine can follow (it was 2000), the clock runs into the next hole at once, and so on for seconds: 37 gaps in 2 s were counted in the port of Resistance
+constexpr u64 kLeast = 4600;                                           // microseconds between two blocks at least. A block is 5333. Faster than its sound engine can follow (it was 2000), the clock runs into the next hole at once, and so on for seconds: 37 gaps in 2 s were counted in the port of the second game
 static DWORD WINAPI clock_main(void*) {
     SetThreadDescription(GetCurrentThread(), L"sound clock"); DWORD task = 0; AvSetMmThreadCharacteristicsW(L"Pro Audio", &task); u64 begin = micros(), last = 0;
     for (u64 n = 1;; n++) {
