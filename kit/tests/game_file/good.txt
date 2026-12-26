@@ -62,3 +62,6 @@ second_cache = main  painter
 sound = beeper
 [folders]
 renamed = exe/old name  >  exe/game
+[start]
+set = TMX_SHELF   1
+set = TMX_RING ram

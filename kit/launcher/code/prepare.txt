@@ -1,6 +1,7 @@
 ; How a player's own files become tmx_code.dll. This is the pattern: tools/game_file.py makes the recipe of the game out of it (build/made/prepare.txt), which the launcher reads (src/prepare.cpp).
 ; A line behind "for program |" or "for library |" stands there once for each program or library of game.txt, one behind "if libraries |" if there is any. {file} {name} {code} {spu} {elf} ...: from there.
 ; {--hooks} {--patches} {--sizes} {--natives} {--repairs}: the option with the list of the game, {hooks} ...: the list alone; nothing if the game has none
+; {--profile}: how often every part of the translated program ran while somebody played (game.txt: profile): the compiler then knows which parts have to be fast. Names and numbers only
 ; {llvm} {python} are the tools shipped with the port. Everything runs in the port's main folder. Lines with ; are explanation.
 ;
 ; run  | share of the bar | what the player reads | command. Runs again when a file behind "from:" changed (a folder: any
@@ -17,7 +18,7 @@ run | 8 | the programs of the SPUs | {python} -I -X utf8 tools/spu/translate.py{
 ; starts (spu.h, SPU_ISA). Without AVX-512 {only_narrow} is -DTMX_SPU_ONLY_NARROW and the second build is left out
 headers | tools/code/include tools/code/split
 flags | -nologo -std:c++20 -O2 -clang:-ffp-contract=off -GS- -Zc:threadSafeInit- -X -w -DTMX_MODULE -Itools/code/split/include -imsvc {llvm}/lib/clang/20/include -Itools/code/include -Itools/code/split
-for program | code | {code}/*.cpp | -arch:AVX2
+for program | code | {code}/*.cpp | -arch:AVX2{--profile}
 for library | code | generated/{name}/*.cpp | -clang:-march=x86-64-v3 -clang:-frounding-math
 code | generated/spu/*.cpp | -arch:AVX2 -clang:-frounding-math {only_narrow}
 wide | generated/spu/p#*.cpp | -clang:-march=x86-64-v4 -clang:-mavx512vbmi -clang:-mprefer-vector-width=256 -clang:-frounding-math | w

@@ -1,11 +1,13 @@
 // Saved games and trophies of this game from the player's RPCS3. Only looked at and copied: nothing there is changed, moved or opened for writing.
+// Every game keeps its saves in its own way: a game that can take them over has a bring_saves.cpp of its own in its launcher/src. The kit's one finds none, and then nothing is asked.
 // What was chosen is put beside our own saves as NAME~coming, whole and compared with its source. The game takes it at its next start, before it reads a save (runtime/src/saves.cpp, saves_take_over), and keeps the own one that was there as NAME~kept.
 #pragma once
 #include "sources.h"
 namespace tmx::ui {
 struct OldSave {
     fs::path at, trophies;                                            // the folder of the save; TROPUSR.DAT of the same user, empty = there is none with a trophy in it
-    std::string user, name, title; uint64_t bytes = 0; int64_t written = 0;      // user: "00000001"; name: of the folder, "BCUS98106-FIXED-"; written: when it was saved last, seconds since 1970
+    std::string user, name, title; uint64_t bytes = 0; int64_t written = 0;      // user: "00000001"; name: of the folder, "TITLE_ID-..."; written: when it was saved last, seconds since 1970
+    bool ours = false;                                                // from another folder of this port, not from RPCS3: then settings and all come along
     int story = -1, won = 0;                                          // percent of the story, -1 = not known; trophies won
 };
 std::vector<OldSave> old_saves(const std::vector<fs::path>& drives);     // all users of these consoles' hard drives (dev_hdd0), the newest first. What is not a save of this game, or is damaged, is not in it

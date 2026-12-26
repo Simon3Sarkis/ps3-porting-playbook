@@ -15,7 +15,7 @@ struct Key { const char *name; char many; const char* form; }; struct Kind { con
 const std::vector<Kind>& kinds() {
     static const std::vector<Kind> all = {
         { "game", '1', false, { { "title", '1', "text" }, { "title_id", '1', "title_id" }, { "program", '1', "name" }, { "short_name", '1', "word" }, { "version", '1', "word" }, { "icon", '1', "path" }, { "edition", '1', "text" }, { "edition_short", '1', "text" }, { "what_to_bring", '1', "text" },
-            { "other_edition", '*', "text" }, { "sounds_like", '0', "small" }, { "lost_by_leaving", '0', "text" }, { "copy_size", '0', "text" }, { "careful_waits", '0', "yes" } } },
+            { "other_edition", '*', "text" }, { "sounds_like", '0', "small" }, { "lost_by_leaving", '0', "text" }, { "copy_size", '0', "text" }, { "careful_waits", '0', "yes" }, { "profile", '0', "list" } } },
         { "program", '+', true, { { "start", '1', "guest" }, { "file", '1', "exe" }, { "sha1", '1', "sha1" }, { "bytes", '1', "number" }, { "from", '1', "from" }, { "code", '1', "code" }, { "spu", '1', "exe" }, { "hooks", '0', "list" }, { "patches", '0', "list" } } },
         { "system", '1', false, { { "version", '1', "version" } } },
         { "library", '*', true, { { "file", '1', "prx" }, { "sha1", '1', "sha1" }, { "bytes", '1', "number" }, { "from", '1', "from" }, { "place", '1', "hex" }, { "imports_from", '1', "number" } } },
@@ -26,6 +26,7 @@ const std::vector<Kind>& kinds() {
         { "spu", '0', false, { { "sizes", '0', "list" }, { "natives", '0', "list" }, { "repairs", '0', "list" }, { "not_in_picture", '0', "words" } } },
         { "threads", '0', false, { { "second_cache", '0', "words" }, { "sound", '0', "words" } } },
         { "folders", '0', false, { { "renamed", '*', "renamed" } } },
+        { "start", '0', false, { { "set", '*', "variable" } } },
     }; return all;
 }
 // ---- forms
@@ -55,7 +56,7 @@ const char* bad_form(string_view form, string_view v) {              // null: it
     if (f("version")) return is_version(v) ? nullptr : "a version as the console writes it, like 01.23"; if (f("number")) return is_number(v) ? nullptr : "a whole number above 0"; if (f("hex")) return v.size() <= 8 && all_of(v, [](char c) { return digit(c) || (c >= 'A' && c <= 'F'); }) ? nullptr : "a hexadecimal number of capital letters and digits";
     if (f("sha1")) return is_sum(v) ? nullptr : "40 hexadecimal digits in small letters"; if (f("path")) return is_path(v) ? nullptr : "a path below the folder of the game with / between the folders"; if (f("guest")) return v[0] == '/' && is_path(v.substr(1)) ? nullptr : "a path of the console, like /dev_bdvd/...";
     if (f("sized")) return split(v, a, b) && is_number(a) && is_path(b) ? nullptr : "a length in bytes and a path"; if (f("package")) return split(v, a, b) && split(b, c, d) && is_version(a) && is_number(c) && is_sum(d) ? nullptr : "a version, a length in bytes and a SHA-1";
-    if (f("from")) return split(v, a, b) && (a == "disc" || a == "update" || a == "system") && is_path(b) ? nullptr : "disc, update or system, and a path in it"; if (f("renamed")) return is_renamed(v, a, b) ? nullptr : "OLD > NEW"; return "of a known form";
+    if (f("from")) return split(v, a, b) && (a == "disc" || a == "update" || a == "system") && is_path(b) ? nullptr : "disc, update or system, and a path in it"; if (f("renamed")) return is_renamed(v, a, b) ? nullptr : "OLD > NEW"; if (f("variable")) return split(v, a, b) && a.size() > 4 && a.starts_with("TMX_") && all_of(a, [](char c) { return digit(c) || big(c) || c == '_'; }) && is_word(b) ? nullptr : "a variable TMX_... and its value, one word"; return "of a known form";
 }
 // ---- lines
 struct Section { const Kind* kind; string name; unsigned line; std::map<string, std::pair<unsigned, Lines>> values; };      // name -> its first line, its values
@@ -103,6 +104,7 @@ string read_game_file(string_view text, GameFile& o, string* dump) {
         else if (kind == "disc") { o.longest_name = number(one("longest_name")); o.samples = sized("sample"); }
         else if (kind == "pictures") o.states = one("states"); else if (kind == "spu") { o.sizes = one("sizes"); o.natives = one("natives"); o.repairs = one("repairs"); o.not_in_picture = several("not_in_picture"); }
         else if (kind == "threads") { o.second_cache = several("second_cache"); o.sound_threads = several("sound"); }
+        else if (kind == "start") for (auto& x : many("set")) { string_view a, b; split(x, a, b); o.start.push_back({ string(a), string(b) }); }
         else if (kind == "folders") for (auto& x : many("renamed")) { string_view a, b; is_renamed(x, a, b); o.renamed.push_back({ string(a), string(b) }); }
     }
     auto line_of = [](const Section& s, const char* k) { return s.values.find(k)->second.first; }; auto text_of = [](const Section& s, const char* k) { return s.values.find(k)->second.second[0]; };
@@ -122,7 +124,7 @@ string read_game_file(string_view text, GameFile& o, string* dump) {
     if (!o.has_update) for (const char* kind : { "program", "data" }) if (!each(kind, [&](const Section& s, auto&) { return !text_of(s, "from").starts_with("update ") || r.wrong(line_of(s, "from"), "from names the update, but there is no [update]"); })) return r.error;
     if (dump) {
         dump->clear(); for (auto& s : r.all) { *dump += string("[") + s.kind->name + (s.name.empty() ? "" : " " + s.name) + "] line " + std::to_string(s.line) + "\n"; for (auto& k : s.kind->keys) if (auto i = s.values.find(k.name); i != s.values.end()) for (auto& v : i->second.second) {
-            string t = v; const string_view f = k.form; string_view a, b; if (f == "hex") { char x[16]; snprintf(x, sizeof x, "%llX", (unsigned long long)number(v, 16)); t = x; } else if (f == "renamed") { is_renamed(v, a, b); t = string(a) + " > " + string(b); } else if (f == "words" || f == "small" || f == "package") { t.clear(); for (auto& w : words(v)) t += (t.empty() ? "" : " ") + w; } else if (f == "sized" || f == "from") { split(v, a, b); t = string(a) + " " + string(b); }
+            string t = v; const string_view f = k.form; string_view a, b; if (f == "hex") { char x[16]; snprintf(x, sizeof x, "%llX", (unsigned long long)number(v, 16)); t = x; } else if (f == "renamed") { is_renamed(v, a, b); t = string(a) + " > " + string(b); } else if (f == "words" || f == "small" || f == "package" || f == "variable") { t.clear(); for (auto& w : words(v)) t += (t.empty() ? "" : " ") + w; } else if (f == "sized" || f == "from") { split(v, a, b); t = string(a) + " " + string(b); }
             *dump += string("  ") + k.name + " = " + t + "\n"; } }
     }
     return {};

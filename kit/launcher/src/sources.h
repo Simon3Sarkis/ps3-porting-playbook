@@ -9,16 +9,24 @@
 #include "game_file.h"
 namespace tmx::ui {
 namespace fs = std::filesystem;
-struct Package { fs::path at; std::string title, version, needs, sum; uint64_t bytes = 0, should = 0; };      // what the open header of an update package says (.pkg). version: the one it brings, "01.04"; needs: the one that has to be there first, empty = none; sum: its own SHA-1, over everything but the last 32 bytes; should: how long it is when it is whole
-struct Found { bool ok = false, warning = false; std::string message; fs::path at; bool image = false; uint64_t bytes = 0; std::vector<Package> packages; std::string id, help; };      // at: the folder that holds PS3_GAME (disc), PARAM.SFO (update), or the file. packages: the update is not installed yet, these are its steps in their order. id: whose it is, as far as that can be read. help: what the player can do, where message only says what is wrong
+constexpr bool kFetches = true;                                       // the setup offers to download what is missing (fetch.h)
+bool without_update();                                                // the game has no update (game.txt), and nothing is said about one. A game that has one needs it
+struct Package { fs::path at; std::string title, label, version, needs, sum; uint64_t bytes = 0, should = 0; };      // what the open header of an update package says (.pkg). version: the one it brings, "01.04"; needs: the one that has to be there first, empty = none; sum: its own SHA-1, over everything but the last 32 bytes; should: how long it is when it is whole
+struct Found { bool ok = false, warning = false, bare = false, packed = false; std::string message; fs::path at; bool image = false; uint64_t bytes = 0; std::vector<Package> packages; std::string id, help, version; };      // at: the folder that holds PS3_GAME (disc), PARAM.SFO (update), or the file. packages: the update is not installed yet, these are its steps in their order. id: whose it is, as far as that can be read. help: what the player can do, where message only says what is wrong. bare, packed: RPCS3 without system software, and still in its archive (one_folder.h)
 Found check_disc(const fs::path&);                                    // a folder with PS3_GAME (or PS3_GAME itself, or its USRDIR), or a decrypted disc image
 Found check_update(const fs::path&);                                  // the installed update: the folder with the game's title id, or one above it, or RPCS3's folder; or a folder with its packages
 bool read_package(const fs::path&, Package&);                         // false: this is no PlayStation 3 package. Reads only the header and the end
 struct Steps { std::vector<Package> use; std::vector<std::string> missing; std::string cut; }; Steps steps_of(const std::vector<Package>&);      // of these packages the ones that lead from the disc's version to the last one; which versions are missing; what is wrong with one that is not whole
-std::vector<Package> packages_in(const fs::path&, int depth = 3);     // all packages in a folder and a little below it, of any game
+std::vector<Package> packages_in(const fs::path&, int depth = 3, std::vector<fs::path>* broken = nullptr);     // all packages in a folder and a little below it, of any game
 std::string short_version(const std::string&);                        // "01.23" -> "1.23"
-struct Decrypted { fs::path rpcs3, firmware; std::vector<fs::path> files; };      // rpcs3: it decrypts; else all files are there already, in the order of GameFile::plain()
+struct Decrypted { fs::path rpcs3, firmware; std::vector<fs::path> files; std::string system; };      // rpcs3: it decrypts; else all files are there already, in the order of GameFile::plain(). system: the version of its system software, "4.93"; empty = not known
 Found check_decryption(const fs::path&, Decrypted* out = nullptr);    // rpcs3.exe (or its folder), or a folder with files that are decrypted already
+std::string tested_systems(const char* between = " and ");            // "4.92 and 4.93"
+bool tested_system(const std::string& version);                       // the port was made and tested with it
+enum class Library { AS_TESTED, SAME, OTHER, NONE };                  // SAME: only the number of the version in it is another one; bytes is then as it was tested. OTHER: a library, but of another make: it may work. NONE: this is no decrypted library
+Library library_kind(std::string& bytes, const std::string& sha);
+std::vector<fs::path> usual_places();                                // folders that people put RPCS3 into: the drives, desktop, documents and so on
+fs::path rpcs3_of_player(const std::vector<fs::path>& places, const fs::path& not_below);      // rpcs3.exe of the one the player uses for this game: the one with the newest saved game of it; none has one: the first. not_below: our own copy does not count
 fs::path find_rpcs3(const std::vector<fs::path>& beside);               // next to what was chosen, and where people put it
 const char* rpcs3_help(bool there);                                  // why RPCS3 is needed and what to do; there: only its system software is not right
 fs::path rpcs3_game(const fs::path& rpcs3_exe);                       // where RPCS3 has noted that the game lies (config/games.yml); empty = it does not know it

@@ -42,8 +42,8 @@ Words used here: **PPU** is the PS3's main processor, **SPUs** are its helper pr
 | 10 | scales and shapes | your game's own effects, one compute pass each |
 | 11 | rules for patches (`docs/INTERFACE.md`) | finding every place that counts frames |
 | 12 | SDL input layer | actions, button pictures and texts of your game |
-| 13 | setup window, settings, shader step, release script | your game's rows, look and icon |
-| 14 | not in it yet: see `steam-deck/` in Twisted Metal's source | all of it |
+| 13 | the one-folder setup, repair, update, fault report, settings program, shader step, guide maker, release script | your game's rows, look and icon |
+| 14 | `linux_setup`: a setup that installs the game on the Deck itself | the game program for Linux (see `steam-deck/` in Twisted Metal's source), your `game/` folder |
 | later | [`features/`](features/README.md): upscaling, HDR, photo mode, trophies | hooking them in |
 
 Steps 9 to 13 can run side by side. The reading for step 11 needs no graphics card and starts with step 0.
@@ -295,7 +295,11 @@ How ours looks and works, with the reasons: [INSTALL_AND_SETTINGS.md](INSTALL_AN
 **Done when:** it goes from an empty folder to the game in one go on a PC without developer tools, and every damaged or missing file is named.
 **Test:** only the packed file, an empty PATH, a folder with foreign letters; delete and damage each file in turn; close it at any moment.
 
-**What went wrong:** our first package could not install, because files were missing that only the developer's PC had. Package early, and again after every change of a tool.
+**What went wrong:**
+- Our first package could not install, because files were missing that only the developer's PC had. Package early, and again after every change of a tool.
+- An independent reviewer found ten things in the second game's setup after all our own tests were right: section 9 of [LESSONS.md](LESSONS.md).
+
+**How often each part of the program runs** can be recorded once and given along (`profile` in `game.txt`, names and numbers only). The compiler on the player's PC uses it. Our second game was 13 % slower without.
 
 ## 14. Linux and the Steam Deck
 
@@ -307,7 +311,15 @@ How ours looks and works, with the reasons: [INSTALL_AND_SETTINGS.md](INSTALL_AN
 - Every number for watts needs a count of the work done beside it. Our best figure once came from a version that left work out.
 - Don't create a virtual controller on a Deck where Steam runs: Steam hears it and may start a game.
 
-**Done when:** a typical scene holds a steady rate, controls and pictures are right, it survives sleep and wake, and a person has played it.
+**The setup on the Deck itself** (`kit/linux_setup`, paper: [`kit/docs/LINUX_SETUP.md`](kit/docs/LINUX_SETUP.md))
+
+Our first Deck version was an add-on: the game was built on a Windows PC and carried over. Players expected one download that simply installs, and they were right. It turned out to be less work than feared:
+- The translators run on Linux unchanged. With the same compiler and the same flags the machine code is **the same, byte for byte**, as from Windows, so what was proven before stays proven.
+- Bring your own compiler and Python in the download (about 100 MB packed). Then nothing depends on the player's system but the C library.
+- The Deck needs 14 to 20 minutes for a large game, at most 80 °C. Say so on the page, let it be stopped, and go on where it was.
+- RPCS3 does the decrypting there too, without a window, in a folder of yours. Old versions of it refuse to install the system software that way: offer a version you have tried.
+
+**Done when:** a typical scene holds a steady rate, controls and pictures are right, it survives sleep and wake, it installs from an empty folder in Desktop and Gaming Mode, and a person has played it.
 
 Open for us in the first game: 60 FPS in the heaviest scenes, and sound without breaks everywhere, above all over 30 FPS.
 

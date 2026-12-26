@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -43,9 +44,6 @@ struct DiscSlot {
   bool file_ok = true;           // a "Browse..." button for a file
   std::string filter_name = "Disc images (*.iso)", filter = "*.iso";
   std::string empty_note;        // while nothing is chosen
-  // With Options::look: a switch under the line while nothing right is there, to go on without it (empty = none).
-  // Not used yet: Choices::without says what the player chose.
-  std::string without;
 };
 
 struct DiscCheck {
@@ -53,6 +51,8 @@ struct DiscCheck {
   std::string message;
   // ok but worth a word (amber sign), e.g. "another dump than the recommended one: not tested".
   bool warn = false;
+  // not there, and that is fine: the game is installed without it (Options::look). Said in a friendly line, no red sign.
+  bool fine = false;
   std::string more;  // what the player can do about it, in smaller words
 };
 
@@ -74,7 +74,8 @@ struct Step {
 
 struct Choices {
   std::vector<std::filesystem::path> discs;  // one per slot; empty = not given
-  std::vector<bool> without;                 // DiscSlot::without's switch, per slot
+  std::vector<bool> without;                 // per slot: it goes on without this one (Options::settle says so)
+  bool get_optional = true;                  // "Get what is missing" brings what is not needed too
   std::filesystem::path install_dir;
   bool desktop_shortcut = true;
   bool start_menu_shortcut = true;
@@ -93,14 +94,39 @@ struct LookAnswer {
   std::vector<Answer> slots;
   std::string note;         // one more line under them
   bool stopped = false;     // by the player
+  std::filesystem::path in;  // the folder that is shown as the place; empty = the one that was asked for
   std::vector<uint8_t> art;  // the game's picture (PNG), if there is one
 };
 
+// One thing that "Get what is missing" brings (Options::missing).
+struct GetItem {
+  std::string name, from;    // "RPCS3", "github.com/RPCS3, the page of its makers"
+  uint64_t bytes = 0;
+  bool optional = false;
+};
+
+// The game's own look for the window in place of Windows' plain one: the parts as pictures, made by the program for every size. What is said, where it stands and what can be clicked stays the same.
+struct Skin {
+  enum Part { kGround, kButton, kButtonLit, kButtonDown, kMain, kMainLit, kMainDown, kMainOff, kTrack, kBar };
+  // Blue in the lowest byte, colours multiplied by alpha, width * height of them. kGround is the whole window; top and bottom: the part of it, in units, on which the
+  // contents stand. A button's picture is larger than the button by `reach` units on every side (a soft light round it).
+  std::function<std::vector<uint32_t>(Part, int width, int height, float scale, float top, float bottom)> paint;
+  float reach = 0.0f;
+  float width = 600.0f, margin = 24.0f;      // of the window, and from its edge to the part with the contents
+  float above = 18.0f, below = 12.0f;        // between the head and that part, and between it and the buttons
+  std::vector<uint8_t> font;                 // a TrueType file for the title, headings and buttons; empty: Windows' own
+  float font_size = 1.0f;                    // for letters that are smaller or larger than Windows' at the same size
+  bool capitals = false;                     // these texts in capitals
+  uint32_t text = 0, text2 = 0, off = 0, head = 0, head2 = 0, link = 0, line = 0, button = 0, main = 0, success = 0, caution = 0, error = 0;  // 0xRRGGBB; head: on the ground; button, main: the texts on them
+};
+
 struct Options {
+  // Optional: the look as it is known now. Asked at the start and after every search: another pointer = another look (the player's copy brought pictures).
+  std::function<std::shared_ptr<const Skin>()> skin;
   std::string game_name;     // "Forza Motorsport 3"
   std::string window_title;  // default: game_name + " Setup"
   std::string intro;         // one line under the name
-  std::vector<DiscSlot> discs;
+  std::vector<DiscSlot> discs;  // one that is `hidden` is not shown and not asked for
   // Checks a disc the player picked (slot index, path).
   std::function<DiscCheck(size_t, const std::filesystem::path&)> check_disc;
   // Optional: the game's own picture from a disc that checked out (slot, path): PNG bytes, e.g. the
@@ -115,8 +141,31 @@ struct Options {
   // It also gets what was chosen for a single line (slot, else -1), and what was dropped on the window. A file
   // means that file.
   std::function<LookAnswer(const std::filesystem::path&, int slot, StepContext&)> look;
-  std::string look_label, look_note, look_filter_name, look_filter, recommended;
+  std::string look_note, look_filter_name, look_filter;  // look_note: shown while there is no game yet
   std::filesystem::path look_first;  // looked through as soon as the window is there
+  // Optional: the order in which the lines are shown (slot numbers).
+  std::vector<size_t> order;
+  // Optional: the lines depend on each other (one brings what another is missing). Called after every change; may
+  // change what each line says and Choices::without.
+  std::function<void(Choices&, std::vector<DiscCheck>&, std::vector<bool>& shown)> settle;
+  // Optional: "Get what is missing". missing: what would be brought for these choices, shown with its address and size;
+  // empty = the card is not shown. get_steps: the steps that bring it, run only when the player presses the button.
+  // got: they are done, put what came into the choices. The page then shows the lines anew.
+  std::function<std::vector<GetItem>(const Choices&)> missing;
+  std::function<std::vector<Step>(const Choices&)> get_steps;
+  std::function<void(Choices&)> got;
+  std::string get_note, get_busy = "Getting what is missing. It can be stopped and goes on from there.";
+  std::vector<std::pair<std::string, std::string>> get_links;  // words and the page they open in the player's browser
+  std::string install_label = "INSTALL";
+  uint32_t accent[2] = {0, 0};  // the game's own colour (0xRRGGBB) for the light and the dark look; 0 = the one Windows has
+  // Optional: another folder to install into when the drive of the first has too little room; empty = none.
+  std::function<std::filesystem::path(const Choices&)> other_dir;
+  // An update: the folder of the installed version. It stays there whatever the free space is: the saved games lie in it. Only the
+  // player can choose another one; then these are said instead of intro, busy_text and install_label.
+  std::filesystem::path installed_at;
+  std::string beside_intro, beside_busy, beside_label = "INSTALL";
+  // Optional: is there an installed version in this folder? It is asked for a folder that the player drops or chooses. Empty = no.
+  std::function<std::filesystem::path(const std::filesystem::path&, bool below)> installation;
   // Optional: why the choices don't go together, though each is right by itself; empty = they do.
   std::function<std::string(const Choices&)> together;
   // Optional: once a disc is picked, other slots' discs found next to it (empty = none).
@@ -129,6 +178,8 @@ struct Options {
   std::function<uint64_t(const Choices&)> space_needed;
   // Optional: why nothing can be installed in this folder (a drive that is not there, a name that is too long); empty = it can. Shown under the folder.
   std::function<std::string(const std::filesystem::path&)> check_dir;
+  // Optional: the same, for what depends on the other choices (not inside the player's copy of the game).
+  std::function<std::string(const Choices&)> check_place;
   // The steps, made when the player presses Install.
   std::function<std::vector<Step>(const Choices&)> make_steps;
   std::string done_text;  // under "<game> is installed"
@@ -145,7 +196,9 @@ struct Options {
   Choices preset;
 };
 
-enum class Outcome { kPlay, kClosed, kUnavailable };
+// kOther: the player has pointed at an installed version (Options::installation); chosen->install_dir is its folder. The caller
+// shows the window again for that one.
+enum class Outcome { kPlay, kClosed, kUnavailable, kOther };
 
 // Shows the window and returns when it closes. *chosen gets the choices that were installed.
 // kUnavailable on platforms without the window (the caller falls back to its own way).
@@ -174,6 +227,8 @@ std::string MakeShortcut(const std::filesystem::path& lnk, const std::filesystem
 // setup_shortcut_folder when it is set (tests).
 std::filesystem::path DesktopFolder();
 std::filesystem::path StartMenuFolder();
+// Where a game goes when nobody says otherwise: %LOCALAPPDATA%\Programs\NAME
+std::filesystem::path DefaultDir(const std::string& game_name);
 
 // Free bytes on the drive of path (or of its nearest existing parent).
 uint64_t FreeSpace(const std::filesystem::path& path);
@@ -200,9 +255,12 @@ struct TestSwitches {
   // The page driven from inside, for tests; commands with ; between them, each after the search has ended:
   // look PATH | begin PATH (doesn't wait for the end) | slot NUMBER PATH (as "Change..." does) | drop PATH |
   // say (the choices into the log) | press NAME (again, stop, install, cancel,
-  // other SLOT NUMBER, without SLOT, extra) | snap NAME | wait MS | close. The clicks go through the window's
+  // other SLOT NUMBER, get, optional, link NUMBER (into the log), options, extra) | snap NAME | wait MS | close. The clicks go through the window's
   // own mouse messages, to the middle of what was drawn last.
   std::string script;
+  // Pictures for a guide: folders are shown under other names, "REAL=SHOWN|REAL=SHOWN", and "free=NUMBER" gigabytes ("freeC=NUMBER": on this drive). Only what is drawn changes.
+  std::string show_as;
+  int snap_at = 0;              // one more picture, "progress", when so many percent are done
   bool stay_on_choices = false; // only show (and snap) the first page, then close
   int screen_dpi = 0, screen_w = 0, screen_h = 0;  // a pretended screen: its scaling (96 = 100 %) and the room without the taskbar
   int gpu = -1;                 // the graphics card to describe in GpuFingerprint, -1 = as the game picks

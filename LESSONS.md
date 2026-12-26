@@ -196,3 +196,29 @@ For the second game we wrote a program that plays by itself: it finds the way, a
 **8.9 Work offline first.** Keep each level's map in a file and a small tool that walks a way over it without the game. A run takes minutes, the same question offline a second.
 
 **8.10 A level is played to its end when the next one has begun,** not when the last place was reached.
+
+## 9. The setup on other people's PCs
+
+**9.1 "Install again" deleted what it still needed.** Files that the translators had laid beside the programs were on nobody's list. The made-up game of our tests wrote nothing there, so every test was right. **Rule:** a made-up game does everything a real one does.
+
+**9.2 Repair deleted first and fetched afterwards.** **Rule:** what is damaged stays until the new one takes its place. Write down the last step before you do it, so that it can be done again from any point.
+
+**9.3 A folder that holds more than the disc.** Everything lying in it was counted as the game, and when the player cleaned up, the game asked for a repair at every start. **Rule:** only what the disc really has is the disc.
+
+**9.4 An update could delete a file of the player's** that had the name and size of one of ours. **Rule:** delete only what your own list says you made.
+
+**9.5 The place was asked for twice.** The log that already lay there made the folder "taken", and a second one came. **Rule:** choose once, when INSTALL is pressed.
+
+**9.6 A damaged file was called "not found",** because two lines that both say what is wrong were joined with "or". **Rule:** damage every file once and read the words the player gets.
+
+**9.7 The report was missing when it was needed most:** after a failed installation. **Rule:** try the fault report after every kind of failure.
+
+**9.8 Build folders were in the finished programs,** through `assert` and `__FILE__`. **Rule:** `-DNDEBUG`, `-ffile-prefix-map`, and a search of the finished file.
+
+## 10. Speed: ask what the time is spent on
+
+**10.1 Asking was dearer than writing.** One game sets its shaders' constants by about 2,000 small writes a picture, and before each one we asked Windows what else had been written there: 9 to 11 of 18 ms. Our own statistic counted only a part of it. **Rule:** samples of the thread with true call chains, before believing your own counters.
+
+**10.2 "It reaches 144 without the edge smoothing" was wrong.** Leaving that work out had also left out the glow. **Rule:** when you switch something off to see what it costs, look at the picture and name everything that is gone.
+
+**10.3 Rules of an unknown effect show in made-up pictures.** We put steps, bumps and discs in the place of the scene and let the game's own SPU program smooth them. That showed in an hour what recorded scenes had hidden. And compare first: two games carried two different versions of the same well-known program.

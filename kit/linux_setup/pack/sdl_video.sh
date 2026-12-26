@@ -1,0 +1,5 @@
+#!/bin/bash
+# sdl_video.sh SDL_SOURCES BUILD_FOLDER   SDL 3 for the setup's window: static, X11 (every desktop and Gaming Mode have it), software drawing, controllers. Its libraries are loaded at run time
+set -e; [ $# = 2 ] || { echo "sdl_video.sh SDL_SOURCES BUILD_FOLDER"; exit 2; }; S="$(realpath "$1")"; mkdir -p "$2"; B="$(realpath "$2")"; cd "$B"
+nice -n 10 cmake -G Ninja -S "$S" -B . -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-20 -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TEST_LIBRARY=OFF -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF -DSDL_INSTALL=OFF -DSDL_GPU=OFF -DSDL_RENDER=ON -DSDL_CAMERA=OFF -DSDL_AUDIO=OFF -DSDL_DIALOG=OFF -DSDL_VIDEO=ON -DSDL_WAYLAND=OFF -DSDL_X11=ON -DSDL_X11_SHARED=ON -DSDL_TRAY=OFF -DSDL_DEPS_SHARED=ON -DSDL_KMSDRM=OFF -DSDL_OPENGL=OFF -DSDL_OPENGLES=OFF -DSDL_VULKAN=OFF -DSDL_X11_XSCRNSAVER=OFF -DSDL_X11_XTEST=OFF > configure.log 2>&1 || { tail -n 25 configure.log; exit 1; }
+grep -E "X11|HIDAPI|LIBUDEV|JOYSTICK" configure.log | head -20; nice -n 10 ninja -j 10 > build.log 2>&1 || { grep -E "error|FAILED" build.log | head; exit 1; }; ls -la *.a

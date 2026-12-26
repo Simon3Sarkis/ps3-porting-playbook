@@ -1,6 +1,6 @@
 # Installation and settings: how it looks, works, and why it is simple
 
-What a player of our first port does, how it is built, and how you give your own game the same. The newest code is in [`features/setup-and-configuration`](features/setup-and-configuration); the toolkit's `kit/launcher` holds an earlier version of it that is still made for three separate choices. The Configuration program is in both (`kit/launcher/config`).
+What a player of our first port does, how it is built, and how you give your own game the same. The code for every game is in `kit/launcher`; the first game's own version is in [`features/setup-and-configuration`](features/setup-and-configuration). The Configuration program is in `kit/launcher/config`.
 
 ## What the player does
 
@@ -49,16 +49,16 @@ There is no settings window over the running game. If the game's own menus can t
 
 ## Give your game the same
 
-1. **What is general:** finding and checking files, one-folder search, fetching, unpacking, installing, repair, update, the Configuration program's `config.cpp` and `game.h`, the guide maker, the release checks.
+1. **What is general, and in `kit/launcher`:** finding and checking files, one-folder search, fetching, unpacking, installing, repair, update, the Configuration program's `config.cpp` and `game.h`, the guide maker, the release checks.
 2. **What you replace:**
 
    | File | With |
    |---|---|
    | `game.txt` in your game's folder | title, title id, checksums, files that every good copy has |
-   | `launcher/config/twisted_metal.cpp` | a file like it: name, rows your PC can grey out |
+   | `launcher/config/example.cpp`, `game.h` | a file like it: name, rows your PC can grey out |
    | `launcher/config/config.rc`, `launcher/launcher.rc` | your names, version and icon |
    | `launcher/src/options.cpp` | your table of settings |
-   | `launcher/src/art.cpp`, `launcher/overlay/style.h` | your look: shapes and colours made by code |
+   | `launcher/look/` in your game's folder | your look: colours, lettering, pointer, setup window (`make_setup_look`). `own_look.py` says what is missing |
    | `launcher/src/where.h` | the name of the lock and folders |
    | `runtime/src/menu_texts.cpp`, `game_menus.cpp` | your words, and how pages get into your game's menus |
    | `launcher/packaging/README.txt`, `guide/twisted_metal/` | your texts and pictures |
@@ -67,10 +67,13 @@ There is no settings window over the running game. If the game's own menus can t
 4. **The release:** `tools/make_release.ps1` puts the package together, `launcher/packaging/check_release.py` and `look_private.py` search it for game files, for the upscaler makers' files, and for your name and folders. Plant your name on purpose once, to see that it is found.
 5. **Test it like a stranger:** only the packed file, a new folder with foreign letters, an empty PATH. Then delete and damage every file in turn, stop it half way, install over an older version, and install without internet.
 
+6. **A fault report that is easy to send:** SAVE A REPORT in the Configuration program makes one small file, without names, folders or parts of the game. It has to work after a failed installation too. Never ask testers for a picture of the memory: it holds the game.
+7. **Steam Deck and Linux:** [`kit/docs/LINUX_SETUP.md`](kit/docs/LINUX_SETUP.md).
+
 **Ask your assistant:**
 
 ```text
-Read INSTALL_AND_SETTINGS.md and features/setup-and-configuration. Give my game the same installation: one folder, one INSTALL button, repair, update, and a Configuration program outside the game with SAVE and RESTORE DEFAULTS. Tell me first which files you replace and what you need from me (name, icon, colours). Then build it, and test it from the packed file in an empty folder.
+Read INSTALL_AND_SETTINGS.md, kit/launcher and kit/docs/INTERFACE.md. Give my game the same installation: one folder, one INSTALL button, repair, update, and a Configuration program outside the game with SAVE and RESTORE DEFAULTS. Tell me first which files you replace and what you need from me (name, icon, colours). Then build it, and test it from the packed file in an empty folder.
 ```
 
 These files still name Twisted Metal in many places and don't build by themselves; `launcher/fonts` and `launcher/third_party` are in `kit/`, and your game needs an icon of its own.

@@ -9,7 +9,7 @@ Ends with code 1 and says what is wrong when
 import ast, importlib, re, struct, sys
 from pathlib import Path
 R = Path(sys.argv[1]).resolve() if __name__ == '__main__' else None; bad = []; public = '--public' in sys.argv
-PROGRAM = next((p.name for p in R.glob('*.exe')), 'no program') if R else ''      # its name is the game's (game.txt); there may be only one
+PROGRAM = next((p.name for p in sorted(R.glob('*.exe'), key=lambda p: len(p.name))), 'no program') if R else ''; TITLE = PROGRAM[:-4]; SETTINGS = f'{TITLE} Configuration.exe'      # the names are the game's (game.txt)
 WINDOWS = set('kernel32 user32 gdi32 shell32 ole32 oleaut32 advapi32 dwmapi d2d1 dwrite winmm imm32 version setupapi cfgmgr32 ntdll ws2_32 bcrypt winhttp crypt32 msvcrt windowscodecs propsys shlwapi psapi combase uxtheme mswsock iphlpapi rpcrt4 secur32 dbghelp mfplat mfreadwrite mf mfuuid xinput9_1_0 hid dxgi userenv avrt netapi32'.split())
 
 def twice(x): return 2 * x
@@ -47,7 +47,7 @@ def maker(name, b):                                                    # whose f
     for who, w in MAKERS.items():
         if re.search(w, sign): return f'signed by {who}'
         if re.search(w, said): return f'its version text names {who}'
-    if name != 'Twisted Metal.exe' and ngx_inside(b): return "NVIDIA's library is linked into it"      # such as the connector that a player's PC makes for itself
+    if name != PROGRAM and ngx_inside(b): return "NVIDIA's library is linked into it"      # such as the connector that a player's PC makes for itself
 def ngx_inside(b): return b'libdev/NGX/' in b or b'failed to load NGXCore' in b      # NVIDIA's library, linked in: words of its own. Names of its functions are no sign, they stand in our own source text too, which the program carries
 
 def main():
@@ -87,13 +87,15 @@ def main():
     for p in (q for q in R.rglob('*') if q.is_file()):
         b = p.read_bytes(); low = b.lower()
         if m := maker(p.name, b): bad.append(f'{p.relative_to(R)} is a file of a maker of graphics cards ({m}); the player gets those from the maker')
-        if p.name == 'Twisted Metal.exe' and ngx_inside(b):
-            t = "Twisted Metal.exe has NVIDIA's library for DLSS in it (nvsdk_ngx_s.lib)"; bad.append(t + ': not in a public release') if public else print('WARNING:', t + ". Allowed for a test of your own only; a public release must be built without third_party/dlss")
+        if p.name == PROGRAM and ngx_inside(b):
+            t = f"{PROGRAM} has NVIDIA's library for DLSS in it (nvsdk_ngx_s.lib)"; bad.append(t + ': not in a public release') if public else print('WARNING:', t + ". Allowed for a test of your own only; a public release must be built without third_party/dlss")
         for v in private:
             if v in low: i = low.index(v); bad.append(f'{p.relative_to(R)} names a folder of the builder: {b[i:i + 120]!r}'); break
-        if p.name in (PROGRAM, 'Twisted Metal Configuration.exe', 'ppu.exe') and (m := re.search(rb'(?!C:/dvs/p4/build/sw/devrel/libdev/NGX/)[A-Za-z]:[\\/](?:[\w .+()-]+[\\/])+[\w.+-]+\.(?:cpp|h|c|hpp|inc|pdb|obj)', b)): bad.append(f'{p.relative_to(R)} names a source file by its whole path: {m[0]!r}')
+        if p.name in (PROGRAM, SETTINGS, 'ppu.exe') and (m := re.search(rb'(?!C:/dvs/p4/build/sw/devrel/libdev/NGX/)[A-Za-z]:[\\/](?:[\w .+()-]+[\\/])+[\w.+-]+\.(?:cpp|h|c|hpp|inc|pdb|obj)', b)): bad.append(f'{p.relative_to(R)} names a source file by its whole path: {m[0]!r}')
         if re.search(r'\.(psarc|sprx|prx|elf|sdat|edat|unedat|self|xvag|bnk|obj|spv|pam|sfo|iso|pkg|pdb)$', p.name, re.I) or p.name in ('EBOOT.BIN', 'tmx_code.dll', 'made.txt', 'settings.ini') or p.name.lower().endswith('.spu.bin') or b[:4] in (b'SCE\0', b'\x7fELF', b'PSAR', b'NPD\0', b'\0PSF'): bad.append(f'{p.relative_to(R)} is not allowed in a release')
-    if (there := {p.name for p in R.iterdir()}) != (want := {PROGRAM, 'Twisted Metal Configuration.exe', 'Twisted Metal - Guide.pdf', 'README.txt', 'recomplauncher.json', 'bin'}): bad.append(f'a player shall see the game, its settings and the guide: {sorted(there - want)} is too much, {sorted(want - there)} is missing')
+    guide = f'{TITLE} - Guide.pdf'; there = {p.name for p in R.iterdir()}; want = {PROGRAM, SETTINGS, guide, 'README.txt', 'recomplauncher.json', 'bin'}
+    if not public and guide not in there: print('WARNING: there is no guide yet. Allowed for a test of the person the port is for only'); want.discard(guide)
+    if there != want: bad.append(f'a player shall see the game, its settings and the guide: {sorted(there - want)} is too much, {sorted(want - there)} is missing')
     for f in ('libshaderc_shared.dll', 'gamecontrollerdb.txt', 'VERSION', 'licenses/GPL-3.0.txt', 'licenses/GPL-3.0-additional-permission.txt'):
         if not (R / 'bin' / f).exists(): bad.append(f'bin/{f} is missing')
     for b in bad: print('NOT RIGHT:', b)

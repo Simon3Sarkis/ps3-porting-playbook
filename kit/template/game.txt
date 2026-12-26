@@ -13,6 +13,7 @@ edition = the edition that you have
 edition_short = your edition
 what_to_bring = Your own disc of Empty Game
 careful_waits = yes                              ; loops that wait through a function of their own stay in the program
+; profile = code.profdata                       ; how often each part of the translated program runs: see INTERFACE.md
 
 [program main]                                   ; the first program is the one that starts
 start = /dev_bdvd/PS3_GAME/USRDIR/EBOOT.BIN      ; with an update that brings the program: /dev_hdd0/game/TITLE_ID/USRDIR/EBOOT.BIN
@@ -56,3 +57,6 @@ longest_name = 100                               ; letters of the longest path o
 ; [threads]
 ; second_cache = main
 ; sound = NAME NAME                               ; threads that deliver sound in time (the sound engine, the films' mixer): they go before other programs
+
+; [start]
+; set = TMX_SHELF 1                              ; a variable and its value: what this game is told at every start, for example choices that were measured for it

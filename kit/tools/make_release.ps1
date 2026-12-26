@@ -1,11 +1,11 @@
 # Builds the release folder and zip of a PC port: dist\NAME-<version>-windows-x64[.zip]. Names and lists come from game.txt
-# Usage, in the folder of the game: & ..\kit\tools\make_release.ps1 [-Version 0.1.0] [-NoZip] [-Out FOLDER] [-Built FOLDER] [-LLVM FOLDER] [-Python FOLDER]
+# Usage, in the folder of the game: & ..\kit\tools\make_release.ps1 [-Version 0.1.0] [-NoZip] [-Out FOLDER] [-Built FOLDER] [-LLVM FOLDER] [-Python FOLDER] [-OwnerTest]
 #
 # A release never contains anything of the game or anything made from it: no game files, no decrypted files, no translated code (generated\), no compiled translated code
 # (tmx_code.dll) and no shaders. Instead it holds what makes all that on the player's PC: the translators, the headers, a compiler (LLVM) and Python, both free to pass on.
 # The check at the end (launcher\packaging\check_release.py) stops the release if anything of the game or a folder of this PC slipped in, or if a tool misses something.
 #
-# Before: python ..\kit\launcher\build.py program [--input-layer]   (build\release: PROGRAM.exe without game code, and bin with what it loads)
+# Before: python ..\kit\launcher\build.py program config [--input-layer]   (build\release: PROGRAM.exe without game code, Configuration.exe, and bin with what they load)
 # After:  python ..\kit\launcher\tests\release_proof.py                                  (the whole setup and a match, with nothing but what is in the folder)
 param(
   [string]$Version = '',                                             # default: what game.txt says
@@ -15,7 +15,8 @@ param(
   [string]$LauncherSource = '', [string]$RuntimeSource = '', [string]$Tools = '',      # default: launcher, runtime and tools of the kit
   [string]$LLVM = '',                                                # LLVM's own release for Windows; default: what where.py says
   [string]$Python = (Join-Path $env:LOCALAPPDATA 'Programs\Python\Python312'),
-  [switch]$NoZip
+  [switch]$NoZip,
+  [switch]$OwnerTest                                                  # not for the public: NVIDIA's library may be linked into the program, and the guide may still be missing (both are said)
 )
 $ErrorActionPreference = 'Stop'
 if (-not $Built) { $Built = Join-Path $Project 'build\release' }
@@ -30,7 +31,7 @@ function Get-Value([string]$what) { $v = & (Join-Path $Python 'python.exe') -B $
 & (Join-Path $Python 'python.exe') -B $say made; if ($LASTEXITCODE) { throw 'game.txt is not right' }
 $Name_ = Get-Value 'game.program'; $Short = Get-Value 'game.short_name'; if (-not $Version) { $Version = Get-Value 'game.version' }
 $Program = Join-Path $Built "$Name_.exe"; $Include = Join-Path $RuntimeSource 'include'
-$name = "$Short-$Version-windows-x64"
+$name = "$Short-$($Version -replace ' ', '-')-windows-x64"
 if (-not $Out) { $Out = Join-Path $Project "dist\$name" }
 if (Test-Path -LiteralPath $Out) { throw "$Out is there already. Remove it first (this script deletes nothing)." }
 function Add-Folder([string]$path) { New-Item -ItemType Directory -Force $path | Out-Null; $path }
@@ -39,6 +40,7 @@ Add-Folder $Out | Out-Null
 
 # One program: setup and game. Everything that is not for the player's eyes lies in subfolders; what is made on the player's PC goes into data\
 Copy-One $Program (Join-Path $Out "$Name_.exe")
+Copy-One (Join-Path $Built 'Configuration.exe') (Join-Path $Out "$Name_ Configuration.exe")      # the settings outside the game
 Copy-One (Join-Path $Built 'bin\libshaderc_shared.dll') (Join-Path $Out 'bin\libshaderc_shared.dll')
 Copy-One (Join-Path $LauncherSource 'third_party\sdl3\gamecontrollerdb.txt') (Join-Path $Out 'bin\gamecontrollerdb.txt')      # controllers SDL does not know by itself
 # A program that is older than its sources is not what anybody wants to give away
@@ -58,10 +60,13 @@ if ($run.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $options)) { throw 'the
 Remove-Item -LiteralPath $options
 $own = Join-Path $Project 'launcher\packaging'                       # the game's own texts
 Copy-One (Join-Path $own 'README.txt') (Join-Path $Out 'README.txt')
+# The guide with pictures (player standard, section 2): looked at by a person
+$guide = Join-Path $own "$Name_ - Guide.pdf"
+if (Test-Path -LiteralPath $guide) { Copy-One $guide (Join-Path $Out "$Name_ - Guide.pdf") } elseif ($OwnerTest) { Write-Host "NOTE: no guide yet ($guide)" } else { throw "missing: $guide" }
 Set-Content -Path (Join-Path $Out 'bin\VERSION') -Value $Version -NoNewline
 
 # The translators, and what the translated code is compiled with
-$t = Join-Path $Out 'tools'
+$t = Join-Path $Out 'bin\tools'
 Copy-One $ppu (Join-Path $t 'ppu\ppu.exe')
 foreach ($f in 'ppu\link_prx.py', 'scan\prx.py', 'scan\spu_library.py', 'scan\spu_programs.py') { Copy-One (Join-Path $Tools $f) (Join-Path $t $f) }
 # What the game adds to the translators
@@ -97,18 +102,22 @@ Get-ChildItem $from -Recurse -File -Filter *.py | Where-Object { $x = $_.FullNam
 foreach ($n in '_multiprocessing.pyd', '_socket.pyd', 'select.pyd', '_queue.pyd', '_decimal.pyd', '_overlapped.pyd', '_asyncio.pyd', '_bz2.pyd', '_lzma.pyd', '_ctypes.pyd', 'libffi-8.dll', '_uuid.pyd', '_wmi.pyd', 'unicodedata.pyd') { Copy-One (Join-Path $Python "DLLs\$n") (Join-Path $py "DLLs\$n") }
 
 # Licences
-$lic = Add-Folder (Join-Path $Out 'licenses')
+$lic = Add-Folder (Join-Path $Out 'bin\licenses')
 $mine = Join-Path $own 'LICENCES.txt'; if (-not (Test-Path -LiteralPath $mine)) { $mine = Join-Path $pack 'LICENCES.txt' }
 Copy-One $mine (Join-Path $lic 'READ-ME-FIRST.txt')
 Copy-Item (Join-Path $pack 'licenses\*') $lic
 Copy-One (Join-Path $LauncherSource 'shared\LICENSE') (Join-Path $lic 'rexglue-sdk.txt')
 Copy-One (Join-Path $LauncherSource 'third_party\imgui\LICENSE.txt') (Join-Path $lic 'imgui.txt')
-Copy-One (Join-Path $LauncherSource 'fonts\Anton-OFL.txt') (Join-Path $lic 'Anton-font-OFL-1.1.txt')
+Copy-One (Join-Path $LauncherSource 'fonts\Anton-OFL.txt') (Join-Path $lic 'Anton-font-OFL-1.1.txt')      # the text of the OFL is Inter's too
+$title = Join-Path $Project 'launcher\look\title_licence.txt'; if (Test-Path -LiteralPath $title) { Copy-One $title (Join-Path $lic 'title-font.txt') }
 Copy-One (Join-Path $Python 'LICENSE.txt') (Join-Path $lic 'Python.txt')
 
 # Everything there, nothing of the game, nothing about this PC: looked at with the packed Python
-& (Join-Path $py 'python.exe') -I -B -X utf8 (Join-Path $pack 'check_release.py') $Out $Project (Split-Path $LauncherSource -Parent) $Built $env:USERPROFILE $env:TEMP
+& (Join-Path $py 'python.exe') -I -B -X utf8 (Join-Path $pack 'check_release.py') $Out $(if (-not $OwnerTest) { '--public' }) $Project (Split-Path $LauncherSource -Parent) $Built $env:USERPROFILE $env:TEMP
 if ($LASTEXITCODE) { throw "the release is not right (see above): $Out" }
+# No name of a person, of a PC or of a folder here, in no text, picture or property of a file
+& (Join-Path $Python 'python.exe') -B -X utf8 (Join-Path $pack 'look_private.py') $Out --also $Project
+if ($LASTEXITCODE) { throw "something in the release tells who made it (see above): $Out" }
 # The half that every player's PC makes, with stand-ins for the translated code: it is built with what lies in the release, and its first call is made
 & (Join-Path $Python 'python.exe') -B -X utf8 (Join-Path $LauncherSource 'tests\module_test.py') $Out
 if ($LASTEXITCODE) { throw "the game would not start from this release (see above): $Out" }

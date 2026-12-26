@@ -13,7 +13,7 @@ sys.path.append(str(Path(__file__).resolve().parent / 'spu')); from natives impo
 # section: (how many: 1 = exactly one, 0 = at most one, + = at least one, * = any number;  has the section a name of its own?;  its names: name -> (1 = needed, 0 = may be missing, * = any number of lines;  form))
 SECTIONS = {
  'game': ('1', False, {'title': ('1', 'text'), 'title_id': ('1', 'title_id'), 'program': ('1', 'name'), 'short_name': ('1', 'word'), 'version': ('1', 'word'), 'icon': ('1', 'path'), 'edition': ('1', 'text'), 'edition_short': ('1', 'text'), 'what_to_bring': ('1', 'text'),
-          'other_edition': ('*', 'text'), 'sounds_like': ('0', 'small'), 'lost_by_leaving': ('0', 'text'), 'copy_size': ('0', 'text'), 'careful_waits': ('0', 'yes')}),
+          'other_edition': ('*', 'text'), 'sounds_like': ('0', 'small'), 'lost_by_leaving': ('0', 'text'), 'copy_size': ('0', 'text'), 'careful_waits': ('0', 'yes'), 'profile': ('0', 'list')}),
  'program': ('+', True, {'start': ('1', 'guest'), 'file': ('1', 'exe'), 'sha1': ('1', 'sha1'), 'bytes': ('1', 'number'), 'from': ('1', 'from'), 'code': ('1', 'code'), 'spu': ('1', 'exe'), 'hooks': ('0', 'list'), 'patches': ('0', 'list')}),
  'system': ('1', False, {'version': ('1', 'version')}),
  'library': ('*', True, {'file': ('1', 'prx'), 'sha1': ('1', 'sha1'), 'bytes': ('1', 'number'), 'from': ('1', 'from'), 'place': ('1', 'hex'), 'imports_from': ('1', 'number')}),
@@ -24,6 +24,7 @@ SECTIONS = {
  'spu': ('0', False, {'sizes': ('0', 'list'), 'natives': ('0', 'list'), 'repairs': ('0', 'list'), 'not_in_picture': ('0', 'words')}),
  'threads': ('0', False, {'second_cache': ('0', 'words'), 'sound': ('0', 'words')}),
  'folders': ('0', False, {'renamed': ('*', 'renamed')}),
+ 'start': ('0', False, {'set': ('*', 'variable')}),
 }
 # A form is taken apart at blanks (only at blanks, not at tabs), and each part has to be right by itself: the program's reader does the same, word for word
 def matches(r): r = re.compile(r); return lambda v: r.fullmatch(v) is not None
@@ -34,6 +35,7 @@ def words(v): return [x for x in v.split(' ') if x]
 def renamed(v): a, x, b = v.partition(' > '); return (a.rstrip(' '), b.lstrip(' ')) if x and path(a.rstrip(' ')) and path(b.lstrip(' ')) else None
 def sized(v): x = split(v); return bool(x) and number(x[0]) and path(x[1])
 def package(v): x = split(v); y = x and split(x[1]); return bool(y) and version(x[0]) and number(y[0]) and sha1(y[1])
+def variable(v): x = split(v); return bool(x) and re.fullmatch(r'TMX_[A-Z0-9_]+', x[0]) is not None and word(x[1])
 def from_(v): x = split(v); return bool(x) and x[0] in ('disc', 'update', 'system') and path(x[1])
 def tight(v): return path(v) and ' ' not in v                         # what stands in a command of the recipe
 FORMS = {   # form: (is it right?, what it has to look like, in words for the person who writes the file)
@@ -41,7 +43,7 @@ FORMS = {   # form: (is it right?, what it has to look like, in words for the pe
  'title_id': (matches(r'[A-Z]{4}[0-9]{5}'), 'four capital letters and five digits'), 'version': (version, 'a version as the console writes it, like 01.23'), 'number': (number, 'a whole number above 0'), 'hex': (matches(r'[0-9A-F]{1,8}'), 'a hexadecimal number of capital letters and digits'),
  'sha1': (sha1, '40 hexadecimal digits in small letters'), 'path': (path, 'a path below the folder of the game with / between the folders'), 'guest': (lambda v: v[0] == '/' and path(v[1:]), 'a path of the console, like /dev_bdvd/...'),
  'list': (tight, 'a path below the folder of the game, without a blank'), 'exe': (lambda v: tight(v) and v.startswith('exe/'), 'a path below exe/, without a blank'), 'prx': (lambda v: tight(v) and v.startswith('exe/') and v.endswith('.prx') and v[-5] != '/', 'a path below exe/ that ends in .prx, without a blank'), 'code': (matches(r'generated/[a-z0-9_]+'), 'generated/ and one name of small letters, digits and _'),
- 'sized': (sized, 'a length in bytes and a path'), 'package': (package, 'a version, a length in bytes and a SHA-1'), 'from': (from_, 'disc, update or system, and a path in it'), 'renamed': (lambda v: renamed(v) is not None, 'OLD > NEW'),
+ 'sized': (sized, 'a length in bytes and a path'), 'package': (package, 'a version, a length in bytes and a SHA-1'), 'from': (from_, 'disc, update or system, and a path in it'), 'renamed': (lambda v: renamed(v) is not None, 'OLD > NEW'), 'variable': (variable, 'a variable TMX_... and its value, one word'),
 }
 def last(p): return p.split('/')[-1]
 def folder(p): return p.rpartition('/')[0]
@@ -61,11 +63,11 @@ def value_of(form, v):
     if form in ('words', 'small'): return words(v)
     if form == 'sized': n, p = split(v); return int(n), p
     if form == 'package': a, x = split(v); n, h = split(x); return a, int(n), h
-    if form == 'from': return split(v)
+    if form in ('from', 'variable'): return split(v)
     if form == 'renamed': return renamed(v)
     return v
 class Game:
-    """What stands in a game.txt: .game .system .update .disc .spu .pictures .threads .folders are sections (None if they may be missing and are), .programs .libraries .data lists of them"""
+    """What stands in a game.txt: .game .system .update .disc .spu .pictures .threads .folders .start are sections (None if they may be missing and are), .programs .libraries .data lists of them"""
     def __init__(s, text, where='game.txt'):
         s.text = text; s.where = where; s.sections = []
         def wrong(n, t): raise Wrong(f'{where}, line {n}: {t}')
@@ -105,7 +107,7 @@ class Game:
                 x[k] = [] if many == '*' or form in ('words', 'small') else None
         one = lambda kind: next((x for x in s.sections if x.kind == kind), None); all_ = lambda kind: [x for x in s.sections if x.kind == kind]
         s.game, s.system, s.update, s.disc = (one(k) for k in ('game', 'system', 'update', 'disc')); s.programs, s.libraries, s.data = (all_(k) for k in ('program', 'library', 'data'))
-        s.pictures, s.spu, s.threads, s.folders = (one(k) or Section({'kind': k, 'name': '', 'line': 0, 'lines': {}, **{n: [] if m == '*' or f in ('words', 'small') else None for n, (m, f) in SECTIONS[k][2].items()}}) for k in ('pictures', 'spu', 'threads', 'folders'))
+        s.pictures, s.spu, s.threads, s.folders, s.start = (one(k) or Section({'kind': k, 'name': '', 'line': 0, 'lines': {}, **{n: [] if m == '*' or f in ('words', 'small') else None for n, (m, f) in SECTIONS[k][2].items()}}) for k in ('pictures', 'spu', 'threads', 'folders', 'start'))
         for x in s.libraries:
             if not FIRST_IMPORT <= x.imports_from <= LAST_IMPORT: wrong(x.lines['imports_from'], f'imports_from is not a number from {FIRST_IMPORT} to {LAST_IMPORT}: {x.imports_from}')
             if x.place & 0xFFFF or not x.place: wrong(x.lines['place'], f'place is not a multiple of 10000: {x.place:X}')
@@ -136,7 +138,7 @@ class Game:
     def plain(s): return [*s.programs, *s.libraries, *s.data]           # everything that is decrypted, in this order
     def named(s): return [(x, k, x[k]) for x in s.sections for k, (_, form) in SECTIONS[x.kind][2].items() if form == 'list' and x.lines.get(k)]      # every list that the game names, as (section, name, path) in the order of the table
     def lists(s):                                                      # those for the translators: they go along with a release
-        return [p for x in s.programs for p in (x.hooks, x.patches) if p] + [p for p in (s.spu.sizes, s.spu.natives, s.spu.repairs) if p]
+        return [p for x in s.programs for p in (x.hooks, x.patches) if p] + [p for p in (s.spu.sizes, s.spu.natives, s.spu.repairs, s.game.profile) if p]
     def dump(s):                                                       # what was understood, one line each: the same text from both readers
         o = []
         for x in s.sections:
@@ -182,7 +184,7 @@ def pictures_inc(g):
 def recipe(g, template):
     """launcher/code/prepare.txt with the programs and libraries of the game: a line that names {program} or {library} stands there once for each of them. A list that the game has not falls out with its option."""
     def fill(l, x=None, k=0):
-        l = l.replace('{--careful-waits}', ' --careful-waits' if g.game.careful_waits else '')
+        l = l.replace('{--careful-waits}', ' --careful-waits' if g.game.careful_waits else '').replace('{--profile}', f' -clang:-fprofile-use=tools/game/{Path(g.game.profile).name}' if g.game.profile else '')
         if x is not None:
             l = l.replace('{file}', x.file).replace('{name}', x.name)
             if x.kind == 'library': l = l.replace('{prx}', x.file).replace('{elf}', x.file[:-4] + '.elf').replace('{exports}', x.file[:-4] + '.exports').replace('{place}', f'0x{x.place:08X}').replace('{first}', str(x.imports_from))
@@ -207,7 +209,7 @@ def make(folder='.', to=None):
     folder = Path(folder); to = Path(to) if to else folder / 'build/made'; g = of(folder); kit = Path(__file__).resolve().parents[1]
     for x, k, n in g.named():
         if not (folder / n).is_file(): sys.exit(f'game.txt, line {x.lines[k]}: {k} names {n}, but it is not there')
-    write(to / 'game_text.cpp', '// Made from game.txt by tools/game_file.py: do not change it here\nnamespace tmx { extern const char* const kGameText; const char* const kGameText =\n' + '\n'.join('    ' + c_text(l) for l in g.text.removeprefix('\ufeff').replace('\r\n', '\n').splitlines(keepends=True)) + ';\nextern const char* const kGameLists[]; const char* const kGameLists[] = { ' + ', '.join(map(c_text, lists_text(g, folder))) + ' }; }\n')
+    write(to / 'game_text.cpp', '// Made from game.txt by tools/game_file.py: do not change it here\nnamespace tmx { extern const char* const kGameText; const char* const kGameText =\n' + '\n'.join('    ' + c_text(l) for l in re.sub(r'(?m)(?:^|[ \t]);.*$', '', g.text.removeprefix('\ufeff').replace('\r\n', '\n')).splitlines(keepends=True)) + ';\nextern const char* const kGameLists[]; const char* const kGameLists[] = { ' + ', '.join(map(c_text, lists_text(g, folder))) + ' }; }\n')
     write(to / 'parts.inc', parts_inc(g)); write(to / 'spu_natives.inc', natives_inc(g, folder)); write(to / 'pictures.inc', pictures_inc(g)); write(to / 'launcher_names.h', names_h(g)); write(to / 'prepare.txt', recipe(g, (kit / 'launcher/code/prepare.txt').read_text('utf8')))
     return g
 

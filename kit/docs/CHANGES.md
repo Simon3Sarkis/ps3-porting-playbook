@@ -1,5 +1,47 @@
 # What changed in the kit
 
+## 26 December 2026, later: the guide maker, and the upscaler pages for every menu
+- **`launcher/packaging/guide/`**: the maker of the PDF guide (player standard, section 2), taken over from the first game and made neutral. A game brings a folder of its own (`port/launcher/packaging/guide`: en.py, pictures.py with TITLE, icon.png). The version comes from game.txt, large pictures go into the PDF as JPEG (7 MB instead of 23). Look at the pictures of folders after every run: Windows draws them for the display that is in use, and the marks are in percent.
+- **UPSCALING DOWNLOADS** shows only makers that the game's own table of settings offers. `Outside::text_lines`, `capitals`: how much text a game's menu has room for below its lines, so that a licence can be read there. A game with a menu of its own has to call `upscale_into()` and set `restart`: without it a player has no way to DLSS.
+- A download whose program ends in the middle (the player closes the game, or a game of several programs changes to the next one) leaves `not-complete.txt` behind, and the next start takes away what is there. `Outside::several_programs`: the page says "Stay in this menu until it is done" instead of "You can play on meanwhile".
+- When a page becomes another one while it is open, the line it asks for is chosen: the licence is read at once.
+- Tests: `TMX_FETCH_PORT` (only in programs built with TMX_FETCH_TEST): the whole download in the running game against a server on this PC.
+- The texts of FSR 3 Performance no longer speak of driving.
+
+## 26 December 2026: a setup of its own for Steam Deck and other Linux
+Player standard 5.8. New folder `linux_setup`, nothing else of the kit is touched; paper: `docs/LINUX_SETUP.md`. Checked: its five tests with a made-up game; the first game installed and played on a Steam Deck and in Ubuntu 24.04.
+
+## 26 December 2026: the edges of a picture are smoothed on the card
+- **`gpu::smooth_edges`** (gpu.h, `edges_scene.inc`, `shaders/edges_marks.comp`, `edges_find.comp`, `edges_blend.comp`, header made by `shaders/make.py`): what games let the SPUs do with a finished scene in main memory ("edgepost-mlaa"), in place on the card. A game's own part calls it when a mark of its own among the commands has its turn (`game.marked`), and takes the SPUs' work and the copy back out.
+- **There are at least two versions of that program.** This one is the version of the fourth game; the first game's (its own shaders, untouched) mixes 200 to 55 where this one mixes an eighth, and looks for corners in other cases. Compare before use: `edges_test BEFORE AFTER LEAST SHARE` with a picture recorded before and after the SPUs' work.
+- How the rules were found: pictures of our own (steps, bumps, blots, discs) were put in the place of the game's scene, and its SPUs smoothed them. That showed in an hour what recorded scenes had hidden.
+- Not taken over on purpose: at the picture's border the SPUs read what lies beyond it and mix where no edge ends, and they leave seams where their tiles meet.
+- Look first what else belongs to the same work, in a scene where it does something: here the SPUs also moved and blurred the finished scene, nearly always by nothing, so that a level without it showed no difference when it was gone. The game says beforehand whether there is anything to do; without it no copy, no work and no waiting: 15.5 -> 6 ms a picture.
+- Checked: new test `edges` at one and two times the size, surfaces, rsx, holes, mirror, relay right, all with the validation layer; nine recorded frames of the two older games the same, pixel for pixel.
+
+## 26 December 2026, afternoon: the setup, after an independent review and before testers get it
+Taken over from the released 1.0.0 (k9): `recompdata` as the folder for everything that is made (an existing `data` stays), versions compared whole, links in the player's folder followed, the log for RecompLauncher. Checked with the second game: from an .iso with a fresh RPCS3 and PS3UPDAT.PUP 4.93, over an older version (1,054 files of the player the same), ten closings in play with FSR 3, DLSS and without.
+- **SAVE A REPORT** in the Configuration program (`GAME.exe --report`), also from the unpacked download after a failed installation (`where.txt` in the folder for temporary files says where it worked). The logs of the last 30 starts stay in `logs/games`, that of the installation in `logs/installed.txt`.
+- **Nothing is installed inside the player's copy** (`check_place`, `in_copy`). Of a folder that holds the disc and other things only PS3_GAME, PS3_EXTRA and PS3_DISC.SFB are the disc: before, a deleted download was reported as a missing file of the game at every start.
+- An update no longer deletes a file of the player's that has the name and size of one beside the download.
+- game.txt goes into the program without its explanations. `make_zip.py --test`. Licence of winpthreads (in libshaderc_shared.dll).
+
+## 26 December 2026, noon: the setup of version 1.0.0 of the first game, for every game
+The kit still had the setup of 23 December. Now: one folder, looked through by itself; RPCS3 as it is downloaded and PS3UPDAT.PUP; "Get what is missing"; an installed version is found and brought up to date; reports; `bin` holds everything that a player need not see. Taken over neutrally from `work/deck-native/tree14`. Checked with the second game: from an empty folder to the campaign (190 s, half a PC), over an older version, with the person the port is for's RPCS3, seven kinds of damage repaired, ended hard and gone on; `finder_test` 203, `launcher_test` 19270, `fetch_test` 26, `unpack_test`, `stage_test`. **Not taken over yet:** `page_test.py`, `one_folder_test.py`, `killed_test.py` lie in tests and still name the first game's files; several versions of one game (1.00 to 1.06 of the first game).
+- **A game without `[update]`** is not asked for one, and its page has no line for it (`without_update()`).
+- **A game of several programs in the packed program:** the first process only watches (`supervise`), everything else is done by its children (`rounds.h`: `goes_on()`). A child must not get the starter's title: with it came the taskbar name, and SetCurrentProcessExplicitAppUserModelID ended in a damaged heap.
+- **`[start] set = NAME VALUE`** (game.txt): what this game is told at every start. **`profile`**: how often each part of the translated program runs; the player's compiler uses it. The second game was 13 % slower without.
+- **The game's own look for the setup window** and the picture while something is prepared: `make_setup_look` in the game's look.h (`overlay/setup_look.h`, `src/skin.*`, `Skin` in native_setup.h). Without it the window looks like Windows. The program's icon is the sign at the start.
+- **`scene_two_samples_ever`** (gpu.h): one of the programs has such a scene. The general shaders then have one text, and are prepared once for all programs.
+- `bring_saves.cpp` of the kit finds nothing: a game that wants to offer older saves has its own. `OldSave::ours`: from another folder of this port, then settings come along and the program starts once more.
+- `where.h`: data lie below `data`, unless `user` lies beside the program and `data` does not. The lock's name is the same for all games; the folder is in it.
+- `make_release.ps1`: Configuration program, guide, `-OwnerTest` (guide may be missing), `look_private.py` (no name of a person or PC).
+
+## 26 December 2026: small writes beside shader programs no longer ask Windows
+- **`surfaces.cpp`, `images_near`**: before and after every write of its own into graphics memory the renderer asked what else had been written there (two to four calls of 2 to 5 us). That is needed only if an image lies there. A game that sets the constants of its fragment programs by the chip, 2,000 writes of 16 bytes a picture, spent 9 to 11 of 18 ms on it. (The 6.9 ms a picture named here at first were measured without all the SPU work on the finished scene, and with the lock of a screen at 144 Hz.)
+- Checked: surfaces, rsx, steps, decode, holes, mirror and relay tests right; nine recorded frames of the two older games the same, pixel for pixel.
+- How it was found: samples of the thread with true call chains (Windows' stack walker). The renderer's own statistic counted only a part of the questions.
+
 ## 26 December 2026, morning: another picture in the place of a texture
 For signs that show the buttons of the player's controller, larger than the game's own (player standard 4.4). Checked: `tests/gpu`, a new part `stand_ins` in `surfaces`.
 - **`gpu::stand_in`** (gpu.h): the game is asked for a texture that was looked at anew, by its content; it answers with a picture of any size or with null. `stand_in_news` counts up when the answer has changed. Nothing in the game's memory is touched. Example: second game, `src/letters.cpp`: all button signs are letters of one picture of its font.

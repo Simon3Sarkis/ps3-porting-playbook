@@ -8,7 +8,7 @@
 #include <vector>
 #include <imgui.h>
 #include <rex/ui/immediate_drawer.h>
-namespace tmx { using u8 = uint8_t; using u16 = uint16_t; using u32 = uint32_t; using u64 = uint64_t; using s32 = int32_t; using s64 = int64_t; }
+namespace tmx { using u8 = uint8_t; using u16 = uint16_t; using u32 = uint32_t; using u64 = unsigned long long; using s32 = int32_t; using s64 = long long; }
 namespace tmx::ui {
 struct Picture {                                                      // blue in the lowest byte, colours already multiplied by alpha: what Windows and gpu::Cover want
     int width = 0, height = 0; std::vector<u32> px; Picture() = default; Picture(int w, int h, u32 fill = 0) : width(w), height(h), px((size_t)w * h, fill) {}

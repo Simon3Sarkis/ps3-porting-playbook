@@ -9,9 +9,11 @@
 #include <thread>
 #include <immintrin.h>
 #include <windows.h>
+#ifdef _WIN32
 #include <wincodec.h>
 #pragma comment(lib, "windowscodecs.lib")
 #pragma comment(lib, "ole32.lib")
+#endif
 namespace tmx::ui {
 static u32 mul(u32 c, u32 a) {                                        // all four bytes times a / 255
     u32 x = (c & 0xFF00FF) * a + 0x800080, y = (c >> 8 & 0xFF00FF) * a + 0x800080; x += x >> 8 & 0xFF00FF; y += y >> 8 & 0xFF00FF; return (x >> 8 & 0xFF00FF) | (y & 0xFF00FF00);
@@ -115,6 +117,7 @@ void serve_textures(ImDrawData* data) {
     }
 }
 void drop_textures() { for (ImTextureData* t : ImGui::GetPlatformIO().Textures) if (t->BackendUserData) drop(t); }
+#ifdef _WIN32
 // ---- files, through Windows' own picture codecs
 template <class T> struct Com { T* p = nullptr; ~Com() { if (p) p->Release(); } T** operator&() { return &p; } T* operator->() { return p; } operator T*() { return p; } };
 static IWICImagingFactory* factory() { static IWICImagingFactory* f = [] { CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED); IWICImagingFactory* p = nullptr; CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&p)); return p; }(); return f; }
@@ -127,6 +130,9 @@ bool load_picture(const std::wstring& path, Picture& out) {
     auto* f = factory(); Com<IWICBitmapDecoder> d; Com<IWICBitmapFrameDecode> fr; Com<IWICFormatConverter> c; UINT w = 0, h = 0; if (!f || FAILED(f->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &d)) || FAILED(d->GetFrame(0, &fr)) || FAILED(f->CreateFormatConverter(&c)) || FAILED(c->Initialize(fr, GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom)) || FAILED(c->GetSize(&w, &h)) || !w || !h || w > 16384 || h > 16384) return false;
     out = Picture((int)w, (int)h); return SUCCEEDED(c->CopyPixels(nullptr, w * 4, (UINT)out.px.size() * 4, (BYTE*)out.px.data()));
 }
+#else
+#include "../../runtime/linux/pictures.inl"
+#endif
 Picture scaled(const Picture& s, int w, int h) {                      // each new pixel is the mean of what it covers, with soft borders; bigger ones are interpolated
     Picture o(w, h); if (!s.width || !s.height) return o; auto axis = [](int from, int to) { std::vector<std::vector<std::pair<int, float>>> r(to); float k = (float)from / to, reach = std::max(1.0f, k); for (int i = 0; i < to; i++) { float m = (i + 0.5f) * k - 0.5f, sum = 0; for (int j = (int)std::ceil(m - reach); j <= (int)std::floor(m + reach); j++) { float f = 1 - std::abs(j - m) / reach; if (f <= 0) continue; r[i].push_back({ std::clamp(j, 0, from - 1), f }); sum += f; } for (auto& [a, b] : r[i]) b /= sum; } return r; };
     auto ax = axis(s.width, w), ay = axis(s.height, h); std::vector<float> m((size_t)w * s.height * 4); for (int y = 0; y < s.height; y++) for (int x = 0; x < w; x++) for (auto& [j, f] : ax[x]) for (int c = 0; c < 4; c++) m[((size_t)y * w + x) * 4 + c] += f * (s.row(y)[j] >> (c * 8) & 255);

@@ -15,7 +15,7 @@ Read it and `PLAN.md`, say in a few sentences where things are and what comes ne
 2. **Check the PC:** Python with `numpy`, `capstone` and `Pillow`; then `python kit/tools/where.py clang-cl`, `vcvars`, `shader-tools`. Name what is missing and ask before installing.
 3. **Step 0 of `PLAYBOOK.md`:** the survey. Read `kit/docs/STILL_OF_TM.md` beside it. Give the user one page: size, engine, what the toolkit lacks for this game, how it counts time, the three greatest risks, an honest yes or no. **Read only, build nothing, and stop there.**
 4. **After the user's yes, prove the toolkit on this PC:** copy `kit/template` to the port's folder (outside this repository), write the way to the kit into `kit.txt`, and run the tests that need no game (`kit/README.md`, last section).
-5. Make the checklist: `python kit/tools/standard.py new GAME_FOLDER` (the 68 rules of `PLAYER_STANDARD.md`; only the user can leave one out).
+5. Make the checklist: `python kit/tools/standard.py new GAME_FOLDER` (every rule of `PLAYER_STANDARD.md`; only the user can leave one out).
 6. Write `PLAN.md` and `STATE.md`, put the port's folder under version control with a `.gitignore` for `exe/`, `generated/`, `build/` and all game files, then follow steps 1 to 15.
 
 ## Which features when

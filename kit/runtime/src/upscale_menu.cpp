@@ -25,7 +25,7 @@ static string reason(up::Maker m) {
 // What a step is good for: from the comparison with pictures at full size (tests/upscale). Driving fast, FSR 3 Performance is no better than a lower resolution
 static const char* good_for(up::Maker m, const char* step) {
     const string s = step; if (s == "native") return "Not drawn smaller: only the edges get smoother."; if (s == "quality") return "The best choice for most."; if (s == "ultra_quality" || s == "ultra_quality_plus") return "Sharper than Quality, a little slower."; if (s == "balanced") return "Between Quality and Performance.";
-    if (s == "performance") return m == up::FSR3 ? "For a weak card and 4K. Blurred when you drive fast: Quality is better then." : "For 4K, or a weak card. Less sharp when you drive fast."; return "Only for a very weak card at 4K: clearly less sharp.";
+    if (s == "performance") return m == up::FSR3 ? "For a weak card and 4K. Blurred when you move fast: Quality is better then." : "For 4K, or a weak card. Less sharp when you move fast."; return "Only for a very weak card at 4K: clearly less sharp.";
 }
 static bool on() { return up::now().maker != up::OFF; }
 void upscale_rows() {
@@ -49,21 +49,23 @@ static string runs() {
     return tr(reason(w)) + (on() ? "  " + filled(tr("FSR 3 runs instead of %1."), title_of(w)) : string());
 }
 // ---- the pages. "up:" all makers, "up:3" one of them (by its number); what a line does begins with "up." and the number
-static const up::Maker kFetched[] = { up::DLSS, up::FSR4, up::XESS }; static bool absent(up::Maker m) { const char* w = up::why_not(m); return w && !strcmp(w, "absent"); }
+static const up::Maker kFetched[] = { up::DLSS, up::FSR4, up::XESS }; static bool absent(up::Maker m) {                                       // not in this build, or not in this game's table of settings: then there is nothing to fetch it for
+    const char* w = up::why_not(m); if (w && !strcmp(w, "absent")) return true; pc::Row r; if (!pc::row("upscaling", r)) return false; for (auto& c : r.choices) if (c.value == kWords[m]) return false; return true;
+}
 static bool any_card() { static const bool a = getenv("TMX_UPSCALERS_ANY") != nullptr; return a; }      // for tests: the way of the files of a maker whose card is not here
 static bool wrong_card(up::Maker m) { return !up::card_can(m) && !any_card(); }
 static bool busy(const up::Fetching& f) { return f.state == up::Fetch::ASKING || f.state == up::Fetch::LICENCE || f.state == up::Fetch::RUNNING; }
 static string percent(const up::Fetching& f) { return std::to_string(f.all ? f.done * 100 / f.all : 0) + " %"; }
 // The licence in pages that fit into the text below the lines; the type of the game's menus has the letters of Western Europe only
-static size_t licence_at;                                              // which page is shown; begins anew with another licence
+static int text_lines = 2; static bool capitals, several_programs; static size_t licence_at;                                              // which page is shown; begins anew with another licence
 static const std::vector<string>& licence_pages() {
     static string was; static std::vector<string> v; const string t = up::licence(); if (t == was) return v; was = t; v.clear(); licence_at = 0; string plain; auto gap = [&](const char* g) { while (!plain.empty() && plain.back() == ' ') plain.pop_back(); if (!plain.empty()) plain += g; };
     for (size_t i = 0; i < t.size(); i++) {
         const unsigned char c = (unsigned char)t[i]; if (c == '\n') { gap("  "); continue; } if (c <= ' ') { if (!plain.empty() && plain.back() != ' ') plain += ' '; continue; } if (c < 0x80) { plain += (char)c; continue; } if (c >= 0xC2 && c <= 0xC3 && i + 1 < t.size()) { plain += (char)c; plain += t[++i]; continue; }
         if (c == 0xE2 && i + 2 < t.size() && (unsigned char)t[i + 1] == 0x80) { const unsigned char x = (unsigned char)t[i + 2]; plain += x <= 0x95 && x >= 0x90 ? "-" : x == 0x98 || x == 0x99 ? "'" : x == 0x9C || x == 0x9D ? "\"" : x == 0xA2 ? "-" : x == 0xA6 ? "..." : " "; i += 2; continue; } if (c >= 0xC0) plain += ' '; }
-    // two lines are shown, each about 100 small letters wide; capitals and signs are wider. Room is left, so that no word is ever lost at the end
-    auto line = [&](size_t from) { float w = 0; size_t end = from; for (size_t i = from; i < plain.size(); i++) { const unsigned char c = (unsigned char)plain[i]; if (plain[i] == ' ') end = i; w += (c & 0xC0) == 0x80 ? 0 : c >= 'A' && c <= 'Z' ? 1.4f : 1; if (w > 88) return end > from ? end : i; } return plain.size(); };
-    for (size_t at = 0; at < plain.size();) { const auto next = [&](size_t k) { while (k < plain.size() && plain[k] == ' ') k++; return k; }; const size_t one = line(at), two = line(next(one)); v.push_back(plain.substr(at, two - at)); while (!v.back().empty() && v.back().back() == ' ') v.back().pop_back(); at = next(two); } return v;
+    // two lines are shown (or as many as the game's menu has room for: Outside::text_lines), each about 100 small letters wide; capitals and signs are wider. Room is left, so that no word is ever lost at the end
+    auto line = [&](size_t from) { float w = 0; size_t end = from; for (size_t i = from; i < plain.size(); i++) { const unsigned char c = (unsigned char)plain[i]; if (plain[i] == ' ') end = i; w += (c & 0xC0) == 0x80 ? 0 : (c >= 'A' && c <= 'Z') || capitals ? 1.4f : 1; if (w > 88) return end > from ? end : i; } return plain.size(); };
+    for (size_t at = 0; at < plain.size();) { const auto next = [&](size_t k) { while (k < plain.size() && plain[k] == ' ') k++; return k; }; size_t two = line(at); for (int k = 1; k < text_lines; k++) two = line(next(two)); v.push_back(plain.substr(at, two - at)); while (!v.back().empty() && v.back().back() == ' ') v.back().pop_back(); at = next(two); } return v;
 }
 static string trouble(const up::Pack& p, const char* t) { const string x = t ? t : ""; return x == "net" ? filled(tr("%1's page cannot be reached. Try again later."), p.owner) : x == "build" ? tr("The connector for it could not be made on this PC. More is in the log.") : x == "disk" ? tr("The files cannot be written. Is there room on the drive?") : tr("What came was not the right file. Nothing was kept."); }
 static const char* address(up::Maker m) { return m == up::DLSS ? "github.com/NVIDIA/DLSS" : m == up::FSR4 ? "github.com/GPUOpen-LibrariesAndSDKs" : "github.com/intel/xess"; }
@@ -77,7 +79,7 @@ static More page(const string& id) {
     if (mine && f.state == up::Fetch::LICENCE) {
         const auto& t = licence_pages(); const string ask = filled(tr("Do you accept the licence of %1 for %2? Only then the download begins."), k->owner, k->title); if (licence_at >= t.size()) licence_at = 0;
         p.lines = { { "up.no" + n, "NO, GO BACK", "", false, ask }, { "up.page" + n, "READ THE LICENCE", std::to_string(licence_at + 1) + " / " + std::to_string(t.size()), false, t.empty() ? string() : t[licence_at] }, { "up.read" + n, "READ IT IN A WINDOW", "", false, tr("Opens the licence as a text file.") }, { "up.yes" + n, "ACCEPT AND DOWNLOAD", megabytes(k->bytes), false, ask } }; p.focus = 1; return p; }
-    if (mine && (f.state == up::Fetch::ASKING || f.state == up::Fetch::RUNNING)) { p.lines = { { "up.stop" + n, "STOP", percent(f), false, f.state == up::Fetch::ASKING ? tr("The licence is on its way.") : filled(tr("%1 comes from %2. You can play on meanwhile."), k->title, address(m)) } }; return p; }
+    if (mine && (f.state == up::Fetch::ASKING || f.state == up::Fetch::RUNNING)) { p.lines = { { "up.stop" + n, "STOP", percent(f), false, f.state == up::Fetch::ASKING ? tr("The licence is on its way.") : filled(tr(several_programs ? "%1 comes from %2. Stay in this menu until it is done." : "%1 comes from %2. You can play on meanwhile."), k->title, address(m)) } }; return p; }
     if (h == up::Here::NEW) { const string t = filled(tr("%1 is here. After a restart it can be chosen under \"Upscaling\"."), k->title); p.lines = { { "up.restart", "RESTART NOW", "", false, t }, { "<", "LATER", "", false, t }, { "up.away" + n, "REMOVE", megabytes(k->bytes), false, tr("Deletes the files again.") } }; return p; }
     if (h == up::Here::GOING) { const string t = tr("It is taken away when the game starts the next time."); p.lines = { { "up.restart", "RESTART NOW", "", false, t }, { "up.keep" + n, "KEEP IT AFTER ALL", "", false, t } }; return p; }
     if (h == up::Here::READY) { const char* w = up::why_not(m); const string t = w ? tr(reason(m)) : up::running() == m ? filled(tr("%1 is running."), title_of(m)) : tr("Installed. Choose it under \"Upscaling\"."); p.lines = { { "", "STATUS", w ? tr("Cannot run") : up::running() == m ? tr("Running") : tr("Installed"), true, t }, { "up.away" + n, "REMOVE", megabytes(k->bytes), false, tr("Deletes the files again.") } }; p.focus = 1; return p; }
@@ -91,8 +93,9 @@ static string ok(const string& id) {                                   // see Ou
     else if (id.starts_with("up.away")) { if (up::take_away(m) && pc::value("upscaling") == kWords[m]) pc::keep("upscaling", "off"); } return "";      // what is chosen but no longer there would only come back as a surprise with the next download
 }
 void upscale_into(Outside& o) {
+    text_lines = o.text_lines; capitals = o.capitals; several_programs = o.several_programs;
     upscale_rows(); auto was = o.now; o.now = [was](const string& key) { if (key == "upscaling" || key == "upscaling_quality") return runs(); if (key == "dlss_preset") { const up::Truth t = up::model_now(); const string m(1, t.model); return t.forced ? filled(tr("NVIDIA's app has set preset %1 (DLSS Override): this line does nothing until you change it there."), m) : t.model ? filled(tr("Now: preset %1."), m) : string(); } return was ? was(key) : string(); };
-    o.more_after = [](const string& key) { std::vector<MoreLine> v; bool any = false; for (up::Maker m : kFetched) any |= !absent(m); if (key != (pc::value("upscaling") == "dlss" ? "dlss_preset" : "upscaling_quality") || !any) return v; const up::Fetching f = up::fetching(); v.push_back({ "up:", "UPSCALING DOWNLOADS", busy(f) ? percent(f) : "", false, tr("DLSS, FSR 4 and XeSS are not in this program. Each can be downloaded from its maker here, and removed again.") }); return v; };
+    o.more_after = [](const string& key) { std::vector<MoreLine> v; int any = 0; up::Maker one = up::OFF; for (up::Maker m : kFetched) if (!absent(m)) any++, one = m; if (key != (pc::value("upscaling") == "dlss" ? "dlss_preset" : "upscaling_quality") || !any) return v; const up::Fetching f = up::fetching(); v.push_back({ "up:", "UPSCALING DOWNLOADS", busy(f) ? percent(f) : "", false, any == 1 ? filled(tr("%1 is not in this program. It can be downloaded from its maker here, and removed again."), title_of(one)) : tr("DLSS, FSR 4 and XeSS are not in this program. Each can be downloaded from its maker here, and removed again.") }); return v; };
     auto more = o.more; o.more = [more](const string& id, bool match) { return id.starts_with("up:") ? page(id) : more ? more(id, match) : More{}; }; auto more_ok = o.more_ok; o.more_ok = [more_ok](const string& id) { return id.starts_with("up") ? ok(id) : more_ok ? more_ok(id) : string(); };
     auto news = o.more_news; o.more_news = [news] { const up::Fetching f = up::fetching(); return (news ? news() : 0u) * 100003u + (unsigned)f.state * 1009u + (unsigned)f.maker * 131u + (unsigned)(f.all ? f.done * 100 / f.all : 0); };
 }

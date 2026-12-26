@@ -14,6 +14,7 @@
 #include "game.h"
 #include "surfaces_shaders.h"
 #include "up_shaders.h"
+#include "edges_shaders.h"
 #include "moves.h"
 #include "pipes.h"
 #include "window.h"
@@ -367,12 +368,15 @@ static void check(Surface& s, u64 from = 0, u64 to = 0) {             // from..t
     if (s.space == MAIN) { if (s.valid != s.dirty) { s.valid = s.dirty; stamp++; } return; }
     u64 now[kBands]; sample(s, now); for (u32 b = 0; b < kBands; b++) if (now[b] != s.sample[b]) { s.sample[b] = now[b]; u32 n; u64 at = s.offset + spot(s, b, n); if (at < to && from < at + n) continue; Rect r = band(s, b); if (cut(s.valid, r)) stamp++; cut(s.dirty, r); statistics.found_changed++; }
 }
+// Is there an image where we are about to write, or beside it? If not, what Windows notes about our own writing does no harm: the next look finds the pages and finds no image in them, and textures there are told by touch_pages anyway. So nothing has to be asked or forgotten.
+// A game that sets the constants of its fragment programs by the chip (2,000 writes of 16 bytes a picture) needed 9 of 17 ms for those questions
+static bool images_near(const Place& p) { for (Surface* s : surfaces) if (near_to(*s, p)) return true; return false; }
 static void before_memory(const Place& p) { if (exact && p.space == LOCAL) {
-    if (nobody_looks(p.offset, last(p))) return; u64 a = p.offset, b = last(p); for (Surface* s : surfaces) if (near_to(*s, p) && !s->dirty.empty()) { a = std::min<u64>(a, s->offset); b = std::max(b, last(*s)); }      // after_memory makes new sums for these: what the CPU has written into them and nobody has seen yet would count as known then, and our old picture would later be stored over it
+    if (nobody_looks(p.offset, last(p)) || !images_near(p)) return; u64 a = p.offset, b = last(p); for (Surface* s : surfaces) if (near_to(*s, p) && !s->dirty.empty()) { a = std::min<u64>(a, s->offset); b = std::max(b, last(*s)); }      // after_memory makes new sums for these: what the CPU has written into them and nobody has seen yet would count as known then, and our old picture would later be stored over it
     look(LOCAL, a, b); return; } for (Surface* s : surfaces) if (near_to(*s, p)) check(*s); }                                       // we are about to write there ourselves
 static void after_memory(const Place& p) {                            // our own writing is no news
     if (!exact || p.space == MAIN) { touch_pages(p.space, p.offset, last(p)); for (Surface* s : surfaces) if (near_to(*s, p)) sample(*s, s->sample); return; }
-    if (nobody_looks(p.offset, last(p))) return;
+    if (nobody_looks(p.offset, last(p))) return; if (!images_near(p)) { touch_pages(LOCAL, p.offset, last(p)); return; }
     static std::vector<u32> own; own.clear(); memory->written(LOCAL, p.offset, (u32)(last(p) - p.offset), own); static std::vector<Surface*> beside; beside.clear(); Rect m[2]; for (Surface* s : surfaces) if (near_to(*s, p) && like(*s, p) && !onto(p, whole(p), *s, m) && current(*s)) beside.push_back(s);      // in the same rows, but none of its bytes
     touch_pages(LOCAL, p.offset, last(p)); for (Surface* s : beside) s->remembered = page_clock; for (Surface* s : surfaces) if (near_to(*s, p)) { if (s->dirty.empty()) { s->remembered = 0; s->partly.clear(); } else remember(*s); }       // without sums every written page counts as news, which for an image that memory has too only means loading it again
 }
@@ -590,7 +594,7 @@ static void memory_changed(const Place& p) {                          // rows of
     after_memory(p);
 }
 void changed_by_cpu(Space space, u32 offset, u32 bytes) { if (!memory || !bytes) return; if (!exact) for (Surface* s : surfaces) if (s->space == space && s->offset < (u64)offset + bytes && offset < last(*s)) check(*s, offset, (u64)offset + bytes); memory_changed(place(space, offset, bytes, bytes, 1, 1)); }
-void cpu_will_change(Space space, u32 offset, u32 bytes) { if (space == MAIN) reads_done(); if (memory && bytes) { ask(); if (exact && space == LOCAL && !nobody_looks(offset, (u64)offset + bytes)) look(LOCAL, offset, (u64)offset + bytes); } }
+void cpu_will_change(Space space, u32 offset, u32 bytes) { if (space == MAIN) reads_done(); if (memory && bytes) { ask(); if (exact && space == LOCAL && !nobody_looks(offset, (u64)offset + bytes) && images_near(place(space, offset, bytes, bytes, 1, 1))) look(LOCAL, offset, (u64)offset + bytes); } }
 void memory_may_have_changed() { direct_check(); epoch++; texture_epoch++; if (exact) { doubt = false; look_all(); mirror_late = true; } for (Surface* s : surfaces) check(*s); }      // all at once: later a word may have been changed by the queue as well, and nobody could tell
 
 static bool holds(const Surface& s, const Place& p, Rect& r) { Rect m[2]; if (s.temporary || !near_to(s, p) || !like(s, p) || onto(p, whole(p), s, m) != 1 || m[0].x1 - m[0].x0 != p.row || m[0].y1 - m[0].y0 != p.rows || !on_pixels(s, m[0])) return false; r = m[0]; return true; }
@@ -788,6 +792,7 @@ static struct LightScene { Surface side{}, single{}, large{}, look{}; Surface *o
 static bool light_image(Surface& l, const Surface& like, u32 w, u32 h);
 static bool light_here() { return lit_scene.on; } static Surface* light_side(Surface* s) { return lit_scene.of == s ? &lit_scene.side : s; } static Surface* light_own(Surface* s) { return s && s != &lit_scene.side ? s : lit_scene.of ? lit_scene.of : s; }
 #include "up_scene.inc"
+#include "edges_scene.inc"
 static void scene_drawn() {                                            // one draw finishes the scene
     scene_step = 3; now_stamp = 0; scene_done = moves_on && scene_depth; if (!scene_done) return;
     if (moves_seen) { const float(&m)[4][4] = moves_lens; const float* k = scene_view; const double A = m[2][2], B = m[2][3], C = m[3][2], n = k[2] * A + k[6] * C, f = k[2] * A + (k[6] - 1) * C; if (n != 0 && f != 0 && m[1][1] != 0) { const float a = (float)std::fabs(k[2] * B / n), b = (float)std::fabs(k[2] * B / f); scene_near = std::min(a, b); scene_far = std::max(a, b); scene_angle = 2 * std::atan(1 / std::fabs(m[1][1])); } }
@@ -1114,7 +1119,7 @@ again: upscale::before_device(device.instance, device.physical, de, f); wish = {
 }
 void device_stop() {
     if (device.device) {
-        if (holder) { pictures_out(); { std::lock_guard l(held_lock); held_over = true; } held_news.notify_all(); holder->join(); delete holder; holder = nullptr; held_over = false; } if (slots[0].pool) { render_end(); vkDeviceWaitIdle(device.device); direct_stop(); reading_until = 0; shelf_stop(); mirror_stop(); memset(watched, 0, sizeof watched); runs_old = true; up_stop(); drop_chain(false); drop_cover(); hdr_stop(false); light_drop(); last_shown = {}; covered = false; while (!surfaces.empty()) remove(surfaces.back()); drop_spares(~0ull); for (auto& [k, t] : textures) drop(t); textures.clear(); for (Answer& a : answers) a = {}; retire(ring); retire(readback); for (Buffer& b : scratch) retire(b); for (Dead& d : dead) kill(d); dead.clear(); }
+        if (holder) { pictures_out(); { std::lock_guard l(held_lock); held_over = true; } held_news.notify_all(); holder->join(); delete holder; holder = nullptr; held_over = false; } if (slots[0].pool) { render_end(); vkDeviceWaitIdle(device.device); direct_stop(); reading_until = 0; shelf_stop(); mirror_stop(); memset(watched, 0, sizeof watched); runs_old = true; edges_stop(); up_stop(); drop_chain(false); drop_cover(); hdr_stop(false); light_drop(); last_shown = {}; covered = false; while (!surfaces.empty()) remove(surfaces.back()); drop_spares(~0ull); for (auto& [k, t] : textures) drop(t); textures.clear(); for (Answer& a : answers) a = {}; retire(ring); retire(readback); for (Buffer& b : scratch) retire(b); for (Dead& d : dead) kill(d); dead.clear(); }
         if (work_clock) { vkDestroyQueryPool(device.device, work_clock, nullptr); work_clock = VK_NULL_HANDLE; } for (auto& [k, s] : samplers) vkDestroySampler(device.device, s, nullptr); samplers.clear(); for (auto& [k, p] : stretch_pipelines) vkDestroyPipeline(device.device, p, nullptr); stretch_pipelines.clear(); for (auto& [k, p] : shrink_pipelines) vkDestroyPipeline(device.device, p, nullptr); shrink_pipelines.clear(); for (auto& [k, p] : cover_pipelines) vkDestroyPipeline(device.device, p, nullptr); cover_pipelines.clear(); hdr_stop(true); light_stop(); for (VkSampler& s : stretch_samplers) { vkDestroySampler(device.device, s, nullptr); s = VK_NULL_HANDLE; } for (VkPipeline* p : { &convert_pipeline, &pack_pipelines[0], &pack_pipelines[1], &depth_pipeline, &enlarge_pipeline }) { vkDestroyPipeline(device.device, *p, nullptr); *p = VK_NULL_HANDLE; } for (VkPipelineLayout l : { device.pipeline_layout, convert_layout, pack_layout, stretch_layout }) vkDestroyPipelineLayout(device.device, l, nullptr); for (VkDescriptorSetLayout l : { device.layout, convert_set, pack_set, stretch_set }) vkDestroyDescriptorSetLayout(device.device, l, nullptr);
         vkDestroyPipelineCache(device.device, device.cache, nullptr); for (Slot& s : slots) { vkDestroyCommandPool(device.device, s.pool, nullptr); s = {}; } vkDestroySemaphore(device.device, timeline, nullptr); for (auto& t : taken) { vkDestroySemaphore(device.device, t.semaphore, nullptr); t = {}; }
         for (auto& pool : pools) { for (Block* b : pool) { if (b->users) log("%u pieces of graphics memory were not given back", b->users); vkFreeMemory(device.device, b->memory, nullptr); statistics.blocks--; statistics.bytes -= b->size; delete b; } pool.clear(); } relay_stop(); vkDestroyDevice(device.device, nullptr);

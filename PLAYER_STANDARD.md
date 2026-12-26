@@ -61,7 +61,7 @@ It is your list now. Change this file to fit your project, and the checklist fol
 5. **Real HDR:** highlights brighter than white with a tone curve of its own, not a stretched picture. A calibration window at the edge with the picture visible beside it. SDR stays as it was, bit for bit.
 6. **Colour:** exposure, highlights, shadows, contrast, saturation, temperature; for the scene only, not for menus and signs. The middle is the original.
 7. **Photo mode:** the game stands still, the camera goes anywhere; zoom, depth of field, looks, signs and player on or off, pictures larger than the screen.
-8. **A native version for the Steam Deck and Linux that stands alone:** one download with its own installer that builds the game there, from the player's own copy, without a Windows PC and without the Windows version. Proven from an empty folder on a real Steam Deck, in Desktop and Gaming Mode, and on one other Linux. (Our first port isn't there yet: its Deck version is still made on a Windows PC.)
+8. **A native version for the Steam Deck and Linux that stands alone:** one download with its own installer that builds the game there, from the player's own copy, without a Windows PC and without the Windows version. Proven from an empty folder on a real Steam Deck, in Desktop and Gaming Mode, and on one other Linux. Never an add-on that needs a Windows installation. The toolkit has one: `kit/linux_setup`.
 9. **No stutter.** Shaders are made before they are needed. A hitch is counted and written into the log with its cause. Measure on a fresh installation, not only on a PC that knows the game already, with and without each upscaler.
 10. **Fast on weaker PCs too.** Find out which thread holds the frame back ([PLAYBOOK.md, step 9](PLAYBOOK.md)), then measure each cure in the same place before and after: mean, the slowest hundredth, the longest frame, with six and with four cores only.
 
@@ -78,6 +78,7 @@ It is your list now. Change this file to fit your project, and the checklist fol
 10. Questions to the person the port is for come once and together, at the start.
 11. **Compare with a real console before anybody else sees it:** main menu, films and one place of every level beside a recording that names the console. Look at water, fire, smoke, glass, shadows, sky, faces and signs one by one.
 12. **What was found in one game is looked for in all others.** Go through [FAULTS_TO_LOOK_FOR.md](FAULTS_TO_LOOK_FOR.md) before every test version, and add what your players find.
+13. **The first file on the release page is the game.** GitHub sorts files by name. People took our list of checksums for the game, because it stood on top. Call it something like `verify-downloads-SHA256.txt`, never `SHA256SUMS.txt`.
 
 ## 7. Upscaling
 1. One row: **Off, FSR 3, FSR 4, DLSS, XeSS**, each in its newest version. No FSR 1 or 2, not even for the time being. All four need the movement of every pixel, the depth and the picture without signs; a game that can't give these yet has no upscaling row. FSR 3 is built in, so every card has one. The others are fetched inside the game on the player's click, from the maker's own address, checked by checksum, with the maker's licence shown first. Details: [UPSCALING.md](UPSCALING.md).

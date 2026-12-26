@@ -9,6 +9,7 @@ extern bool (*finish)(const Pack&, const std::wstring& folder);        // makes 
 const Pack* pack(Maker);                                               // nullptr: nothing to fetch (FSR 3 is built in)
 std::wstring upscaler_folder();                                        // the player's own folder for them, with a \ at the end
 bool right(const std::wstring& file, const Far&);                      // is it there, of this length and with this checksum?
+constexpr wchar_t kComing[] = L"not-complete.txt";                    // lies in the folder of a pack while its files are on their way. When the program ends meanwhile, the next one takes away what is there of it
 constexpr wchar_t kGoing[] = L"remove-at-next-start.txt";              // lies in the folder of a pack whose files Windows still holds: the next start takes them away before anything is loaded
 void remove_pack(const Pack&, const std::wstring& folder);             // only the files of the table, by name; the folder only when it is empty then
 std::wstring folder_of(const Pack&);

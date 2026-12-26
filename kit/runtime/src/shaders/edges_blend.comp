@@ -1,0 +1,18 @@
+#version 450
+// Out of our first port: our own formulas for what "edgepost-mlaa" does, an SPU program for smoothing edges that several games carry. Found out by us from the program and from recorded pictures. There are at least two versions of the program; this is the one the fourth game has (one pixel alone mixes an eighth, corners inside a run count only for an end that has none), checked with pictures of our own that its SPUs smoothed. edges_scene.inc runs the three steps
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(push_constant) uniform Push { int W, H, rows_, least, share; };
+// Edges, step 3: blends as step 2 says, first the columns (rows_ = 0), then the rows (1). The program goes from line to line and works in place, so a pixel first takes from the line before (which has
+// itself already taken from the one before it) and then from the next line, which is still as it was
+layout(binding = 0) uniform sampler2D i;
+layout(binding = 1) uniform usampler2D how;
+layout(binding = 2, rgba8) uniform writeonly image2D o;
+ivec3 colour(ivec2 p) { return ivec3(texelFetch(i, clamp(p, ivec2(0), ivec2(W, H) - 1), 0).rgb * 255.0 + 0.5); }
+const uint SINGLE = 1u << 18; const int DEEP = 8;
+ivec3 blend(ivec3 own, ivec3 other, uint keep, bool one) { return one ? (own * 224 + other * 32) >> 8 : (other * 256 + (own - other) * int(keep)) >> 8; }
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy); if (p.x >= W || p.y >= H) return; ivec2 across = rows_ != 0 ? ivec2(0, 1) : ivec2(1, 0); int k = 0; uint w[DEEP];
+    for (; k < DEEP; k++) { ivec2 q = p - (k + 1) * across; if (min(q.x, q.y) < 0) break; w[k] = texelFetch(how, q, 0).r; if ((w[k] & SINGLE) == 0u && (w[k] >> 9 & 511u) == 256u) break; }
+    ivec3 c = colour(p - k * across); for (int j = k - 1; j >= 0; j--) { ivec3 own = colour(p - j * across); if ((w[j] & 1u << 19) != 0u) c = blend(c, own, w[j] & 511u, false); c = blend(own, c, w[j] >> 9 & 511u, (w[j] & SINGLE) != 0u); }
+    uint u = texelFetch(how, p, 0).r; if ((u & SINGLE) != 0u || (u & 511u) != 256u) { ivec3 next = colour(p + across); if ((u & 1u << 20) != 0u) next = blend(next, c, u >> 9 & 511u, false); c = blend(c, next, u & 511u, (u & SINGLE) != 0u); } imageStore(o, p, vec4(vec3(c) / 255.0, texelFetch(i, p, 0).a));
+}

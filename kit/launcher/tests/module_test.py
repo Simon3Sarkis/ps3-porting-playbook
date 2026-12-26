@@ -34,7 +34,7 @@ MISTAKES = [('if (!take_shared()) return nullptr;', 'take_shared();', 'another n
     (' fill_variables();\n', '\n', 'variables never filled'), ('tmx_memmove = r.memmove;', '', 'memmove left out'), ('tmx_memset = r.memset;', '', 'memset left out'), ('code_states = r.states;', '', 'the switches left out'), ('if (version != kSplitVersion) return nullptr;', '', 'any version is taken')]
 def build(where, made, change=None):
     """-> the DLL, or what went wrong"""
-    split = R / 'tools/code/split' if R else P / 'launcher/code'; llvm = R / 'tools/llvm' if R else where_llvm(); inc = R / 'tools/code/include' if R else P / 'runtime/include'
+    split = R / 'bin/tools/code/split' if R else P / 'launcher/code'; llvm = R / 'bin/tools/llvm' if R else where_llvm(); inc = R / 'bin/tools/code/include' if R else P / 'runtime/include'
     lines = [[x.strip() for x in l.split('|')] for l in (made / 'prepare.txt').read_text(encoding='utf8').splitlines() if l and l[0] != ';']; own = next(l[2] for l in lines if l[0] == 'code' and l[1].endswith('split/module.cpp')); text = (split / 'module.cpp').read_text(encoding='utf8')
     if change:
         if text.count(change[0]) != 1: return f'NOT PLANTED: the text is there {text.count(change[0])} times'
@@ -53,7 +53,7 @@ def one(change=None, made=None):
         v = re.search(r'kSplitVersion = (\d+)', (Path(t) / 'parts.h').read_text(encoding='utf8'))[1]; r = subprocess.run([sys.executable, '-X', 'utf8', __file__, '--call', str(d), v, want], capture_output=True, text=True, errors='replace', timeout=60); return '' if r.returncode == 0 else ((r.stdout + r.stderr).strip().splitlines() or [''])[-1] or f'ended with {r.returncode & 0xFFFFFFFF:X}'
 if __name__ == '__main__':
     a = [x for x in sys.argv[1:] if x != '--mutate']; R = Path(a[0]).resolve() if a else None; P = H.parents[1]; games = []; keep = tempfile.TemporaryDirectory(prefix='tmx_module_made_')
-    if R: games = [R / 'tools/code/split']
+    if R: games = [R / 'bin/tools/code/split']
     else:
         sys.path.insert(0, str(P / 'tools')); import game_file, where
         if (where.GAME / 'game.txt').exists() and where.GAME != P: game_file.make(where.GAME, Path(keep.name) / 'own'); games.append(Path(keep.name) / 'own')

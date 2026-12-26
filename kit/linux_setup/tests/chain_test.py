@@ -1,0 +1,96 @@
+"""chain_test.py LLVM      the whole way from the player's files to the installed game, with a made-up game, a made-up RPCS3 and the real compiler on some small files. Some seconds.
+Looked at: all of it from nothing, stopped at every step and gone on with, damaged files and repair, the next version over an older one, over an installation by the add-on, without the update, a full drive, wrong files; saves stay in all of them"""
+import hashlib, json, os, shutil, sys, tempfile, time, zlib
+from pathlib import Path
+H = Path(__file__).resolve().parent; sys.path[:0] = [str(H.parent / 'engine'), str(H)]
+import made_up as M, build, find, ps3, words; words.GAME['GAME'] = 'Made Up'
+LLVM = Path(sys.argv[1]).resolve(); R = Path(tempfile.mkdtemp(prefix='chain test ü ')); n = bad = 0
+def ok(what, x, more=''):
+    global n, bad
+    n += 1
+    if not x: bad += 1; print('WRONG', what, more)
+import made_game; from made_game import *; B = lay_bin(R, LLVM); F, FOLDER = R / 'my files', R / 'as folder'; lay_files(F, FOLDER)
+def parts(f=F, update=True): l = find.Finder(G, f, R / 'nobody', only_here=True).look(); l['rpcs3'] = find.Line(find.OK, '', F / 'rpcs3-v0.0.44-20783-x', build=20783); return {k: l[k] or None for k in ('game', 'rpcs3', 'system')} | dict(update=l['update'] or None if update else None)
+said = []; real_mountish = None
+def install(to, p=None, stop=lambda: False, shaders=False, bin_=B, repair=False): i = build.Install(G, bin_, to, parts() if p is None else p, lambda *a: said.append(a), stop, lambda t: LOG.append(t), 4, shaders); i.repair = repair; i.run(); return i
+LOG = []
+def tree(d): return {p.relative_to(d).as_posix(): p.read_bytes() for p in sorted(Path(d).rglob('*')) if p.is_file() and p.name not in ('files.json', 'busy') and 'player' not in p.parts and '~setup' not in p.parts and 'llvm' not in p.parts}
+def whole(what, to, version='1.02', of=None):
+    L = build.listed(to); T = tree(to); ok(what + ': version', L.get('game') == version, L.get('game')); ok(what + ': list', set(L['files']) >= set(T) and not build.wrong(to), sorted(set(T) ^ set(k for k in L['files'] if 'llvm' not in k))[:5] + build.wrong(to)[:5])
+    ok(what + ': disc', all(T.get('data/game/disc/' + k) == v for k, v in disc.items() if not k.startswith('PS3_UPDATE')) and 'data/game/disc/PS3_UPDATE/PS3UPDAT.PUP' not in T); ok(what + ': program', T.get(f'data/exe/v{version}/EBOOT.elf') == PLAIN[version] and T.get('data/exe/fw/libsre.prx') == PLAIN['lib']); ok(what + ': what the translator lays beside it', T.get('data/exe/fw/libsre.elf') == PLAIN[version][::-1] and 'data/exe/fw/made/one.bin' in T); ok(what + ': update', ('data/game/update/USRDIR/EBOOT.BIN' in T) == (version == '1.02')); ok(what + ': nothing left', not [p for p in (to / '~setup').iterdir() if p.name != 'busy'] and not [p for p in T if '~' in p], os.listdir(to / '~setup'))
+    if of: ok(what + ': the same bytes', T == of, [k for k in T.keys() | of.keys() if T.get(k) != of.get(k)][:5])
+    return T
+try:
+    A = R / 'one'; t0 = time.time(); install(A); first = whole('from nothing', A); ok('the bar goes up to the end', all(a[1] <= b[1] + 1e-9 for a, b in zip(said, said[1:])) and said[-1][1] == 1, [(a[0], a[1], b[0], b[1]) for a, b in zip(said, said[1:]) if a[1] > b[1]][:3]); ok('the program may be started', os.access(A / 'start.sh', os.X_OK) and os.access(A / 'made-up', os.X_OK)); whole_time = time.time() - t0
+    ok('nothing of this device in the code', str(R).encode() not in first['code.so'] and b'chain test' not in first['code.so']); ok('no folder of ours is left in /tmp', not list(Path('/tmp').glob('port_rpcs3_*/app/x')))
+    # stopped at every step, again and again, and gone on with
+    C = R / 'stopped'; steps = set(); k = 0
+    for at in ('rpcs3', 'update', 'decrypt', 'translate', 'compile', 'disc', 'finish'):
+        seen = [0]
+        def stop(): return bool(said) and said[-1][0] == at and said[-1][1] >= 0 and (seen.__setitem__(0, seen[0] + 1) or seen[0] > (6 if at in ('compile', 'disc') else 1))
+        said.clear()
+        try: install(C, stop=stop); ok(f'stopped at {at}', False)
+        except build.Stopped: steps.add(at); ok(f'stopped at {at}: counts as not installed', not (C / 'files.json').exists())
+    said.clear(); LOG.clear(); install(C); whole('stopped seven times', C, of=first); ok('nothing is compiled twice', '13 files, 13 of them were compiled already' in LOG, [x for x in LOG if 'compiled' in x])
+    # saves stay, damaged files are made again
+    write(A / 'player/dev_hdd0/save', b'my save'); write(A / 'player/settings.ini', b'mine'); p = A / 'data/game/disc/PS3_GAME/USRDIR/D7/BIG7.DAT'; b = bytearray(p.read_bytes()); b[1000] ^= 1; p.write_bytes(b); (A / 'code.so').write_bytes(first['code.so'][:-1] + b'?'); (A / 'icon.png').unlink(); w = build.wrong(A); ok('damage is found', sorted(w) == ['code.so', 'data/game/disc/PS3_GAME/USRDIR/D7/BIG7.DAT', 'icon.png'], w)
+    install(A, repair=True); whole('repaired', A, of=first); install(A); whole('installed again', A, of=first)
+    import desk; desk.HOME = R; DK = desk.Desk(G)
+    def damage(*names):
+        for x in names: b = bytearray((A / x).read_bytes()); b[len(b) // 2] ^= 1; t = (A / x).stat(); (A / x).unlink(); (A / x).write_bytes(b); os.utime(A / x, ns=(t.st_atime_ns, t.st_mtime_ns)); (A / x).chmod(t.st_mode)
+    none = dict(game=None, rpcs3=None, system=None, update=None); damage('data/exe/fw/libsre.elf', 'icon.png'); i = install(A, none, repair=True); whole('repaired without the disc: what the translator made', A, of=first); ok('the compiler did not run for it', i.plan['compile'] == 0)
+    D7 = 'data/game/disc/PS3_GAME/USRDIR/D7/BIG7.DAT'; damage(D7); broken = (A / D7).read_bytes()
+    try: install(A, none, repair=True); ok('repair without the disc', False)
+    except build.No as e: ok('repair without the disc: says what it needs, deletes nothing', 'BIG7' in str(e) and (A / D7).read_bytes() == broken and (A / 'files.json').is_file(), e)
+    install(A, repair=True); whole('and with the disc', A, of=first); inside = A / 'setup'; damage('setup/files/icon.png'); install(A, none, bin_=inside, repair=True); whole('repaired by the installed setup itself', A, of=first); damage('setup/engine/app.py')
+    try: install(A, none, bin_=inside, repair=True); ok('a file of the setup itself', False)
+    except build.No as e: ok('a file of the setup itself: says so, deletes nothing', 'setup/engine/app.py' in str(e) and (A / 'setup/engine/app.py').is_file(), e)
+    install(A, none, repair=True); whole('and by a new download', A, of=first); ok('saves stay', (A / 'player/dev_hdd0/save').read_bytes() == b'my save' and (A / 'player/settings.ini').read_bytes() == b'mine')
+    # the next version of the port: other files of ours, one goes away; the player has nothing but the installation
+    B2 = R / 'bin2'; shutil.copytree(B, B2, symlinks=True); write(B2 / 'files/made-up', b'\x7fELF program 2'); (B2 / 'files/icon.png').unlink(); write(B2 / 'files/new/x.txt', b'new'); G.VERSION = '1.0.1'; LOG.clear(); i = install(A, none, bin_=B2); T = whole('the next version, without the disc', A); ok('its files', T['made-up'] == b'\x7fELF program 2' and 'icon.png' not in T and T['new/x.txt'] == b'new'); ok('the compiler did not run again', not (A / '~setup/objects').exists() and i.plan['compile'] == 0); ok('its number', build.listed(A)['version'] == '1.0.1')
+    write(B2 / 'include/a.h', '#define A 6\n'); i = install(A, none, bin_=B2); T = whole('another header, without the disc', A); ok('compiled again', T['code.so'] != first['code.so'] and i.plan['compile'] > 0); ok('saves stay', (A / 'player/dev_hdd0/save').read_bytes() == b'my save'); G.VERSION = '1.0.0'
+    # switched off while the new files take their places, at every one of them; the player has nothing but the installation and the new download
+    B3 = R / 'bin3'; shutil.copytree(B, B3, symlinks=True); write(B3 / 'files/made-up', b'\x7fELF program 3'); write(B3 / 'files/new/y.txt', b'new'); real, step = os.replace, 0; W = R / 'power'; install(W); write(W / 'player/save', b'my save'); (W / 'files/x').parent.mkdir(exist_ok=True); shutil.copytree(W, R / 'power0', symlinks=True)
+    while True:
+        shutil.rmtree(W); shutil.copytree(R / 'power0', W, symlinks=True); left = [step]
+        def breaks(a, b):
+            if '/~setup/new/' in str(a):
+                left[0] -= 1
+                if left[0] < 0: raise KeyboardInterrupt
+            return real(a, b)
+        os.replace = breaks; whole_way = False
+        try: install(W, none, bin_=B3); whole_way = True
+        except KeyboardInterrupt: pass
+        finally: os.replace = real
+        if whole_way: break
+        lost = not (W / 'files.json').exists(); i = build.Install(G, B3, W, none); T = tree(W); ok(f'switched off at file {step}', lost and i.lacks() == [] and i.have_disc() and build.wrong(W) == [] and T['made-up'] == b'\x7fELF program 3' and T['new/y.txt'] == b'new' and (W / 'player/save').read_bytes() == b'my save', (lost, i.lacks(), build.wrong(W)[:3])); step += 1
+    ok('it was tried at many files', step > 10, step)
+    # over an installation of the add-on: another recipe, no setup in it, the times of its files as a third number, a saved game of the PC
+    D = R / 'addon'; shutil.copytree(A, D); shutil.rmtree(D / 'setup'); write(D / 'from_pc/dev_hdd0/save', b'pc'); write(D / 'player/dev_hdd0/save', b'deck'); L = build.listed(A); files = {k: v for k, v in L['files'].items() if not k.startswith('setup/')}; files['from_pc/dev_hdd0/save'] = [2, zlib.crc32(b'pc')]; files['old.txt'] = files['installer/deep/old.py'] = [1, 0]; write(D / 'old.txt', b'x'); write(D / 'installer/deep/old.py', b'x'); write(D / 'files.json', json.dumps(dict(version='1.0.0', game='1.02', pc='1.0.0', recipe='deadbeef', files=files))); install(D, none); whole('over the add-on, without the disc', D, of=first | {'from_pc/dev_hdd0/save': b'pc'}); ok('its save stays', (D / 'player/dev_hdd0/save').read_bytes() == b'deck' and not (D / 'old.txt').exists() and not (D / 'installer').exists())
+    # without the update, and the update later
+    E = R / 'plain'; install(E, parts(update=False)); whole('without the update', E, '1.00'); install(E); whole('the update later', E, of=first | {k: v for k, v in tree(E).items() if k.startswith('data/exe/v1.00')})
+    # a copy as a folder: a second name for the same file, and the player's files stay
+    before = {k: v for k, v in tree(FOLDER).items()}; Q = R / 'folder'; p = parts(); p['game'] = parts(FOLDER)['game']; install(Q, p); whole('from a folder', Q, of=first); ok('no second copy', (Q / 'data/game/disc/PS3_GAME/PARAM.SFO').stat().st_ino == (FOLDER / 'copy/PS3_GAME/PARAM.SFO').stat().st_ino); ok('the player\'s files stay', tree(FOLDER) == before); same = Q / 'data/game/disc/PS3_GAME/USRDIR/D5/BIG5.DAT'; b = bytearray(same.read_bytes()); b[7] ^= 1; open(same, 'r+b').write(b)      # one file with two names: both are damaged
+    try: install(Q, p, repair=True); ok('the same file damaged in both places', False)
+    except build.No as e: ok('the same file damaged in both places: is not taken for right', 'BIG5' in str(e), e)
+    ok('and not after a second look', build.wrong(Q) == ['data/game/disc/PS3_GAME/USRDIR/D5/BIG5.DAT'], build.wrong(Q)); install(Q, repair=True); whole('repaired from the image', Q, of=first)
+    # stopped while copying: the folder is known again, wherever it is
+    desk.BIN = B; H1 = R / 'MadeUp'; said.clear()
+    try: install(H1, stop=lambda: bool(said) and said[-1][0] == 'disc' and said[-1][1] > .7)
+    except build.Stopped: pass
+    ok('stopped in the disc: found again', H1 in DK.found() and DK.place(R) == H1 and not (H1 / 'files.json').exists(), (DK.found(), DK.place(R))); far = R / 'some/where/else'; far.mkdir(parents=True); (far / '~setup').mkdir(); (far / '~setup/busy').write_text(''); DK.remember(far); ok('a place of one\'s own is remembered', far in DK.found()); (B / 'place.txt').unlink(); need = build.Install(G, B, H1, parts()).need(); ok('less room is needed for the rest', need < build.Install(G, B, R / 'new', parts()).need()); install(H1); whole('gone on with', H1, of=first)
+    # a file that cannot be read does not end the search
+    bad_ = R / 'closed'; write(bad_ / 'x/PS3_GAME/PARAM.SFO', disc['PS3_GAME/PARAM.SFO']); (bad_ / 'x/PS3_GAME/PARAM.SFO').chmod(0); l = parts(bad_); (bad_ / 'x/PS3_GAME/PARAM.SFO').chmod(0o644); ok('a closed file', l['game'] is None)
+    # what is wrong is said, and nothing counts as installed
+    def fails(what, words_, p, to=None, **k):
+        to = to or R / f'fail{n}'
+        try: install(to, p, **k); ok(what, False, 'it went through')
+        except build.No as e: ok(what, words_ in str(e), str(e)); ok(what + ': not installed', not (to / 'files.json').exists())
+    fails('nothing there', 'missing', none); b = bytearray((F / 'u2.pkg').read_bytes()); b[0x2000] ^= 1; write(R / 'x/u2.pkg', bytes(b)); p = parts(); p['update'].packages[1].at = R / 'x/u2.pkg'; fails('a damaged package', 'checksum', p)
+    d = dict(disc); d['PS3_GAME/USRDIR/EBOOT.BIN'] = lock(PLAIN['1.00'][:-1] + b'?'); write(R / 'y/Made Up.iso', M.iso(d)); p = parts(R / 'y'); p |= dict(system=parts()['system'], update=None); fails('another program', 'not what this port was made from', p); d = dict(disc); del d['PS3_GAME/USRDIR/D3/BIG3.DAT']; write(R / 'z/Made Up.iso', M.iso(d)); p = parts(); p['game'] = parts(R / 'z')['game']; fails('a file is missing on the disc', '13 of 14', p)
+    old = R / 'old rpcs3'; old.mkdir(); (old / '~setup/rpcs3').mkdir(parents=True); write(old / '~setup/rpcs3/too_old', b''); fails('an old RPCS3', 'too old', parts(), old); write(B2 / 'include/a.h', '#define A (\n'); fails('the compiler says no', 'did not work', parts(), bin_=B2)
+    room = shutil.disk_usage; shutil.disk_usage = lambda p: type('U', (), dict(free=1000))(); fails('no room', 'not enough room', parts()); shutil.disk_usage = room
+    Z = R / 'two at once'; Z.mkdir(); (Z / '~setup').mkdir(); import fcntl; f = open(Z / '~setup/busy', 'w'); fcntl.flock(f, fcntl.LOCK_EX); fails('two at once', 'already', parts(), Z); f.close(); install(Z); whole('and then alone', Z, of=first)
+finally:
+    if '--keep' not in sys.argv: shutil.rmtree(R, ignore_errors=True)
+print(n, 'checked,', bad, f'wrong, {time.time() - t0:.0f} s; one installation {whole_time:.1f} s'); sys.exit(bool(bad))

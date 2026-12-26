@@ -1,6 +1,6 @@
 # What isn't in the toolkit yet, and examples from a finished port
 
-Most of what stood here was joined into [`kit/`](../kit/README.md) on 25 December 2026: the upscalers, HDR and colours, any frame rate, trophies, RecompLauncher, night mode, sound output, adaptive triggers, quicker drawing, skipping of films. `kit/docs/CHANGES.md` says what is new there, `kit/docs/STILL_OF_TM.md` what is missing.
+Most of what stood here was joined into [`kit/`](../kit/README.md) on 25 and 26 December 2026: the one-folder setup, the upscalers, HDR and colours, any frame rate, trophies, RecompLauncher, night mode, sound output, adaptive triggers, quicker drawing, skipping of films. `kit/docs/CHANGES.md` says what is new there, `kit/docs/STILL_OF_TM.md` what is missing.
 
 Two kinds of things are left. They come from the Twisted Metal port. **Read them, take them over by hand, or let your AI assistant do that:** these folders don't build by themselves. The paths inside each folder are those of the port.
 
@@ -8,14 +8,14 @@ Two kinds of things are left. They come from the Twisted Metal port. **Read them
 
 | Folder | What it does | What your game has to bring |
 |---|---|---|
-| `setup-and-configuration` | **the installation as players get it:** one folder, one INSTALL button, repair, updates, settings pages inside the game, fault report, the maker of the PDF guide, the release script and its checks | see [INSTALL_AND_SETTINGS.md](../INSTALL_AND_SETTINGS.md) |
-| `saves-from-the-emulator` | offers to copy the player's saves from RPCS3; never moves or changes them | title id |
 | `several-versions-of-a-game` | one source for the disc and all its updates | your addresses |
 
 **The game's own side, as an example for yours**
 
 | Folder | What it shows | The toolkit's side |
 |---|---|---|
+| `setup-and-configuration` | the first game's own setup, its settings pages inside the game, its guide and release checks, as they were released | **newer and for every game: `launcher`, `tools/make_release.ps1`** |
+| `saves-from-the-emulator` | offers to copy the player's saves from RPCS3; never moves or changes them | `launcher/src/bring_saves.cpp`, which finds nothing until your game brings its own |
 | `effects-on-the-graphics-card` | the game's picture effects as compute shaders instead of SPU programs, with tests. The base for upscaling, HDR and photo mode | `runtime/parts/effects` |
 | `camera-distance-wide` | camera options, view distance, wide pictures, removing old TV borders | - |
 | `photo-mode` | what a game tells the photo mode, and its tests | `runtime/parts/photo` |

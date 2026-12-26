@@ -13,13 +13,13 @@ If you use another toolkit, most of the guides still apply: the hard parts are w
 
 | | What is in it |
 |---|---|
-| [`kit/`](kit/README.md) | **The toolkit:** translators for the PS3's main and helper processors, the system layer, the Vulkan renderer, DLSS, FSR 3, FSR 4 and XeSS, HDR and colours, any frame rate, trophies, sound, films, saves, controllers, a first setup window, tests, and an empty game to start from. What is new: [`kit/docs/CHANGES.md`](kit/docs/CHANGES.md) |
-| [`features/`](features/README.md) | What isn't in the toolkit yet: the simple one-folder installation, saves from RPCS3 and support for several versions of a game; and examples of the parts a game brings itself (picture effects, camera, view distance, photo mode) |
+| [`kit/`](kit/README.md) | **The toolkit:** translators for the PS3's main and helper processors, the system layer, the Vulkan renderer, DLSS, FSR 3, FSR 4 and XeSS, HDR and colours, any frame rate, trophies, sound, films, saves, controllers, the one-folder setup for Windows, a standalone setup for Steam Deck and Linux, tests, and an empty game to start from. What is new: [`kit/docs/CHANGES.md`](kit/docs/CHANGES.md) |
+| [`features/`](features/README.md) | What isn't in the toolkit yet: support for several versions of a game; and examples of the parts a game brings itself (saves from RPCS3, picture effects, camera, view distance, photo mode) |
 | [PLAYBOOK.md](PLAYBOOK.md) | The way from the disc to a release in steps 0 to 15, each with "done when", tests and what went wrong |
 | [INSTALL_AND_SETTINGS.md](INSTALL_AND_SETTINGS.md) | How players install the game (one folder, one button), the settings program outside the game, why both are simple, and how to give your game the same |
 | [UPSCALING.md](UPSCALING.md) | How DLSS, FSR and XeSS get into a port, and what their licences allow |
 | [LESSONS.md](LESSONS.md) | What happened, why, and the rule we took from it |
-| [PLAYER_STANDARD.md](PLAYER_STANDARD.md) | **The full list of what a player should get,** 68 strict rules. `kit/tools/standard.py` turns it into your game's checklist and refuses a release while something is open |
+| [PLAYER_STANDARD.md](PLAYER_STANDARD.md) | **The full list of what a player should get,** strict and numbered. `kit/tools/standard.py` turns it into your game's checklist and refuses a release while something is open |
 | [FAULTS_TO_LOOK_FOR.md](FAULTS_TO_LOOK_FOR.md) | What players found in our ports and our tests didn't |
 | [WORKING_WITH_AI.md](WORKING_WITH_AI.md) | How we worked with several AI agents on one PC, and which rules that needed |
 | [CLAUDE.md](CLAUDE.md), `.claude/` | What Claude Code reads by itself when you open this folder: rules, a skill that starts a new port, one that lets a program play the game, and an independent reviewer. In Claude Code, just type `/new-ps3-port` |
@@ -30,9 +30,9 @@ If you use another toolkit, most of the guides still apply: the hard parts are w
 
 - **Since the evening of 25 December 2026 it holds what both ports have learned.** Twisted Metal 1.0.0 translates with it to exactly the same program and plays; the second port runs with it at the same speed as with its own copy. HDR, the upscalers and photo mode were tested in Twisted Metal itself, not yet again from this toolkit, and nobody independent has reviewed the joined toolkit yet.
 - Without a game, the sources compile and the tests that need no game pass. Nothing is drawn without a real game.
-- Windows is the main system. The Linux and Steam Deck side is not in `kit/` yet; it is in Twisted Metal's source (`steam-deck/`).
+- **Steam Deck and Linux:** the standalone setup is in `kit/linux_setup` ([how it works](kit/docs/LINUX_SETUP.md)). It installed our first game on a real Steam Deck from an empty folder, without a Windows PC. On another Linux only Ubuntu 24.04 was tried, without a real graphics card. The Linux side of the game program itself is still in Twisted Metal's source (`steam-deck/`).
 - Some menu, controller and setup files still carry things of Twisted Metal. [`kit/docs/STILL_OF_TM.md`](kit/docs/STILL_OF_TM.md) lists them all, and what a game can't do yet.
-- The one-folder installation sits in `features/` and has to be taken over by hand for now.
+- **The one-folder setup is in `kit/launcher` since 26 December 2026** and was tried with two games, on one PC so far. A few of its tests still name the first game's files.
 
 ## What you need
 

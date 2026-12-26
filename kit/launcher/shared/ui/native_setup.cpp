@@ -21,14 +21,16 @@
 #include <cstdlib>
 #include <cstring>
 #include <format>
+#include <map>
 #include <mutex>
 #include <span>
 #include <thread>
+#include <tuple>
 
 #include <windows.h>
 #include <d2d1.h>
 #include <dwmapi.h>
-#include <dwrite.h>
+#include <dwrite_3.h>
 #include <objbase.h>
 #include <shellapi.h>
 #include <shlobj.h>
@@ -54,6 +56,19 @@ namespace rex::ui::setup {
 
 namespace fs = std::filesystem;
 TestSwitches test;
+static std::string Shown(std::string s) {  // TestSwitches::show_as
+  for (size_t a = 0; a < test.show_as.size();) {
+    const size_t b = std::min(test.show_as.find('|', a), test.show_as.size()), k = test.show_as.find('=', a);
+    if (k < b) {
+      const std::string real = test.show_as.substr(a, k - a), other = test.show_as.substr(k + 1, b - k - 1);
+      for (size_t i = 0; !real.empty() && real != "free" && !(real.size() == 5 && real.starts_with("free")) && (i = s.find(real, i)) != std::string::npos; i += other.size()) {
+        s.replace(i, real.size(), other);
+      }
+    }
+    a = b + 1;
+  }
+  return s;
+}
 std::function<void(const std::string&)> log_to;
 void Log(const std::string& line) { if (log_to) log_to(line); }
 
@@ -63,13 +78,25 @@ void Log(const std::string& line) { if (log_to) log_to(line); }
 
 std::string FormatBytes(uint64_t bytes) {
   const double gb = double(bytes) / (1024.0 * 1024.0 * 1024.0);
+  if (gb >= 1000.0) {
+    return fmt::format("{:.1f} TB", gb / 1024.0);
+  }
   if (gb >= 1.0) {
-    return fmt::format("{:.2f} GB", gb);
+    return gb >= 100.0 ? fmt::format("{:.0f} GB", gb) : fmt::format("{:.1f} GB", gb);
   }
   return fmt::format("{:.0f} MB", std::max(1.0, double(bytes) / (1024.0 * 1024.0)));
 }
 
 uint64_t FreeSpace(const fs::path& path) {
+  // Tests: "freeC=5" or "free=5" (GB); "free*=5" is for X:\Games of every drive, as if that were another one.
+  if (const size_t k = test.show_as.find("free*="); k != std::string::npos && !path.relative_path().empty() && *path.relative_path().begin() == "Games") {
+    return strtoull(test.show_as.c_str() + k + 6, nullptr, 10) << 30;
+  }
+  for (const std::string& name : {"free" + (path.has_root_name() ? path.root_name().string().substr(0, 1) : std::string()) + "=", std::string("free=")}) {
+    if (const size_t k = test.show_as.find(name); k != std::string::npos) {
+      return strtoull(test.show_as.c_str() + k + name.size(), nullptr, 10) << 30;
+    }
+  }
   std::error_code ec;
   fs::path p = path;
   while (!p.empty() && !fs::exists(p, ec)) {
@@ -225,6 +252,10 @@ fs::path DesktopFolder() {
 fs::path StartMenuFolder() {
   const std::string other = setup::test.shortcut_folder;
   return other.empty() ? KnownFolder(FOLDERID_Programs) : fs::u8path(other) / "Start Menu";
+}
+
+fs::path DefaultDir(const std::string& game_name) {
+  return KnownFolder(FOLDERID_UserProgramFiles) / fs::u8path(game_name);
 }
 
 std::string MakeShortcut(const fs::path& lnk, const fs::path& target, const fs::path& icon,
@@ -429,11 +460,15 @@ bool AccentColor(bool dark, uint32_t* rgb) {
   return true;
 }
 
-Theme MakeTheme(bool dark) {
+Theme MakeTheme(bool dark, const uint32_t* own = nullptr) {  // own: the game's colour, for light and for dark
   Theme t;
   t.dark = dark;
   uint32_t accent = dark ? 0x60CDFF : 0x005FB8;  // Windows 11's default blue
-  AccentColor(dark, &accent);
+  if (own && own[0]) {
+    accent = own[dark];
+  } else {
+    AccentColor(dark, &accent);
+  }
   t.accent = Rgb(accent);
   if (dark) {
     t.bg = Rgb(0x202020);
@@ -490,16 +525,18 @@ enum Hot : int {
   kPrimary = 300,
   kSecondary = 301,
   kLookFolder = 400,
-  kLookFile = 401,
   kLookStop = 402,
   kLookAgain = 403,
   kChange = 420,   // + slot
-  kWithout = 430,  // + slot
+  kGet = 430,
+  kGetOptional = 431,
+  kOptions = 432,
+  kLink = 450,     // + number
   kOther = 500,    // + slot * 20 + number
 };
 
-constexpr float kWidth = 600.0f;
-constexpr float kMargin = 24.0f;
+float kWidth = 600.0f;   // a skin may have others (UseSkin)
+float kMargin = 24.0f;
 constexpr float kPad = 16.0f;
 constexpr float kButtonW = 104.0f;
 constexpr float kButtonH = 32.0f;
@@ -571,12 +608,29 @@ class SetupWindow : public StepContext {
     std::mutex mutex;
     std::string where;
   };
-  float DrawLook(ID2D1RenderTarget* rt, bool measure, float y);
   float DrawFound(ID2D1RenderTarget* rt, bool measure, float y);
+  float DrawGet(ID2D1RenderTarget* rt, bool measure, float y);
+  float DrawFolded(ID2D1RenderTarget* rt, bool measure, float y);
+  std::string Short(const fs::path& p) const;
+  std::string SpaceLine() const {  // of the drive that it is installed on
+    return fmt::format("Needs {}, {} free on {}{}", FormatBytes(needed_), FormatBytes(free_),
+                       rex::path_to_utf8(choices_.install_dir.root_name()),
+                       needed_ > free_ ? fmt::format(": {} too little", FormatBytes(needed_ - free_)) : "");
+  }
+  bool Beside() const {  // an earlier version is installed, and the player has chosen another folder than that
+    if (options_.installed_at.empty() || choices_.install_dir.empty()) {
+      return false;
+    }
+    std::error_code ec;
+    return !fs::equivalent(options_.installed_at, choices_.install_dir, ec);
+  }
+  void StartGet();
   bool Pick(const char* title, bool folder, const std::string& filter_name, const std::string& filter,
             const fs::path& start, fs::path* out);
   void PickLook(bool folder, int slot);
   void ChangeSlot(size_t slot);
+  bool Installation(const fs::path& where, bool below);
+  void SetDir(fs::path picked);
   void StartLook(const fs::path& where, int slot);  // slot -1: for all of them
   void StopLook();
   void Looked();
@@ -601,11 +655,22 @@ class SetupWindow : public StepContext {
               bool accent, bool enabled);
   void Toggle(ID2D1RenderTarget* rt, bool measure, int id, float x, float y, bool on);
   void Card(ID2D1RenderTarget* rt, bool measure, float y, float h);
+  bool UseSkin();                                                        // true: it is another one now
+  bool Part(ID2D1RenderTarget* rt, Skin::Part part, D2D1_RECT_F r, float reach = 0.0f, float shown = 1.0f);  // false: there is no skin
   float Status(ID2D1RenderTarget* rt, bool measure, float x, float y, float w, bool ok, bool warn,
                const std::string& message);
 
   const Options& options_;
   Theme theme_;
+  std::shared_ptr<const Skin> skin_;
+  struct Kept {
+    int width, height;
+    std::vector<uint32_t> px;
+  };
+  std::map<std::tuple<int, int, int, int, int>, Kept> parts_;  // part, size, and for the ground where the contents stand
+  ComPtr<IDWriteFontCollection1> own_fonts_;
+  std::wstring own_face_;
+  float height_ = 0.0f;  // of the page, from the last measuring pass
   HWND hwnd_ = nullptr;
   UINT dpi_ = 96;         // what the page is drawn with: the screen's, or less where the window would be taller than the screen
   UINT screen_dpi_ = 96;
@@ -643,6 +708,7 @@ class SetupWindow : public StepContext {
   bool looking_ = false;
   int look_slot_ = -1;
   fs::path look_at_, looked_in_;       // now; and the last whole one, for "Look again"
+  fs::path shown_in_;
   std::string look_note_, together_;
   std::vector<std::vector<fs::path>> alike_;  // per slot: copies that are equally good, in the order they are shown
   std::vector<fs::path> seen_;
@@ -654,6 +720,11 @@ class SetupWindow : public StepContext {
   std::vector<DiscCheck> checks_;
   std::vector<bool> checked_;
   uint64_t needed_ = 0, free_ = 0;
+  std::vector<GetItem> get_items_;
+  std::string get_error_;
+  bool getting_ = false;               // the steps that run are those of "Get what is missing"
+  bool unfolded_ = false;              // the card with where it goes, shortcuts and the rest
+  bool dir_by_hand_ = false;
   std::string dir_error_;
   int snap_count_ = 0;
 
@@ -662,7 +733,7 @@ class SetupWindow : public StepContext {
   std::mutex mutex_;
   std::vector<Step> steps_;
   size_t step_index_ = 0;
-  double step_fraction_ = 0;
+  double step_fraction_ = 0, fraction_ = 0;
   std::string detail_;
   std::string error_;
   bool finished_ = false;
@@ -672,7 +743,11 @@ class SetupWindow : public StepContext {
 float SetupWindow::Text(ID2D1RenderTarget* rt, bool measure, const std::string& text,
                         IDWriteTextFormat* format, float x, float y, float w, D2D1_COLOR_F color,
                         bool single_line, bool center, float h) {
-  const std::wstring wide = Wide(text);
+  std::wstring wide = Wide(test.show_as.empty() ? text : Shown(text));
+  const bool own = skin_ && (format == f_title_.Get() || format == f_strong_.Get() || format == f_button_.Get());
+  if (own && skin_->capitals) {
+    CharUpperBuffW(wide.data(), DWORD(wide.size()));
+  }
   ComPtr<IDWriteTextLayout> layout;
   if (FAILED(dwrite_->CreateTextLayout(wide.c_str(), UINT32(wide.size()), format, std::max(w, 1.0f),
                                        h > 0 ? h : 10000.0f, &layout))) {
@@ -691,6 +766,10 @@ float SetupWindow::Text(ID2D1RenderTarget* rt, bool measure, const std::string& 
   DWRITE_TEXT_METRICS metrics{};
   layout->GetMetrics(&metrics);
   if (!measure && draw_brush_) {
+    if (own && color.r + color.g + color.b > 1.0f) {  // a hard shadow, as the game's letters have on metal
+      draw_brush_->SetColor(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.75f));
+      rt->DrawTextLayout(D2D1::Point2F(x + 1.0f, y + 1.5f), layout.Get(), draw_brush_, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+    }
     draw_brush_->SetColor(color);
     rt->DrawTextLayout(D2D1::Point2F(x, y), layout.Get(), draw_brush_, D2D1_DRAW_TEXT_OPTIONS_CLIP);
   }
@@ -712,6 +791,13 @@ void SetupWindow::Button(ID2D1RenderTarget* rt, bool measure, int id, D2D1_RECT_
   } else {
     fill = pressed ? theme_.button_pressed : hover ? theme_.button_hover : theme_.button;
     fg = !enabled ? theme_.text_off : pressed ? theme_.text2 : theme_.text;
+  }
+  if (Part(rt, accent ? !enabled ? Skin::kMainOff : pressed ? Skin::kMainDown : hover ? Skin::kMainLit : Skin::kMain
+                      : pressed ? Skin::kButtonDown : hover ? Skin::kButtonLit : Skin::kButton, r, skin_ ? skin_->reach : 0.0f,
+           accent || enabled ? 1.0f : 0.5f)) {
+    fg = Rgb(!enabled ? skin_->off : accent || hover ? skin_->main : skin_->button);
+    Text(rt, false, text, f_button_.Get(), r.left, r.top, r.right - r.left, fg, true, true, r.bottom - r.top);
+    return;
   }
   const D2D1_ROUNDED_RECT rr = D2D1::RoundedRect(r, 4.0f, 4.0f);
   draw_brush_->SetColor(fill);
@@ -757,6 +843,13 @@ void SetupWindow::Card(ID2D1RenderTarget* rt, bool measure, float y, float h) {
   if (measure) {
     return;
   }
+  if (skin_) {  // all stand on one part of the ground: a line between two is enough
+    if (y > cards_.front().first + 1.0f) {
+      draw_brush_->SetColor(theme_.card_stroke);
+      rt->FillRectangle(D2D1::RectF(kMargin + kPad, y - 3.0f, kWidth - kMargin - kPad, y - 2.0f), draw_brush_);
+    }
+    return;
+  }
   const D2D1_RECT_F r = D2D1::RectF(kMargin + 0.5f, y + 0.5f, kWidth - kMargin - 0.5f, y + h - 0.5f);
   draw_brush_->SetColor(theme_.card);
   rt->FillRoundedRectangle(D2D1::RoundedRect(r, 6.0f, 6.0f), draw_brush_);
@@ -775,6 +868,85 @@ float SetupWindow::Status(ID2D1RenderTarget* rt, bool measure, float x, float y,
   }
   const float h = Text(rt, measure, message, f_small_.Get(), x + 24.0f, y + 1.0f, w - 24.0f, theme_.text);
   return std::max(h + 1.0f, 18.0f);
+}
+
+bool SetupWindow::Part(ID2D1RenderTarget* rt, Skin::Part part, D2D1_RECT_F r, float reach, float shown) {
+  if (!skin_) {
+    return false;
+  }
+  float dpi_x = 96.0f, dpi_y = 96.0f;
+  rt->GetDpi(&dpi_x, &dpi_y);
+  const float scale = dpi_x / 96.0f;
+  r = D2D1::RectF(r.left - reach, r.top - reach, r.right + reach, r.bottom + reach);
+  const int w = std::max(1, int(std::lround((r.right - r.left) * scale))), h = std::max(1, int(std::lround((r.bottom - r.top) * scale)));
+  const bool ground = part == Skin::kGround && !cards_.empty();
+  const float top = ground ? cards_.front().first : 0.0f, bottom = ground ? cards_.back().first + cards_.back().second : 0.0f;
+  const auto key = std::make_tuple(int(part), w, h, int(top * 4), int(bottom * 4));
+  auto i = parts_.find(key);
+  if (i == parts_.end()) {
+    if (parts_.size() > 60) {  // the page grows and shrinks while it is searched
+      parts_.clear();
+    }
+    i = parts_.emplace(key, Kept{w, h, skin_->paint(part, w, h, scale, top, bottom)}).first;
+  }
+  ComPtr<ID2D1Bitmap> bitmap;
+  if (i->second.px.size() != size_t(w) * size_t(h) ||
+      FAILED(rt->CreateBitmap(D2D1::SizeU(UINT32(w), UINT32(h)), i->second.px.data(), UINT32(w) * 4,
+                              D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), dpi_x, dpi_y), &bitmap))) {
+    return true;
+  }
+  const float x = std::round(r.left * scale) / scale, y = std::round(r.top * scale) / scale;  // on whole pixels: no blur
+  rt->DrawBitmap(bitmap.Get(), D2D1::RectF(x, y, x + w / scale, y + h / scale), shown, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
+  return true;
+}
+
+bool SetupWindow::UseSkin() {
+  const std::shared_ptr<const Skin> now = options_.skin ? options_.skin() : nullptr;
+  if (now == skin_) {
+    return false;
+  }
+  skin_ = now;
+  parts_.clear();
+  own_fonts_.Reset();
+  own_face_.clear();
+  if (!skin_) {
+    return true;
+  }
+  kWidth = skin_->width;
+  kMargin = skin_->margin;
+  Theme& t = theme_;
+  t.dark = true;
+  t.bg = Rgb(0x0C1412);
+  t.text = Rgb(skin_->text);
+  t.text2 = Rgb(skin_->text2);
+  t.text_off = Rgb(skin_->off);
+  t.card_stroke = t.track = Rgb(skin_->line);
+  t.accent = t.accent_hover = t.accent_pressed = Rgb(skin_->link);
+  t.accent_text = Rgb(skin_->main);
+  t.success = Rgb(skin_->success);
+  t.caution = Rgb(skin_->caution);
+  t.error = Rgb(skin_->error);
+  // The letters from memory: Windows 10 1703 and later. Without them the texts are in Windows' own.
+  ComPtr<IDWriteFactory5> f5;
+  ComPtr<IDWriteInMemoryFontFileLoader> loader;
+  ComPtr<IDWriteFontFile> file;
+  ComPtr<IDWriteFontSetBuilder1> builder;
+  ComPtr<IDWriteFontSet> set;
+  if (skin_->font.empty() || !dwrite_ || FAILED(dwrite_.As(&f5)) || FAILED(f5->CreateInMemoryFontFileLoader(&loader)) ||
+      FAILED(f5->RegisterFontFileLoader(loader.Get())) ||
+      FAILED(loader->CreateInMemoryFontFileReference(f5.Get(), skin_->font.data(), UINT32(skin_->font.size()), nullptr, &file)) ||
+      FAILED(f5->CreateFontSetBuilder(&builder)) || FAILED(builder->AddFontFile(file.Get())) || FAILED(builder->CreateFontSet(&set)) ||
+      FAILED(f5->CreateFontCollectionFromFontSet(set.Get(), &own_fonts_)) || !own_fonts_->GetFontFamilyCount()) {
+    own_fonts_.Reset();
+    return true;
+  }
+  ComPtr<IDWriteFontFamily1> family;
+  ComPtr<IDWriteLocalizedStrings> names;
+  wchar_t name[128] = L"";
+  if (SUCCEEDED(own_fonts_->GetFontFamily(0, &family)) && SUCCEEDED(family->GetFamilyNames(&names)) && SUCCEEDED(names->GetString(0, name, 128))) {
+    own_face_ = name;
+  }
+  return true;
 }
 
 void SetupWindow::CreateFormats() {
@@ -798,6 +970,16 @@ void SetupWindow::CreateFormats() {
   make(text, 12.0f, DWRITE_FONT_WEIGHT_NORMAL, &f_small_);
   make(text, 14.0f, DWRITE_FONT_WEIGHT_NORMAL, &f_button_);
   make(icons, 16.0f, DWRITE_FONT_WEIGHT_NORMAL, &f_glyph_);
+  if (own_fonts_ && !own_face_.empty()) {
+    const float k = skin_->font_size;
+    auto own = [&](float size, ComPtr<IDWriteTextFormat>* out) {
+      dwrite_->CreateTextFormat(own_face_.c_str(), own_fonts_.Get(), DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size * k,
+                                L"en-us", out->ReleaseAndGetAddressOf());
+    };
+    own(30.0f, &f_title_);
+    own(16.0f, &f_strong_);
+    own(14.0f, &f_button_);
+  }
   dwrite_->CreateEllipsisTrimmingSign(f_small_.Get(), &ellipsis_);
 }
 
@@ -806,13 +988,14 @@ float SetupWindow::Draw(ID2D1RenderTarget* rt, bool measure) {
   cards_now_.clear();
   if (!measure) {
     rt->Clear(theme_.bg);
+    Part(rt, Skin::kGround, D2D1::RectF(0.0f, 0.0f, kWidth, height_));
     for (const auto& [top, height] : cards_) {
       Card(rt, false, top, height);
     }
   }
   const float x0 = kMargin + kPad;
   const float inner_w = kWidth - 2 * (kMargin + kPad);
-  float y = kMargin - 4.0f;
+  float y = std::min(kMargin, 28.0f) - 4.0f;
   // The game's picture left of its name, once known.
   const float art_size = 56.0f;
   const float head_x = art_ ? kMargin + art_size + 14.0f : kMargin;
@@ -824,24 +1007,24 @@ float SetupWindow::Draw(ID2D1RenderTarget* rt, bool measure) {
                      D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
     }
   }
-  y += Text(rt, measure, options_.game_name, f_title_.Get(), head_x, y, kWidth - kMargin - head_x, theme_.text);
+  y += Text(rt, measure, options_.game_name, f_title_.Get(), head_x, y, kWidth - kMargin - head_x, skin_ ? Rgb(skin_->head) : theme_.text);
   y += 2.0f;
-  std::string intro = options_.intro;
+  std::string intro = Beside() ? options_.beside_intro : options_.intro;
   if (page_ == Page::kInstalling && !options_.run_at_once) {
-    intro = options_.busy_text;
+    intro = getting_ ? options_.get_busy : Beside() ? options_.beside_busy : options_.busy_text;
   }
   if (!intro.empty()) {
-    y += Text(rt, measure, intro, f_body_.Get(), head_x, y, kWidth - kMargin - head_x, theme_.text2);
+    y += Text(rt, measure, intro, f_body_.Get(), head_x, y, kWidth - kMargin - head_x, skin_ ? Rgb(skin_->head2) : theme_.text2);
   }
   if (art_) {
     y = std::max(y, head_top + 4.0f + art_size);
   }
-  y += 18.0f;
+  y += skin_ ? skin_->above : 18.0f;
 
   if (page_ == Page::kChoose) {
     if (options_.look) {
-      y = DrawLook(rt, measure, y);
       y = DrawFound(rt, measure, y);
+      y = DrawGet(rt, measure, y);
     }
     for (size_t i = 0; !options_.look && i < options_.discs.size(); ++i) {
       const DiscSlot& slot = options_.discs[i];
@@ -894,7 +1077,9 @@ float SetupWindow::Draw(ID2D1RenderTarget* rt, bool measure) {
       cards_now_.push_back({top, cy - top});
       y = cy + 6.0f;
     }
-    {
+    if (options_.look && !unfolded_) {
+      y = DrawFolded(rt, measure, y);
+    } else {
       const float top = y;
       float cy = y + 14.0f;
       const float text_w = inner_w - kButtonW - 12.0f;
@@ -915,27 +1100,26 @@ float SetupWindow::Draw(ID2D1RenderTarget* rt, bool measure) {
       } else if (needed_) {
         cy += 6.0f;
         const bool enough = free_ >= needed_;
-        const std::string drive = rex::path_to_utf8(choices_.install_dir.root_name());
-        const std::string space =
-            fmt::format("Needs about {}. {} free on {}.", FormatBytes(needed_), FormatBytes(free_), drive);
+        const std::string space = SpaceLine() + ".";
         if (enough) {
           cy += Text(rt, measure, space, f_small_.Get(), x0, cy, inner_w, theme_.text2);
         } else {
           cy += Status(rt, measure, x0, cy, inner_w, false, false,
-                       space + " Free some space or pick another drive.");
+                       space + (options_.installed_at.empty() || Beside() ? " Free some space or pick another drive." : " Free some space there."));
         }
       }
       cards_now_.push_back({top, cy + 14.0f - top});
       y = cy + 14.0f + 6.0f;
     }
-    if (!options_.extra_label.empty() && (!options_.extra_shown || options_.extra_shown(choices_))) {
+    const bool folded = options_.look && !unfolded_;
+    if (!folded && !options_.extra_label.empty() && (!options_.extra_shown || options_.extra_shown(choices_))) {
       const float top = y;
       Text(rt, measure, options_.extra_label, f_body_.Get(), x0, y + 20.0f, inner_w - 120.0f, theme_.text, true);
       Toggle(rt, measure, kToggleExtra, kWidth - kMargin - kPad - 40.0f, y + 20.0f, choices_.extra);
       cards_now_.push_back({top, 60.0f});
       y += 66.0f;
     }
-    if (!options_.in_place) {
+    if (!folded && !options_.in_place) {
       const float top = y;
       float cy = y + 10.0f;
       Text(rt, measure, "Desktop shortcut", f_body_.Get(), x0, cy + 10.0f, inner_w - 120.0f, theme_.text, true);
@@ -964,12 +1148,21 @@ float SetupWindow::Draw(ID2D1RenderTarget* rt, bool measure) {
         }
       }
       const double fraction = total > 0 ? done / total : 0;
+      fraction_ = fraction;
       const std::string label = step_index_ < steps_.size() ? steps_[step_index_].label : std::string("Finishing");
       cy += Text(rt, measure, label, f_strong_.Get(), x0, cy, inner_w - 60.0f, theme_.text, true);
       Text(rt, measure, fmt::format("{}%", int(fraction * 100.0)), f_body_.Get(), kWidth - kMargin - kPad - 60.0f,
            cy - 20.0f, 60.0f, theme_.text2, true);
       cy += 12.0f;
-      if (!measure) {
+      if (skin_) {  // a real bar, as the game has them
+        if (!measure) {
+          Part(rt, Skin::kTrack, D2D1::RectF(x0, cy, x0 + inner_w, cy + 14.0f));
+          if (fraction > 0) {
+            Part(rt, Skin::kBar, D2D1::RectF(x0, cy, x0 + std::max(4.0f, float(inner_w * fraction)), cy + 14.0f));
+          }
+        }
+        cy += 10.0f;
+      } else if (!measure) {
         const D2D1_RECT_F track = D2D1::RectF(x0, cy, x0 + inner_w, cy + 4.0f);
         draw_brush_->SetColor(theme_.track);
         rt->FillRoundedRectangle(D2D1::RoundedRect(track, 2.0f, 2.0f), draw_brush_);
@@ -1016,15 +1209,16 @@ float SetupWindow::Draw(ID2D1RenderTarget* rt, bool measure) {
   }
 
   // Footer: the secondary button, then the primary (accent) one on the right.
-  y += 12.0f;
-  const D2D1_RECT_F primary =
-      D2D1::RectF(kWidth - kMargin - kButtonW - 16.0f, y, kWidth - kMargin, y + kButtonH);
+  y += skin_ ? skin_->below : 12.0f;
+  const float footer_h = page_ == Page::kChoose ? 40.0f : kButtonH;  // the one button of this page
+  const D2D1_RECT_F primary = D2D1::RectF(kWidth - kMargin - kButtonW - (page_ == Page::kChoose ? 76.0f : 16.0f), y,
+                                          kWidth - kMargin, y + footer_h);
   const D2D1_RECT_F secondary = D2D1::RectF(primary.left - 8.0f - kButtonW - 16.0f, y, primary.left - 8.0f,
-                                            y + kButtonH);
+                                            y + footer_h);
   switch (page_) {
     case Page::kChoose:
-      Button(rt, measure, kSecondary, secondary, "Cancel", false, true);
-      Button(rt, measure, kPrimary, primary, "Install", true, CanInstall());
+      Button(rt, measure, kSecondary, secondary, "Close", false, true);
+      Button(rt, measure, kPrimary, primary, Beside() ? options_.beside_label : options_.install_label, true, CanInstall());
       break;
     case Page::kInstalling:
       Button(rt, measure, kSecondary, primary, "Cancel", false, true);
@@ -1038,17 +1232,18 @@ float SetupWindow::Draw(ID2D1RenderTarget* rt, bool measure) {
       Button(rt, measure, kPrimary, primary, options_.run_at_once ? "Try again" : "Back", true, true);
       break;
   }
-  y += kButtonH + kMargin;
+  y += footer_h + std::min(kMargin, 28.0f);
   if (measure) {
     cards_ = cards_now_;
+    height_ = y;
   }
   return y;
 }
 
-// The first card: the folder, and how far the search is.
-float SetupWindow::DrawLook(ID2D1RenderTarget* rt, bool measure, float y) {
+// The first card: a line per slot with a sign, what it is, where it is, and a way to change it. While the search runs: how far it is.
+float SetupWindow::DrawFound(ID2D1RenderTarget* rt, bool measure, float y) {
   const float x0 = kMargin + kPad, right = kWidth - kMargin - kPad, inner_w = right - x0, top = y;
-  const bool nothing = choices_.discs.empty() || choices_.discs[0].empty();
+  const float tx = x0 + 28.0f, change_w = 72.0f, small_h = 28.0f, again_w = skin_ ? 112.0f : 92.0f, folder_w = skin_ ? 140.0f : 116.0f;
   float cy = y + 14.0f;
   if (looking_) {
     std::string where;
@@ -1077,76 +1272,80 @@ float SetupWindow::DrawLook(ID2D1RenderTarget* rt, bool measure, float y) {
     cy += 10.0f;
     cy += Text(rt, measure, n == 1 ? std::string("1 folder looked at") : fmt::format("{} folders looked at", n),
                f_small_.Get(), x0, cy, inner_w, theme_.text2, true);
-  } else {
-    const float text_w = inner_w - 2 * kButtonW - 20.0f;
-    Text(rt, measure, options_.look_label, f_strong_.Get(), x0, cy, text_w, theme_.text, true);
-    Button(rt, measure, kLookFolder,
-           D2D1::RectF(right - 2 * kButtonW - 8.0f, cy + 2.0f, right - kButtonW - 8.0f, cy + 2.0f + kButtonH),
-           "Folder...", nothing, true);
-    Button(rt, measure, kLookFile, D2D1::RectF(right - kButtonW, cy + 2.0f, right, cy + 2.0f + kButtonH),
-           "ISO file...", false, true);
-    Text(rt, measure, looked_in_.empty() ? std::string("or an ISO file of it") : rex::path_to_show(looked_in_),
-         f_small_.Get(), x0, cy + 21.0f, text_w, theme_.text2, true);
-    cy += 44.0f;
-    cy += Text(rt, measure, options_.look_note, f_small_.Get(), x0, cy, inner_w, theme_.text2);
-    if (!options_.recommended.empty()) {
-      cy += 4.0f;
-      cy += Text(rt, measure, options_.recommended, f_small_.Get(), x0, cy, inner_w, theme_.text);
+    cards_now_.push_back({top, cy + 14.0f - top});
+    return cy + 14.0f + 6.0f;
+  }
+  const bool nothing = choices_.discs.empty() || choices_.discs[0].empty();
+  float bx = right;
+  Button(rt, measure, kLookFolder, D2D1::RectF(bx - folder_w, cy + 2.0f, bx, cy + 2.0f + small_h), "Other folder...",
+         false, true);
+  bx -= folder_w + 8.0f;
+  if (!looked_in_.empty()) {
+    Button(rt, measure, kLookAgain, D2D1::RectF(bx - again_w, cy + 2.0f, bx, cy + 2.0f + small_h), "Look again", false,
+           true);
+    bx -= again_w + 8.0f;
+  }
+  Text(rt, measure, nothing ? "What the game needs" : "What was found", f_strong_.Get(), x0, cy, bx - x0, theme_.text,
+       true);
+  if (!looked_in_.empty()) {
+    Text(rt, measure, "in " + rex::path_to_show(shown_in_.empty() ? looked_in_ : shown_in_), f_small_.Get(), x0,
+         cy + 20.0f, bx - x0, theme_.text2, true);
+  }
+  cy += 44.0f;
+  if (nothing && seen_[0].empty() && !options_.look_note.empty()) {
+    cy += Text(rt, measure, options_.look_note, f_small_.Get(), x0, cy, inner_w, theme_.text);
+    cy += 10.0f;
+  }
+  std::vector<size_t> order = options_.order;
+  if (order.empty()) {
+    for (size_t i = 0; i < options_.discs.size(); ++i) {
+      order.push_back(i);
     }
   }
-  cards_now_.push_back({top, cy + 14.0f - top});
-  return cy + 14.0f + 6.0f;
-}
-
-// The second card: a line per slot with a sign, what it is, where it is, and a button to change it.
-float SetupWindow::DrawFound(ID2D1RenderTarget* rt, bool measure, float y) {
-  const float x0 = kMargin + kPad, right = kWidth - kMargin - kPad, inner_w = right - x0, top = y;
-  const float tx = x0 + 28.0f, change_w = 88.0f, small_h = 28.0f;
-  float cy = y + 12.0f;
-  Text(rt, measure, looked_in_.empty() ? "What the port needs" : "What was found", f_strong_.Get(), x0,
-       cy + 4.0f, inner_w - 120.0f, theme_.text, true);
-  if (!looked_in_.empty()) {
-    Button(rt, measure, kLookAgain, D2D1::RectF(right - change_w, cy, right, cy + small_h), "Look again", false,
-           !looking_);
-  }
-  cy += small_h + 8.0f;
-  for (size_t i = 0; i < options_.discs.size(); ++i) {
+  for (size_t i : order) {
     const DiscSlot& slot = options_.discs[i];
     const fs::path& path = choices_.discs[i];
     const DiscCheck& check = checks_[i];
     const bool chosen = checked_[i];
+    const bool good = check.ok && !check.warn, fine = check.fine && !check.ok;
     if (!measure) {  // a line between them
       draw_brush_->SetColor(theme_.card_stroke);
       rt->FillRectangle(D2D1::RectF(x0, cy, right, cy + 1.0f), draw_brush_);
     }
     cy += 9.0f;
     const float text_w = right - tx - change_w - 12.0f;
-    // Segoe Fluent Icons: CompletedSolid, Warning, ErrorBadge, CircleRing.
-    const wchar_t* glyph = !chosen ? L"\xEA3A" : check.ok && !check.warn ? L"\xEC61" : check.ok ? L"\xE7BA" : L"\xEA39";
-    const D2D1_COLOR_F color = !chosen                    ? theme_.text_off
-                               : check.ok && !check.warn ? theme_.success
-                               : check.ok                ? theme_.caution
-                                                         : theme_.error;
+    // Segoe Fluent Icons: CompletedSolid, Warning, Info, ErrorBadge, CircleRing.
+    const wchar_t* glyph = !chosen ? L"\xEA3A" : good ? L"\xEC61" : check.ok || (fine && check.warn) ? L"\xE7BA" : fine ? L"\xE946" : L"\xEA39";
+    const D2D1_COLOR_F color = !chosen                                   ? theme_.text_off
+                               : good                                    ? theme_.success
+                               : check.ok || (fine && check.warn)        ? theme_.caution
+                               : fine                                    ? theme_.text2
+                                                                         : theme_.error;
     if (!measure) {
       draw_brush_->SetColor(color);
       rt->DrawText(glyph, 1, f_glyph_.Get(), D2D1::RectF(x0, cy + 2.0f, x0 + 20.0f, cy + 22.0f), draw_brush_);
     }
-    Button(rt, measure, kChange + int(i), D2D1::RectF(right - change_w, cy, right, cy + small_h), "Change...", false,
-           !looking_);
+    {  // "Change..." as a quiet word: it is hardly ever needed
+      const int id = kChange + int(i);
+      hot_.push_back({id, D2D1::RectF(right - change_w, cy - 4.0f, right, cy + 26.0f), true});
+      Text(rt, measure, "Change...", f_small_.Get(), right - 56.0f, cy + 3.0f, 60.0f,
+           hover_ == id ? theme_.text : theme_.accent, true);
+    }
     const float line_top = cy;
-    cy += Text(rt, measure, slot.label, f_body_.Get(), tx, cy, text_w, theme_.text, true);
+    cy += Text(rt, measure, slot.label + (slot.optional ? "  (optional)" : ""), f_strong_.Get(), tx, cy, text_w,
+               theme_.text, true);
     cy += 1.0f;
     cy += Text(rt, measure, chosen ? check.message : slot.empty_note, f_small_.Get(), tx, cy, text_w,
                chosen ? theme_.text : theme_.text2);
     const auto& alike = alike_[i];
     if (alike.size() > 1) {
       cy += 4.0f;
-      cy += Text(rt, measure, fmt::format("There are {} good copies. Choose the one to use:", alike.size()),
+      cy += Text(rt, measure, fmt::format("There are {} good copies. Any of them will do:", alike.size()),
                  f_small_.Get(), tx, cy, text_w, theme_.text);
       for (size_t k = 0; k < alike.size() && k < 4; ++k) {  // more of them: with Change
         cy += 3.0f;
         const bool on = alike[k] == path;
-        hot_.push_back({kOther + int(i) * 20 + int(k), D2D1::RectF(tx, cy, right, cy + 20.0f), !looking_});
+        hot_.push_back({kOther + int(i) * 20 + int(k), D2D1::RectF(tx, cy, right, cy + 20.0f), true});
         if (!measure) {
           const D2D1_POINT_2F c = D2D1::Point2F(tx + 8.0f, cy + 10.0f);
           const bool hover = hover_ == kOther + int(i) * 20 + int(k);
@@ -1165,19 +1364,13 @@ float SetupWindow::DrawFound(ID2D1RenderTarget* rt, bool measure, float y) {
       }
     } else if (!path.empty() || (chosen && !seen_[i].empty())) {
       cy += 1.0f;
-      cy += Text(rt, measure, rex::path_to_show(path.empty() ? seen_[i] : path), f_small_.Get(), tx, cy, text_w,
-                 theme_.text2, true);
+      cy += Text(rt, measure, Short(path.empty() ? seen_[i] : path), f_small_.Get(), tx, cy, text_w, theme_.text2,
+                 true);
     }
     cy = std::max(cy, line_top + small_h);
-    if (chosen && !check.ok && !check.more.empty()) {
-      cy += 4.0f;
+    if (chosen && (!check.ok || check.warn) && !check.more.empty()) {
+      cy += 3.0f;
       cy += Text(rt, measure, check.more, f_small_.Get(), tx, cy, right - tx, theme_.text2);
-    }
-    if (chosen && !check.ok && !slot.without.empty()) {
-      cy += 6.0f;
-      Text(rt, measure, slot.without, f_small_.Get(), tx, cy + 3.0f, right - tx - 100.0f, theme_.text);
-      Toggle(rt, measure, kWithout + int(i), right - 40.0f, cy, choices_.without[i]);
-      cy += 24.0f;
     }
     cy += 9.0f;
   }
@@ -1190,6 +1383,107 @@ float SetupWindow::DrawFound(ID2D1RenderTarget* rt, bool measure, float y) {
   }
   cards_now_.push_back({top, cy + 5.0f - top});
   return cy + 5.0f + 6.0f;
+}
+
+// A path as the player knows it: without the folder that stands over the lines already.
+std::string SetupWindow::Short(const fs::path& p) const {
+  const std::string all = rex::path_to_show(p), in = rex::path_to_show(shown_in_.empty() ? looked_in_ : shown_in_);
+  if (all == in) {
+    return "in this folder";
+  }
+  return !in.empty() && all.size() > in.size() + 1 && all.starts_with(in) && (all[in.size()] == '\\' || in.back() == '\\')
+             ? all.substr(in.size() + (in.back() == '\\' ? 0 : 1))
+             : all;
+}
+
+// The second card: what is missing, from where it would come and how large it is. Nothing is asked of the internet before the button is pressed.
+float SetupWindow::DrawGet(ID2D1RenderTarget* rt, bool measure, float y) {
+  if (get_items_.empty() || looking_) {
+    return y;
+  }
+  const float x0 = kMargin + kPad, right = kWidth - kMargin - kPad, inner_w = right - x0, top = y, get_w = skin_ ? 200.0f : 160.0f;
+  bool needed = false, optional = false;
+  uint64_t all = 0;
+  for (const auto& i : get_items_) {
+    needed |= !i.optional;
+    optional |= i.optional;
+    all += i.optional && !choices_.get_optional ? 0 : i.bytes;
+  }
+  float cy = y + 14.0f;
+  Text(rt, measure, needed ? "Something is missing" : "Optional", f_strong_.Get(), x0, cy, inner_w - get_w - 12.0f,
+       theme_.text, true);
+  Button(rt, measure, kGet, D2D1::RectF(right - get_w, cy, right, cy + kButtonH), needed ? "Get what is missing" : "Get it", needed, all > 0);
+  if (all) {
+    auto minutes = [&](double mbit) {
+      const int m = int(std::ceil(double(all) * 8 / mbit / 6e7));
+      return fmt::format("{} minute{}", m, m == 1 ? "" : "s");
+    };
+    Text(rt, measure, fmt::format("{} from the internet: about {} at 50 Mbit/s", FormatBytes(all), minutes(50)),
+         f_small_.Get(), x0, cy + 20.0f, inner_w - get_w - 12.0f, theme_.text2, true);
+  }
+  cy += 46.0f;
+  for (const auto& i : get_items_) {
+    const bool on = !i.optional || choices_.get_optional;
+    Text(rt, measure, i.name + (i.optional && needed ? "  (optional)" : ""), f_small_.Get(), x0, cy, 230.0f,
+         on ? theme_.text : theme_.text_off, true);
+    Text(rt, measure, FormatBytes(i.bytes), f_small_.Get(), x0 + 232.0f, cy, 60.0f, on ? theme_.text2 : theme_.text_off, true);
+    Text(rt, measure, i.from, f_small_.Get(), x0 + 292.0f, cy, right - x0 - 292.0f - (i.optional && needed ? 92.0f : 0.0f), on ? theme_.text2 : theme_.text_off, true);
+    if (i.optional && needed) {
+      Toggle(rt, measure, kGetOptional, right - 40.0f, cy - 2.0f, choices_.get_optional);
+    }
+    cy += 22.0f;
+  }
+  if (!options_.get_note.empty()) {
+    cy += 4.0f;
+    cy += Text(rt, measure, options_.get_note, f_small_.Get(), x0, cy, inner_w, theme_.text2);
+  }
+  float lx = x0;
+  cy += options_.get_links.empty() ? 0.0f : 3.0f;
+  for (size_t k = 0; k < options_.get_links.size() && k < 4; ++k) {
+    const int id = kLink + int(k);
+    const float w = (inner_w - 12.0f) / float(options_.get_links.size());
+    hot_.push_back({id, D2D1::RectF(lx, cy, lx + w, cy + 18.0f), true});
+    Text(rt, measure, options_.get_links[k].first, f_small_.Get(), lx, cy + 1.0f, w,
+         hover_ == id ? theme_.text : theme_.accent, true);
+    lx += w + 12.0f;
+  }
+  cy += options_.get_links.empty() ? 0.0f : 18.0f;
+  if (!get_error_.empty()) {
+    cy += 6.0f;
+    cy += Status(rt, measure, x0, cy, inner_w, get_error_ == "Stopped.", true,
+                 get_error_ == "Stopped." ? std::string("Stopped. What has come stays: the button goes on from there.") : get_error_);
+  }
+  cards_now_.push_back({top, cy + 12.0f - top});
+  return cy + 12.0f + 6.0f;
+}
+
+// The third card, folded: where the game goes, in one line. Whoever wants it otherwise opens it.
+float SetupWindow::DrawFolded(ID2D1RenderTarget* rt, bool measure, float y) {
+  const float x0 = kMargin + kPad, right = kWidth - kMargin - kPad, inner_w = right - x0, top = y;
+  float cy = y + 12.0f;
+  const float text_w = inner_w - kButtonW - 12.0f;
+  Text(rt, measure, "Installs into", skin_ ? f_strong_.Get() : f_body_.Get(), x0, cy, text_w, theme_.text, true);
+  Button(rt, measure, kOptions, D2D1::RectF(right - kButtonW, cy + 2.0f, right, cy + 2.0f + kButtonH), "Options...",
+         false, true);
+  Text(rt, measure, rex::path_to_show(choices_.install_dir), f_small_.Get(), x0, cy + 21.0f, text_w, theme_.text2,
+       true);
+  cy += 39.0f;
+  if (!dir_error_.empty()) {
+    cy += 4.0f;
+    cy += Status(rt, measure, x0, cy, inner_w, false, false, dir_error_);
+  } else if (needed_) {
+    const std::string space = SpaceLine();
+    if (free_ >= needed_) {
+      cy += Text(rt, measure, space, f_small_.Get(), x0, cy, text_w, theme_.text2, true);
+    } else {
+      cy += 4.0f;
+      cy += Status(rt, measure, x0, cy, inner_w, false, false,
+                   space + (options_.installed_at.empty() || Beside() ? ". Free some space, or choose another drive under Options." : ". Free some space there."));
+    }
+  }
+  cy = std::max(cy, top + 12.0f + 2.0f + kButtonH);
+  cards_now_.push_back({top, cy + 12.0f - top});
+  return cy + 12.0f + 6.0f;
 }
 
 bool SetupWindow::CreateDeviceResources() {
@@ -1372,6 +1666,9 @@ void SetupWindow::ApplyArt() {
     art_.Reset();
     return;
   }
+  if (!options_.art.empty()) {
+    return;  // the program's own icon has every size, sharper than this one made smaller
+  }
   // PNG bytes are an icon resource as they are (Windows Vista and later).
   const UINT dpi = GetDpiForWindow(hwnd_);
   const int size_big = GetSystemMetricsForDpi(SM_CXICON, dpi);
@@ -1390,9 +1687,28 @@ void SetupWindow::ApplyArt() {
 }
 
 void SetupWindow::UpdateSpace() {
+  if (options_.settle) {
+    options_.settle(choices_, checks_, checked_);
+  }
+  get_items_ = options_.missing && !choices_.discs.empty() && !choices_.discs[0].empty() ? options_.missing(choices_) : std::vector<GetItem>();
   needed_ = options_.space_needed ? options_.space_needed(choices_) : 0;
   free_ = FreeSpace(choices_.install_dir);
+  if (!dir_by_hand_ && !options_.in_place && options_.installed_at.empty() && options_.other_dir && needed_ && free_ < needed_) {  // too little room there: the drive where the player's things lie, if that has more
+    const fs::path other = options_.other_dir(choices_);
+    if (!other.empty() && FreeSpace(other) >= needed_ && (!options_.check_dir || options_.check_dir(other).empty()) && [&] {
+      Choices there = choices_;
+      there.install_dir = other;
+      return !options_.check_place || options_.check_place(there).empty();
+    }()) {
+      REXLOG_INFO("Setup: too little room in {}, so {}", rex::path_to_utf8(choices_.install_dir), rex::path_to_utf8(other));
+      choices_.install_dir = other;
+      free_ = FreeSpace(other);
+    }
+  }
   dir_error_ = options_.check_dir && !choices_.install_dir.empty() ? options_.check_dir(choices_.install_dir) : "";
+  if (dir_error_.empty() && options_.check_place && !choices_.install_dir.empty()) {
+    dir_error_ = options_.check_place(choices_);
+  }
   together_ = options_.together ? options_.together(choices_) : "";
 }
 
@@ -1401,11 +1717,11 @@ bool SetupWindow::CanInstall() const {
     return false;
   }
   for (size_t i = 0; i < options_.discs.size(); ++i) {
-    if (!options_.discs[i].without.empty() && choices_.without[i]) {
+    if (choices_.without[i]) {
       continue;
     }
     const bool given = !choices_.discs[i].empty();
-    if (!given && !options_.discs[i].optional) {
+    if (!given && !options_.discs[i].optional && !checks_[i].ok) {
       return false;
     }
     if (given && !checks_[i].ok) {
@@ -1495,7 +1811,7 @@ void SetupWindow::PickLook(bool folder, int slot) {
   const DiscSlot* s = slot < 0 ? nullptr : &options_.discs[size_t(slot)];
   const fs::path& now = slot < 0 ? looked_in_ : choices_.discs[size_t(slot)].empty() ? looked_in_ : choices_.discs[size_t(slot)];
   fs::path picked;
-  const std::string title = s ? "Select " + s->label : options_.look_label;
+  const std::string title = s ? "Select " + s->label : std::string("Select the folder with your files");
   if (Pick(title.c_str(), folder, s ? s->filter_name : options_.look_filter_name, s ? s->filter : options_.look_filter,
            now.parent_path(), &picked)) {
     StartLook(picked, slot);
@@ -1531,7 +1847,30 @@ void SetupWindow::ChangeSlot(size_t slot) {
   }
 }
 
+// The player has dropped or chosen a folder with an installed version in it: that one is brought up to date then. True: nothing else is to be done.
+bool SetupWindow::Installation(const fs::path& where, bool below) {
+  const fs::path at = options_.installation && !options_.in_place ? options_.installation(where, below) : fs::path();
+  if (at.empty()) {
+    return false;
+  }
+  std::error_code ec;
+  if (!options_.installed_at.empty() && fs::equivalent(at, options_.installed_at, ec)) {
+    choices_.install_dir = options_.installed_at;
+    dir_by_hand_ = false;
+    UpdateSpace();
+    InvalidateRect(hwnd_, nullptr, FALSE);
+    return true;
+  }
+  REXLOG_INFO("Setup: an installed version is in {}", rex::path_to_utf8(at));
+  choices_.install_dir = at;
+  Close(Outcome::kOther);
+  return true;
+}
+
 void SetupWindow::StartLook(const fs::path& where, int slot) {
+  if (slot < 0 && !looking_ && Installation(where, true)) {
+    return;
+  }
   if (looking_ || page_ != Page::kChoose) {
     return;
   }
@@ -1569,9 +1908,14 @@ void SetupWindow::Looked() {
   }
   KillTimer(hwnd_, kLookTimerId);
   looking_ = false;
+  if (UseSkin()) {  // the player's copy has been found, and it has brought pictures
+    CreateFormats();
+  }
   if (look_slot_ < 0) {
     looked_in_ = look_at_;
+    shown_in_ = look_answer_.in;
   }
+  get_error_.clear();
   look_note_ = look_answer_.note;
   std::string kept;
   for (size_t i = 0; i < options_.discs.size() && i < look_answer_.slots.size(); ++i) {
@@ -1581,7 +1925,7 @@ void SetupWindow::Looked() {
     if (look_slot_ >= 0 && look_slot_ != int(i)) {
       continue;
     }
-    if (look_slot_ < 0 && (a.path.empty() || a.outside) && checked_[i] && checks_[i].ok) {
+    if (look_slot_ < 0 && (a.path.empty() || a.outside) && checked_[i] && checks_[i].ok && !choices_.discs[i].empty()) {
       checks_[i] = options_.check_disc ? options_.check_disc(i, choices_.discs[i]) : checks_[i];  // still there?
       if (checks_[i].ok) {
         if (a.path.empty()) {
@@ -1621,8 +1965,16 @@ void SetupWindow::Script() {
     const std::string word = line.substr(0, blank), rest = blank == std::string::npos ? "" : line.substr(blank + 1);
     if (word == "look" || word == "begin") {
       StartLook(fs::u8path(rest), -1);
+      if (outcome_ == Outcome::kOther) {
+        return;  // the window comes again, for that installation
+      }
       if (word == "look" && looking_) {
         return;  // Looked() goes on
+      }
+    } else if (word == "dir") {
+      SetDir(fs::u8path(rest));
+      if (outcome_ == Outcome::kOther) {
+        return;
       }
     } else if (word == "slot") {
       const size_t cut = rest.find(' ');
@@ -1634,6 +1986,22 @@ void SetupWindow::Script() {
       for (size_t i = 0; i < choices_.discs.size(); ++i) {
         REXLOG_INFO("Setup: choice {}: {} {}", i, !checked_[i] ? "none" : checks_[i].ok ? "right" : "wrong",
                     rex::path_to_utf8(choices_.discs[i].lexically_normal().generic_wstring()));
+        if (checked_[i] && checks_[i].ok && checks_[i].warn) {
+          REXLOG_INFO("Setup: choice {}: warning: {}", i, checks_[i].message);
+        }
+        if (choices_.without[i] && !checks_[i].ok) {
+          REXLOG_INFO("Setup: choice {}: goes on without it: {}", i, checks_[i].message);
+        }
+      }
+      for (const auto& i : get_items_) {
+        REXLOG_INFO("Setup: offered: {}, {}, {}{}", i.name, FormatBytes(i.bytes), i.from, !i.optional ? "" : choices_.get_optional ? ", optional, on" : ", optional, off");
+      }
+      if (!get_error_.empty()) {
+        REXLOG_INFO("Setup: getting: {}", get_error_);
+      }
+      REXLOG_INFO("Setup: into {}: {}", rex::path_to_utf8(choices_.install_dir), SpaceLine());
+      if (!options_.installed_at.empty()) {
+        REXLOG_INFO("Setup: button {}: {}", Beside() ? options_.beside_label : options_.install_label, Beside() ? options_.beside_intro : options_.intro);
       }
       REXLOG_INFO("Setup: install is {}{}", CanInstall() ? "on" : "off", together_.empty() ? "" : ": " + together_);
     } else if (word == "drop") {
@@ -1653,7 +2021,8 @@ void SetupWindow::Script() {
       sscanf(rest.c_str(), "%*s %d %d", &a, &b);
       id = rest == "again" ? int(kLookAgain) : rest == "stop" ? int(kLookStop) : rest == "install" ? int(kPrimary)
            : rest == "cancel" ? int(kSecondary) : rest == "extra" ? int(kToggleExtra)
-           : rest.starts_with("other") ? kOther + a * 20 + b : rest.starts_with("without") ? kWithout + a : int(kNone);
+           : rest.starts_with("other") ? kOther + a * 20 + b : rest == "get" ? int(kGet) : rest == "optional" ? int(kGetOptional)
+           : rest == "options" ? int(kOptions) : rest.starts_with("link") ? kLink + a : int(kNone);
       ComPtr<IWICImagingFactory> wic;  // the page as it is now, so that everything lies where it is drawn
       ComPtr<IWICBitmap> probe;
       ComPtr<ID2D1RenderTarget> rt;
@@ -1714,15 +2083,24 @@ void SetupWindow::PickFolder() {
   if (FAILED(dialog->GetResult(&item)) || FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &raw))) {
     return;
   }
-  fs::path picked(raw);
+  const fs::path picked(raw);
   CoTaskMemFree(raw);
+  SetDir(picked);
+}
+
+void SetupWindow::SetDir(fs::path picked) {
+  if (Installation(picked, false)) {
+    return;
+  }
   // A folder of its own for the game unless the picked one already is (empty or named so).
   std::error_code ec;
   const bool empty = fs::is_directory(picked, ec) && fs::directory_iterator(picked, ec) == fs::directory_iterator();
-  if (!empty && picked.filename() != fs::u8path(options_.game_name)) {
+  if (!empty && picked.filename() != fs::u8path(options_.game_name) &&
+      (options_.installed_at.empty() || !fs::equivalent(picked, options_.installed_at, ec))) {
     picked /= fs::u8path(options_.game_name);
   }
   choices_.install_dir = picked;
+  dir_by_hand_ = true;
   UpdateSpace();
   InvalidateRect(hwnd_, nullptr, FALSE);
 }
@@ -1766,6 +2144,33 @@ void SetupWindow::StartInstall() {
     finished_ = false;
     snapped_step_ = size_t(-1);
   }
+  getting_ = false;
+  SetPage(Page::kInstalling);
+  worker_ = std::thread([this]() { InstallThread(); });
+}
+
+// "Get what is missing": the same page with its bar, and then back to the lines.
+void SetupWindow::StartGet() {
+  if (page_ != Page::kChoose || looking_ || get_items_.empty()) {
+    return;
+  }
+  if (worker_.joinable()) {
+    worker_.join();
+  }
+  cancel_ = false;
+  past_.clear();
+  get_error_.clear();
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    steps_ = options_.get_steps(choices_);
+    step_index_ = 0;
+    step_fraction_ = 0;
+    detail_.clear();
+    error_.clear();
+    finished_ = false;
+    snapped_step_ = size_t(-1);
+  }
+  getting_ = true;
   SetPage(Page::kInstalling);
   worker_ = std::thread([this]() { InstallThread(); });
 }
@@ -1775,9 +2180,12 @@ void SetupWindow::InstallThread() {
   std::string error;
   // The folder first: a place the player can't write to is said at once.
   std::error_code ec;
-  fs::create_directories(choices_.install_dir, ec);
+  if (!getting_) {
+    fs::create_directories(choices_.install_dir, ec);
+  }
   const fs::path probe = choices_.install_dir / ".setup_write_test";
-  if (FILE* f = _wfopen(probe.c_str(), L"wb")) {
+  if (getting_) {  // its steps say themselves where they write
+  } else if (FILE* f = _wfopen(probe.c_str(), L"wb")) {
     fclose(f);
     fs::remove(probe, ec);
   } else {
@@ -1807,7 +2215,7 @@ void SetupWindow::InstallThread() {
     REXLOG_INFO("Setup: {} - {} ({:.1f} s)", step->label, error.empty() ? std::string("done") : error,
                 std::chrono::duration<double>(std::chrono::steady_clock::now() - step_start).count());
   }
-  REXLOG_INFO("Setup: {} after {:.1f} s", error.empty() ? "installed" : "stopped",
+  REXLOG_INFO("Setup: {} after {:.1f} s", !error.empty() ? "stopped" : getting_ ? "everything is there" : "installed",
               std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
   {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -1865,9 +2273,12 @@ void SetupWindow::OnClick(int id) {
     }
     return;
   }
-  if (id >= kWithout && id < kWithout + int(options_.discs.size())) {
-    choices_.without[size_t(id - kWithout)] = !choices_.without[size_t(id - kWithout)];
-    InvalidateRect(hwnd_, nullptr, FALSE);
+  if (id >= kLink && id < kLink + int(options_.get_links.size())) {
+    const std::string& page = options_.get_links[size_t(id - kLink)].second;
+    REXLOG_INFO("Setup: opens {}", page);
+    if (!test_ && setup::test.script.empty()) {  // a test only says it
+      ShellExecuteW(hwnd_, L"open", fs::u8path(page).wstring().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    }
     return;
   }
   if (id >= kChange && id < kChange + int(options_.discs.size())) {
@@ -1882,8 +2293,18 @@ void SetupWindow::OnClick(int id) {
       PickFolder();
       break;
     case kLookFolder:
-    case kLookFile:
-      PickLook(id == kLookFolder, -1);
+      PickLook(true, -1);
+      break;
+    case kGet:
+      StartGet();
+      break;
+    case kGetOptional:
+      choices_.get_optional = !choices_.get_optional;
+      InvalidateRect(hwnd_, nullptr, FALSE);
+      break;
+    case kOptions:
+      unfolded_ = true;
+      InvalidateRect(hwnd_, nullptr, FALSE);
       break;
     case kLookStop:
       StopLook();
@@ -1980,7 +2401,10 @@ LRESULT SetupWindow::Handle(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_SETTINGCHANGE:
     case WM_THEMECHANGED:
       if (setup::test.theme.empty()) {
-        theme_ = MakeTheme(SystemDark());
+        if (skin_) {
+          break;  // it has its own colours, light or dark
+        }
+        theme_ = MakeTheme(SystemDark(), options_.accent);
         BOOL dark = theme_.dark;
         DwmSetWindowAttribute(hwnd_, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof(dark));
         InvalidateRect(hwnd_, nullptr, FALSE);
@@ -2063,6 +2487,20 @@ LRESULT SetupWindow::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         snapped_step_ = index;
         Snap(fmt::format("installing_{}", index + 1));
       }
+      if (setup::test.snap_at) {  // a window that is not shown is never painted, so it is worked out here
+        std::lock_guard<std::mutex> lock(mutex_);
+        double total = 0, done = 0;
+        for (size_t i = 0; i < steps_.size(); ++i) {
+          total += steps_[i].weight;
+          done += i < step_index_ ? steps_[i].weight : i == step_index_ ? steps_[i].weight * step_fraction_ : 0;
+        }
+        fraction_ = total > 0 ? done / total : 0;
+        TimeLeft(fraction_);  // so that the picture can say how long it still takes
+      }
+      if (setup::test.snap_at && fraction_ * 100 >= setup::test.snap_at) {
+        setup::test.snap_at = 0;
+        Snap("progress");
+      }
       return 0;
     }
     case kMsgFinished: {
@@ -2073,6 +2511,24 @@ LRESULT SetupWindow::Handle(UINT msg, WPARAM wp, LPARAM lp) {
       {
         std::lock_guard<std::mutex> lock(mutex_);
         error = error_;
+      }
+      if (getting_) {
+        getting_ = false;
+        get_error_ = error;
+        if (error.empty() && options_.got) {
+          options_.got(choices_);
+          for (size_t i = 0; i < options_.discs.size(); ++i) {
+            seen_[i].clear();
+            alike_[i].clear();
+            CheckSlot(i);
+          }
+        }
+        UpdateSpace();
+        SetPage(Page::kChoose);
+        if (!script_.empty()) {
+          PostMessageW(hwnd_, kMsgScript, 0, 0);
+        }
+        return 0;
       }
       if (error.empty() && options_.play_when_done) {
         Close(Outcome::kPlay);  // straight on, no Done page
@@ -2111,12 +2567,12 @@ LRESULT SetupWindow::Handle(UINT msg, WPARAM wp, LPARAM lp) {
 
 Outcome SetupWindow::Run(Choices* chosen) {
   const std::string theme = setup::test.theme;
-  theme_ = MakeTheme(theme == "dark" ? true : theme == "light" ? false : SystemDark());
+  theme_ = MakeTheme(theme == "dark" ? true : theme == "light" ? false : SystemDark(), options_.accent);
   choices_ = options_.preset;
   choices_.discs.resize(options_.discs.size());
   checks_.assign(options_.discs.size(), DiscCheck{});
   checked_.assign(options_.discs.size(), false);
-  choices_.without.assign(options_.discs.size(), false);
+  choices_.without.resize(options_.discs.size(), false);
   alike_.assign(options_.discs.size(), {});
   seen_.assign(options_.discs.size(), {});
   if (options_.in_place) {
@@ -2125,10 +2581,10 @@ Outcome SetupWindow::Run(Choices* chosen) {
   }
   if (choices_.install_dir.empty()) {
     choices_.install_dir = options_.default_install_dir.empty()
-                               ? KnownFolder(FOLDERID_UserProgramFiles) / fs::u8path(options_.game_name)
+                               ? DefaultDir(options_.game_name)
                                : options_.default_install_dir;
   }
-  // Tests: "disc1|disc2|folder".
+  // Tests: "disc1|disc2|folder". "-": on without this one.
   const std::string test = setup::test.choices;
   test_ = !test.empty();
   if (test_) {
@@ -2142,11 +2598,18 @@ Outcome SetupWindow::Run(Choices* chosen) {
       }
       at = bar + 1;
     }
-    for (size_t i = 0; i < options_.discs.size() && i < parts.size(); ++i) {
-      if (parts[i] != "=") choices_.discs[i] = fs::u8path(parts[i]);  // "=": what is chosen anyway
+    const bool with_dir = parts.size() > 1;  // the last one is always the folder
+    for (size_t i = 0; i < options_.discs.size() && i + with_dir < parts.size(); ++i) {
+      if (parts[i] == "-") {
+        choices_.discs[i].clear();
+        choices_.without[i] = true;
+      } else if (parts[i] != "=") {  // "=": what is chosen anyway
+        choices_.discs[i] = fs::u8path(parts[i]);
+      }
     }
-    if (parts.size() > options_.discs.size() && !parts.back().empty() && !options_.in_place) {
+    if (with_dir && !parts.back().empty() && !options_.in_place) {
       choices_.install_dir = fs::u8path(parts.back());
+      dir_by_hand_ = true;
     }
   }
   for (size_t i = 0; i < options_.discs.size(); ++i) {
@@ -2159,6 +2622,7 @@ Outcome SetupWindow::Run(Choices* chosen) {
                                  reinterpret_cast<IUnknown**>(dwrite_.GetAddressOf())))) {
     return Outcome::kUnavailable;
   }
+  UseSkin();
   CreateFormats();
 
   const HINSTANCE instance = GetModuleHandleW(nullptr);

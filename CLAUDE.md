@@ -16,7 +16,7 @@ This repository holds a toolkit and a guide for making a native PC port of a PS3
 
 ## Where things go
 - The user's game gets its **own folder outside this repository**: copy `kit/template` there and put the way to the kit into `kit.txt`. The way between the two must not contain a space.
-- When a file is in both `kit/` and `features/` (only the setup, `launcher/`, and its menu pages), neither contains the other: `features/` has the one-folder installation, `kit/` the older setup window with the second game's changes. Never replace a file of `kit/`; carry over single changes with a test.
+- When a file is in both `kit/` and `features/`, the one in `kit/` is the newer and general one. `features/` shows how the first game did it. Never replace a file of `kit/`; carry over single changes with a test.
 - What every game can use goes into `kit/`, with a test and without the game's name. What belongs to one game stays in its folder. If you aren't sure: the game's folder.
 
 ## The player standard is strict

@@ -57,6 +57,7 @@ A list that is named has to be there, else every script stops.
 | `what_to_bring` | 1 | what the player needs, one line |
 | `other_edition` | any | a disc with another title id whose title holds these words is called another edition, not another game |
 | `sounds_like` | 0..1 | words of small letters and digits. A file that cannot be looked into (an archive) is noticed if its name holds one of them; blanks, `_`, `-` and dots are left out before that |
+| `profile` | 0..1 | list: how often each part of the translated program runs, from `llvm-profdata merge --function=NAMES` of runs with a build that counts (`TMX_FLAGS_MORE`, `TMX_PROFILE`). The compiler on the player's PC uses it. Names of functions and numbers, no code |
 | `careful_waits` | 0..1 | `yes`: a loop that waits through a small function (is it done yet?, a short delay) is protected from the compiler, which else takes it out. For every new game. The first game was translated without it and keeps its code; `ppu.exe` says how many such loops there are |
 | `lost_by_leaving` | 0..1 | one sentence for the question when a player leaves in the middle of something (`in_match`) |
 | `copy_size` | 0..1 | what is saved when the disc's copy is used where it lies, like `13 GB` |
@@ -110,7 +111,7 @@ An encrypted data file of the game. Or a file of the system software that the ga
 
 #### [update], if the game has one
 
-Without this section the runtime reads the disc's `PARAM.SFO` and tells the game that there is no update. **The setup asks for an update all the same: that is not written yet.**
+Without this section the runtime reads the disc's `PARAM.SFO` and tells the game that there is no update, and the setup does not ask for one.
 
 | Name | How often | What it is for |
 |---|---|---|
@@ -152,6 +153,12 @@ Without this section the runtime reads the disc's `PARAM.SFO` and tells the game
 | Name | How often | What it is for |
 |---|---|---|
 | `renamed` | any | `OLD > NEW`: a folder of the player's data that had another name in an older version of the port |
+
+#### [start]
+
+| Name | How often | What it is for |
+|---|---|---|
+| `set` | any | a variable and its value, `TMX_RING ram`: what this game is told at every start of the packed program (measured choices for speed, for example). What stands in the environment already wins, so tests can ask for something else |
 
 ## The functions
 

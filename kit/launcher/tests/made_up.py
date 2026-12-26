@@ -21,9 +21,9 @@ def game(d, title='Twisted Metal', id=ID, leave=()):
     d = Path(d); put(d / 'PS3_DISC.SFB', (b'.SFB' + bytes(0x21c) + f'{id[:4]}-{id[4:]}'.encode()).ljust(0x600, b'\0')); put(d / 'PS3_GAME/PARAM.SFO', sfo(TITLE=title, TITLE_ID=id, APP_VER='01.00', CATEGORY='DG')); put(d / 'PS3_GAME/ICON0.PNG', picture())
     for f, n in SOME.items():
         if f not in leave: put(d / f, b'SCE\0' if f.endswith('EBOOT.BIN') else b'', n)
-def image(p, title='Twisted Metal', id=ID, encrypted=False, cut=0):   # an ISO 9660 image with the same files
+def image(p, title='Twisted Metal', id=ID, encrypted=False, cut=0, films=0):   # an ISO 9660 image with the same files
     files = {'PS3_DISC.SFB': ((b'.SFB' + bytes(0x21c) + f'{id[:4]}-{id[4:]}'.encode()).ljust(0x600, b'\0'), 0), 'PS3_GAME/PARAM.SFO': (sfo(TITLE=title, TITLE_ID=id, CATEGORY='DG') if not encrypted else bytes(range(7, 207)), 0), 'PS3_GAME/ICON0.PNG': (picture(), 0)}; files.update({f: (b'SCE\0' if f.endswith('EBOOT.BIN') and not encrypted else b'\x5a\x91\x07\x33', n) for f, n in SOME.items()})
-    tree = {}
+    files.update({f'PS3_GAME/USRDIR/movies/film_{i}.pam': (b'', 1 << 30) for i in range(films)}); tree = {}      # films: so many files of 1 GB, for pictures that show the space a real disc needs; they take no room
     for f, x in files.items():
         t = tree; *up, name = f.split('/')
         for u in up: t = t.setdefault(u, {})
@@ -57,13 +57,23 @@ def rpcs3(d, firmware='04.9200', games=''):
     if firmware:
         for f in ('libsre.sprx', 'libspurs_jq.sprx'): put(d / 'dev_flash/sys/external' / f, b'x')
         put(d / 'dev_flash/vsh/etc/version.txt', f'release:{firmware}:\n'.encode())
+RPCS3_7Z = 'rpcs3-v0.0.44-20783-127867be_win64_msvc.7z'
+def archive7(p, size=36659823, cut=0): put(p, b"7z\xbc\xaf'\x1c\0\4" + bytes(4) + struct.pack('<QQ', size - 32 - 1000, 1000) + bytes(4), size - cut)      # only its head is right: where the end should be
+def system(p, version='4.93', cut=0):                                 # Sony's file: the open head, and the version as text
+    text = f'{version}\n'.encode(); size = 206197916; put(p, struct.pack('>8sQQQQQ', b'SCEUF\0\0\0', 1, 0x10b94, 2, 656, size - 656) + struct.pack('>QQQQ', 0x100, 0x290, len(text), 0) + struct.pack('>QQQQ', 0x300, 0x2A0, size - 0x2A0, 0) + bytes(0x290 - 112) + text, size - cut)
 # ---- the cases: what the player may have
 def all_folder(d): game(d / 'Twisted Metal'); installed(d / 'RPCS3/dev_hdd0/game' / ID); rpcs3(d / 'RPCS3')
 def iso_packages(d): image(d / 'Twisted Metal (USA).iso'); packages(d / 'Update'); rpcs3(d / 'RPCS3')
 def no_update(d): game(d / 'Twisted Metal'); rpcs3(d / 'RPCS3')
+def firmware_493(d): game(d / 'Twisted Metal'); installed(d / 'RPCS3/dev_hdd0/game' / ID); rpcs3(d / 'RPCS3', '04.9300')
+def firmware_other(d): game(d / 'Twisted Metal'); installed(d / 'RPCS3/dev_hdd0/game' / ID); rpcs3(d / 'RPCS3', '04.9500')
 def old_update(d): game(d / 'Twisted Metal'); installed(d / 'RPCS3/dev_hdd0/game' / ID, '01.04'); rpcs3(d / 'RPCS3')
+def old_and_packages(d): game(d / 'Twisted Metal'); installed(d / 'RPCS3/dev_hdd0/game' / ID, '01.04'); packages(d / 'Update'); rpcs3(d / 'RPCS3')
+def unknown_update(d): game(d / 'Twisted Metal'); installed(d / 'RPCS3/dev_hdd0/game' / ID, '01.07'); rpcs3(d / 'RPCS3')
 def half_update(d): game(d / 'Twisted Metal'); packages(d / 'Update', '01.01', '01.04', '01.06'); rpcs3(d / 'RPCS3')
 def cut_package(d): game(d / 'Twisted Metal'); packages(d / 'Update'); package(d / 'Update', '01.05', needs='01.04', body=bytes(20 << 20), cut=9 << 20); rpcs3(d / 'RPCS3')
+def leftover(d): game(d / 'Twisted Metal'); packages(d / 'Update', '01.01', '01.02', '01.05', '01.06'); put(d / 'Update/UP9000-BCUS98106_00-TWISTEDMETAL0104-A0104-V0100-PE.pkg', b'\x7fPKG' + bytes(56)); rpcs3(d / 'RPCS3')      # a download that broke off at once
+def plain_beside(d): game(d / 'Twisted Metal'); packages(d / 'Update'); rpcs3(d / 'tools/more/RPCS3')      # finder_test puts a folder with decrypted files nearer than RPCS3
 def other_package(d): game(d / 'Twisted Metal'); package(d, '01.28', id='BCES00081', name='EP9000-BCES00081_00-SOMEOTHERGAME001-A0128-V0100-PE.pkg'); rpcs3(d / 'RPCS3')
 def two_copies(d): game(d / 'Twisted Metal'); image(d / 'Twisted Metal (USA).iso'); installed(d / ID); rpcs3(d / 'RPCS3')
 def encrypted(d): image(d / 'Twisted Metal (USA).iso', encrypted=True); packages(d); rpcs3(d / 'RPCS3')
@@ -77,6 +87,19 @@ def broken_and_edition(d): game(d / 'Twisted Metal', leave=('PS3_GAME/USRDIR/aud
 def cut_image(d): image(d / 'Twisted Metal (USA).iso', cut=2 << 20); installed(d / ID); rpcs3(d / 'RPCS3')
 def better_copy(d): game(d / 'Twisted Metal', leave=('PS3_GAME/USRDIR/EBOOT.BIN',)); image(d / 'more/deeper/Twisted Metal.iso'); game(d / 'EU', id='BCES01010'); installed(d / ID); rpcs3(d / 'RPCS3')
 def no_firmware(d): game(d / 'Twisted Metal'); installed(d / ID); rpcs3(d / 'RPCS3', None)
+def as_downloaded(d): image(d / 'Twisted Metal (USA).iso'); packages(d / 'Update'); archive7(d / RPCS3_7Z); system(d / 'PS3UPDAT.PUP')      # everything as it comes, nothing unpacked
+def in_one_heap(d): image(d / 'Twisted Metal (USA).iso'); packages(d); archive7(d / RPCS3_7Z); system(d / 'PS3UPDAT.PUP')
+def bare_and_system(d): game(d / 'Twisted Metal'); rpcs3(d / 'RPCS3', None); installed(d / 'RPCS3/dev_hdd0/game' / ID); system(d / 'more/PS3UPDAT.PUP')
+def archive_alone(d): game(d / 'Twisted Metal'); archive7(d / RPCS3_7Z)
+def system_alone(d): game(d / 'Twisted Metal'); system(d / 'PS3UPDAT.PUP')
+def half_archive(d): game(d / 'Twisted Metal'); archive7(d / RPCS3_7Z, cut=20 << 20); system(d / 'PS3UPDAT.PUP')
+def half_system(d): game(d / 'Twisted Metal'); archive7(d / RPCS3_7Z); system(d / 'PS3UPDAT.PUP', cut=100 << 20)
+def old_system(d): game(d / 'Twisted Metal'); archive7(d / RPCS3_7Z); system(d / 'PS3UPDAT.PUP', '4.89')
+def untested_and_system(d): game(d / 'Twisted Metal'); rpcs3(d / 'RPCS3', '04.8900'); system(d / 'PS3UPDAT.PUP')
+def zipped_rpcs3(d): game(d / 'Twisted Metal'); put(d / 'rpcs3-windows.zip', b'PK'); system(d / 'PS3UPDAT.PUP')
+def store_edition(d): package(d, '01.00', id='NPUA80535', name='UP9000-NPUA80535_00-TWISTEDMETAL0001.pkg'); rpcs3(d / 'RPCS3')
+def bare_known(d): rpcs3(d / 'RPCS3', None); game(d / 'Twisted Metal')
+def only_game(d): game(d / 'Twisted Metal')
 def no_rpcs3(d): game(d / 'Twisted Metal'); packages(d)
 def letters(d): game(d / 'Игры/ツイステッド メタル/Größe 1'); packages(d / 'Обновление'); rpcs3(d / 'エミュレータ')
 def deep(d): image(d / 'a/b/c/d/e/f/Twisted Metal.iso'); packages(d / 'x/1'); rpcs3(d / 'a/RPCS3')

@@ -10,7 +10,7 @@
 namespace tmx::rt::gpu::upscale {
 static std::mutex m; static Fetching now_; static std::string text; static std::atomic<bool> halt; static bool new_ones[MAKERS];
 #ifdef TMX_FETCH_TEST
-wchar_t test_host[] = L"127.0.0.1"; int test_port = 0;                 // only in the test program: a server on this PC, without encryption
+wchar_t test_host[] = L"127.0.0.1"; int test_port = getenv("TMX_FETCH_PORT") ? atoi(getenv("TMX_FETCH_PORT")) : 0;      // only in test programs: a server on this PC, without encryption
 #endif
 static void set_state(Fetch s, const char* trouble = nullptr) { std::lock_guard l(m); now_.state = s; now_.trouble = trouble; }
 static std::wstring wide(const char* s) { std::wstring w; while (*s) w += (wchar_t)(unsigned char)*s++; return w; }      // our own names, all plain letters
@@ -32,11 +32,11 @@ static std::wstring place(const Pack& p) { const std::wstring all = upscaler_fol
 static void ended(const Pack& p, const std::wstring& d, const char* bad) { if (bad) { remove_pack(p, d); const bool stopped = !strcmp(bad, "stop"); log("upscaling: %s: %s", p.title, stopped ? "stopped" : bad); set_state(stopped ? Fetch::STOPPED : Fetch::FAILED, stopped ? nullptr : bad); } }
 bool ask(Maker k) {
     const Pack* p = pack(k); if (!p) return false; { std::lock_guard l(m); if (now_.state == Fetch::ASKING || now_.state == Fetch::RUNNING) return false; now_ = { k, Fetch::ASKING, 0, p->bytes, nullptr }; text.clear(); halt = false; }
-    std::thread([p] { const std::wstring d = place(*p); for (auto& f : p->files) if (!strcmp(f.name, p->licence)) { const char* bad = bring(f, d + wide(f.name)); std::string t; if (!bad) { if (FILE* o = _wfopen((d + wide(f.name)).c_str(), L"rb")) { char b[4096]; for (size_t n; (n = fread(b, 1, sizeof b, o)) > 0;) t.append(b, n); fclose(o); } else bad = "disk"; } if (bad) return ended(*p, d, bad); std::lock_guard l(m); if (halt) now_.state = Fetch::STOPPED; else { text = t; now_.state = Fetch::LICENCE; } } if (halt) remove_pack(*p, d); }).detach(); return true;
+    std::thread([p] { const std::wstring d = place(*p); if (FILE* o = _wfopen((d + kComing).c_str(), L"wb")) { fputs("The files in this folder are on their way. Should the game end before all are there, it takes them away when it starts the next time.\r\n", o); fclose(o); } for (auto& f : p->files) if (!strcmp(f.name, p->licence)) { const char* bad = bring(f, d + wide(f.name)); std::string t; if (!bad) { if (FILE* o = _wfopen((d + wide(f.name)).c_str(), L"rb")) { char b[4096]; for (size_t n; (n = fread(b, 1, sizeof b, o)) > 0;) t.append(b, n); fclose(o); } else bad = "disk"; } if (bad) return ended(*p, d, bad); std::lock_guard l(m); if (halt) now_.state = Fetch::STOPPED; else { text = t; now_.state = Fetch::LICENCE; } } if (halt) remove_pack(*p, d); }).detach(); return true;
 }
 bool accept() {
     const Pack* p; { std::lock_guard l(m); if (now_.state != Fetch::LICENCE) return false; now_.state = Fetch::RUNNING; p = pack(now_.maker); halt = false; }
-    std::thread([p] { const std::wstring d = place(*p); for (auto& f : p->files) if (strcmp(f.name, p->licence)) if (const char* bad = bring(f, d + wide(f.name))) return ended(*p, d, bad); if (p->made && finish && !make_up(*p, d)) return ended(*p, d, "build"); log("upscaling: %s %s is there, for the next start", p->title, p->version); std::lock_guard l(m); new_ones[p->maker] = true; now_.done = now_.all; now_.state = Fetch::DONE; }).detach(); return true;
+    std::thread([p] { const std::wstring d = place(*p); for (auto& f : p->files) if (strcmp(f.name, p->licence)) if (const char* bad = bring(f, d + wide(f.name))) return ended(*p, d, bad); if (p->made && finish && !make_up(*p, d)) return ended(*p, d, "build"); DeleteFileW((d + kComing).c_str()); log("upscaling: %s %s is there, for the next start", p->title, p->version); std::lock_guard l(m); new_ones[p->maker] = true; now_.done = now_.all; now_.state = Fetch::DONE; }).detach(); return true;
 }
 void stop_fetching() { const Pack* p = nullptr; { std::lock_guard l(m); halt = true; if (now_.state == Fetch::LICENCE) { now_.state = Fetch::STOPPED; p = pack(now_.maker); } } if (p) remove_pack(*p, upscaler_folder() + wide(p->folder) + L"\\"); }
 Fetching fetching() { std::lock_guard l(m); return now_; } std::string licence() { std::lock_guard l(m); return text; } bool fetched(Maker k) { std::lock_guard l(m); return k < MAKERS && new_ones[k]; }

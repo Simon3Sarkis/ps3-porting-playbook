@@ -15,7 +15,7 @@ struct GameFile {
     std::string title, title_id, program, short_name, version, icon, edition, edition_short, what_to_bring, lost_by_leaving, copy_size; std::vector<std::string> other_editions, sounds_like;
     std::vector<Program> programs; std::vector<Library> libraries; std::vector<Plain> data; std::string system_version;
     bool has_update = false; std::string update_version; std::vector<Sized> update_must_have; std::vector<Package> packages; uint64_t longest_name = 0; std::vector<Sized> samples;
-    std::string states, sizes, natives, repairs; std::vector<std::string> not_in_picture, second_cache, sound_threads; std::vector<Renamed> renamed;
+    std::string states, sizes, natives, repairs; std::vector<std::string> not_in_picture, second_cache, sound_threads; std::vector<Renamed> renamed; std::vector<std::pair<std::string, std::string>> start;      // start: what the game is told at every start, if nobody says something else
     std::vector<const Plain*> plain() const { std::vector<const Plain*> v; for (auto& x : programs) v.push_back(&x); for (auto& x : libraries) v.push_back(&x); for (auto& x : data) v.push_back(&x); return v; }      // everything that is decrypted, in this order
     std::vector<std::string> program_files() const { std::vector<std::string> v; for (auto& x : programs) v.push_back(x.file); return v; }      // shaders are looked for in all of them
     const Program* program_named(std::string_view n) const { for (auto& x : programs) if (x.name == n) return &x; return nullptr; }
