@@ -194,7 +194,7 @@ static void spu_lost(Ppu& c) {
 // a line is read as it stood at one moment, also while plain stores change it: of two words the one that is always written first is never the older one
 static void spu_whole(Ppu& c) {
     u32 line = mem(128); std::atomic<bool> stop_{ false }; std::atomic<u32> changes{ 0 }, torn{ 0 };
-    run_group(c, 2, [&](Spu& c, u8* ls, u32 me) { const u32 at = 0x4000 + me * 0x100; u32 last = 0; for (u32 i = 0; i < 2000000; i++) { mfc(c, 0xD0, at, line, 128); in(c, 27); const u32 first = (u32)ld32(ls + at + 0x10), then = (u32)ld32(ls + at + 0x70); if ((s32)(then - first) > 0) torn++; if (then != last) { changes++; last = then; } } if (me == 0) stop_ = true; },
+    run_group(c, 2, [&](Spu& c, u8* ls, u32 me) { const u32 at = 0x4000 + me * 0x100; u32 last = 0; for (u32 i = 0; i < 2000000 && !stop_; i++) { mfc(c, 0xD0, at, line, 128); in(c, 27); const u32 first = (u32)ld32(ls + at + 0x10), then = (u32)ld32(ls + at + 0x70); if ((s32)(then - first) > 0) torn++; if (then != last) { changes++; last = then; } } stop_ = true; },      // whoever is ready first ends it for all: a line that nobody changes any more puts its reader to sleep
         [&] { for (u32 k = 1; !stop_; k++) { st32(g + line + 0x10, k); _ReadWriteBarrier(); st32(g + line + 0x70, k); for (int i = 0; i < 30; i++) _mm_pause(); } });
     printf("  a line that changes under the reader: %u changes seen, %u times half of one\n", changes.load(), torn.load()); CHECK(changes > 1000); CHECK(!torn);
 }
