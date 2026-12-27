@@ -77,7 +77,7 @@ Most of our hardest faults come from one difference: on the console some steps a
 
 **4.2 The cure gave up after 0.1 s,** too short under load. **Rule:** a wait that gives up needs a long limit and a loud line in the log.
 
-**4.3 A lost wake-up.** A value was compared and read in two steps. **Rule:** compare the value that was read once. Every sleep can be woken by the thing it waits for, and has a time limit as well.
+**4.3 A lost wake-up.** A value was compared and read in two steps. **Rule:** compare the value that was read once. Every sleep can be woken by the thing it waits for, and has a time limit as well. It came again much later, between the translated programs themselves: a film's handler thread slept for good though work was reported, and the game waited for the film's thread. Each side stores its own flag, passes `lwsync` and loads the other's flag. We had translated `lwsync` to nothing, because x64 keeps every order that it promises. But it does not promise this one (store, then load), and the system's SPURS library counts on it all the same. On our PC both sides missed each other in 2 to 8 % of rounds in a tight test, and in the game once so far, after hours of runs. **Rule:** `lwsync` is a full barrier in the translation, like `sync`. If a thread sleeps for ever, read both flags: if both are set, a load overtook a store.
 
 **4.4 A fixed sleep instead of a real wait** made loading take 2.5 to 10 s instead of 0.1 s on the Deck. **Rule:** wait for the event itself.
 

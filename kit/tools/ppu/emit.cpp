@@ -176,7 +176,7 @@ S Emitter::op31(u32 w) {
     case 339: switch (b << 5 | a) { case 1: return D + " = (tmx::u64)c.so << 31 | (tmx::u64)c.ov << 30 | (tmx::u64)c.ca << 29;"; case 8: return D + " = c.lr;"; case 9: return D + " = c.ctr;"; case 256: return D + " = c.vrsave;"; } return "";
     case 467: switch (b << 5 | a) { case 1: return "c.so = " + D + " >> 31 & 1; c.ov = " + D + " >> 30 & 1; c.ca = " + D + " >> 29 & 1;"; case 8: return "c.lr = " + D + ";"; case 9: return "c.ctr = " + D + ";"; case 256: return "c.vrsave = (tmx::u32)" + D + ";"; } return "";
     case 371: return (b << 5 | a) == 268 ? D + " = tmx::timebase();" : (b << 5 | a) == 269 ? D + " = tmx::timebase() >> 32;" : S();
-    case 598: return w >> 21 & 3 ? "TM_BARRIER;" : "TM_BARRIER; _mm_mfence(); TM_BARRIER;"; case 854: return "TM_BARRIER;"; // lwsync and eieio order nothing that x64 does not
+    case 598: return "TM_BARRIER; _mm_mfence(); TM_BARRIER;"; case 854: return "TM_BARRIER;"; // eieio orders nothing that x64 does not. lwsync need not keep a load behind an earlier store either, but the system's SPURS library counts on it (tests/ppu/barrier_test.py)
     case 1014: return "memset(m + (" + ea + " & ~127u), 0, 128);";
     case 54: case 86: case 246: case 278: case 982: case 342: case 374: case 822: return ";";     // cache hints
     }
