@@ -197,4 +197,11 @@
  ('rsx.cpp', 'paint(); c.sent.from = -1; c.sent.scissor[2] = -1; }', 'paint(); c.sent.from = -1; }', 'rsx'),
  ('rsx.cpp', 'to = x + d.viewport[0] / 2;', 'to = x;', 'rsx'),
  ('rsx.cpp', '(s32)std::lround(middle)) - d.scissor[0])', 'end) - d.scissor[0])', 'rsx'),
+ ('rsx.cpp', '(*c.s)(0x200) >> 16 == 1 && (*c.s)(0x204) >> 16 == 1) {', '(*c.s)(0x200) >> 16 == 1) {', 'rsx'),
+ ('rsx.cpp', 'if (r.space == LOCAL && std::find(c.pixels', 'if (std::find(c.pixels', 'rsx'),
+ ('rsx.cpp', '(*c.s)(0x220) == 2 ? 1 : 0', '0', 'rsx'),
+ ('rsx.cpp', ' && std::find(c.pixels.begin(), c.pixels.end(), r.begin) == c.pixels.end()', '', 'rsx'),
+ ('rsx.cpp', '{ return glance(at); }', '{ glance(at); return false; }', 'rsx'),
+ ('rsx.cpp', '{ return glance(at); }', '{ glance(at); return true; }', 'rsx'),
+ ('rsx.cpp', 'if (!counts && !c.pixels.empty())', 'if (!c.pixels.empty())', 'rsx'),
 ]

@@ -42,6 +42,8 @@ What happened, why, and the **rule** we took from it. "(our conclusion)" means n
 
 **2.7 Our best figure for watts came from a version that left work out.** **Rule:** beside every number for speed or watts stands a count of the work done.
 
+**2.8 The PC had gone to standby, and the tests ran on.** With Modern Standby programs keep running with the screen off, only throttled: starts took minutes, the graphics driver did not answer in time, and it looked like faults of the port. **Rule:** before a time counts, look into the system log (Kernel-Power, event 506: standby begins, 507: it ends), and throw away what lies between.
+
 ## 3. Tests that prove nothing
 
 **3.1 Steps said "right" though nothing had happened.** Three long drives "passed" after the car was lost. **Rule:** each step states a minimum of work, such as seconds in a match, and fails below it.
@@ -131,6 +133,8 @@ Most of our hardest faults come from one difference: on the console some steps a
 **5.13 A missing thing is found by its picture.** Put all textures that a recorded frame uses on one sheet, with the draws that use them. The thing was there, so it was asked for and lost by us, not forgotten by the game.
 
 **5.14 One piece of memory, two shapes.** Shadow maps and glow share it in every frame. **Rule:** what is cleared or wholly overwritten needs nothing from before. The rest can change its shape on the card.
+
+**5.15 All white, and right as soon as we looked.** A scene was far too bright, but every recorded frame showed it as it should be. Recording writes all targets back to memory, and one of them was a single pixel: the mean brightness, which the game's processor reads without telling anybody. **Rule:** if looking at a fault makes it go away, ask what the looking does besides. And test the repair without the tool that hid the fault.
 
 ## 6. Things tied to the frame rate
 

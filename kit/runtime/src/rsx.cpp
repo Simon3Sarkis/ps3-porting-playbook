@@ -118,7 +118,7 @@ struct Chip {
     VkQueryPool queries; u32 next_slot, ready_chunk = ~0u; s32 active = -1; std::vector<u32> span; u64 span_number; std::unordered_map<u32, Report> reports; enum { ALWAYS, NEVER, ASK } condition; u32 condition_slot; VkBuffer condition_buffer; VkDeviceMemory condition_memory; struct Asked { u32 report, where; }; std::vector<Asked> asked;
     PFN_vkCmdBeginConditionalRenderingEXT begin_condition; PFN_vkCmdEndConditionalRenderingEXT end_condition;
     // transfers
-    std::vector<u32> words; struct Region { u32 offset, bytes; }; std::vector<Region> to_cpu; std::vector<u8> scratch;   // to_cpu: main memory the chip wrote since the CPU was last told
+    std::vector<u32> words; struct Region { u32 offset, bytes; }; std::vector<Region> to_cpu; std::vector<u32> pixels; std::vector<u8> scratch;   // to_cpu: main memory the chip wrote since the CPU was last told
     VkImage none_image[2]; VkImageView none_view[4]; VkDeviceMemory none_memory[2]; VkSampler none_sampler, none_compare; bool none_ready;
 };
 static_assert(kTextures + kVertexTextures <= 32);
@@ -264,7 +264,10 @@ static bool targets(Chip& c, const State& s, bool depth, bool colour, u32 anew =
     for (u32 i = 0; i <= kTargets; i++) { bool on = i == kTargets ? n.depth != nullptr : i == 0 ? t == 1 || t >> 4 : i == 1 ? t == 2 || t >> 4 : t >> 4 && t >> (i - 1) & 1 && (i < 3 || t >> 3 & 1); u32 at = s(where[i][1]); c.range[i] = { space_of(s(where[i][0])), at, on ? at + (s(where[i][2]) & 0xFFFF) * rows : at }; } return true;
 }
 static void after_drawing(Chip& c, u32 what, const s32 (&area)[4]) { // what: bits 0..3 colour targets, 4 depth and stencil, 5 and of these only the stencil. area: the scissor
-    if (!what) return; drawn(c.bound, what, area); for (auto& r : c.range) if (r.space == MAIN && r.end > r.begin) to_cpu(c, r.begin, r.end - r.begin);
+    if (!what) return; drawn(c.bound, what, area);
+    if (what & 1 && (*c.s)(0x200) >> 16 == 1 && (*c.s)(0x204) >> 16 == 1) {      // a target of one pixel: see glance. With target B alone the first output goes there
+        const auto& r = c.range[(*c.s)(0x220) == 2 ? 1 : 0]; if (r.space == LOCAL && std::find(c.pixels.begin(), c.pixels.end(), r.begin) == c.pixels.end()) c.pixels.push_back(r.begin); }
+    for (auto& r : c.range) if (r.space == MAIN && r.end > r.begin) to_cpu(c, r.begin, r.end - r.begin);
     for (u32 m = c.unit_bound & ~c.unit_apart; m; m &= m - 1) { const u32 i = (u32)std::countr_zero(m); const Unit& u = c.unit[i]; bool apart = true; if (u.on) for (auto& r : c.range) if (u.info.space == r.space && u.info.offset < r.end && r.begin < u.info.offset + u.info.bytes) { apart = false; c.unit_bound &= ~(1u << i); } if (apart) c.unit_apart |= 1u << i; }      // it reads what it draws on: the next draw must see what this one did
 }
 static void changed_outside(Chip& c) { c.dirty |= TARGETS; c.unit_bound = 0; }          // memory or images may have changed: ask surfaces.cpp again about everything
@@ -618,7 +621,7 @@ void chip_method(State& s, u32 method, u32 value) {
 void chip_tell(u32 method) { kind_of[method >> 2] |= TOLD; }
 void chip_waited(State&) { if (!chip) return; memory_may_have_changed(); changed_outside(*chip); }
 void chip_before_label(State& s, bool counts) {
-    if (!chip) return; Chip& c = *chip; if (!c.words.empty()) inline_pixels(c, s); if (c.to_cpu.empty() || counts) { reads_done(); return; } end_query(c); render_end();
+    if (!chip) return; Chip& c = *chip; if (!c.words.empty()) inline_pixels(c, s); glances_arrive(); if (!counts && !c.pixels.empty()) { end_query(c); render_end(); std::erase_if(c.pixels, [](u32 at) { return glance(at); }); c.recorded = true; changed_outside(c); } if (c.to_cpu.empty() || counts) { reads_done(); return; } end_query(c); render_end();
     for (auto r : c.to_cpu) { write_back(MAIN, r.offset, r.bytes); chip_stats.written_back += r.bytes; changed_by_cpu(MAIN, r.offset, r.bytes); } reads_done(); c.to_cpu.clear(); chip_stats.syncs++; changed_outside(c);   // from here on that memory belongs to the CPU
 }
 static u64 pixels_of(const Report& r) { float a = r.pixels; return r.value && a > 0 ? std::max<u64>(1, (u64)(r.value / a)) : 0; }
