@@ -1,5 +1,6 @@
 [
     ('gcm', 'flip_unsaid = true; }', 'flip_status = 0; }', 'fliptail'),
-    ('gcm', '{ since = micros(); say_flipped(); }', 'since = micros();', 'fliptail'),
+    ('gcm', '{ say_flipped(); answer_reports(); since', '{ answer_reports(); since', 'fliptail'),
     ('gcm', 'get = to; say_flipped(); }', 'get = to; }', 'fliptail'),
+    ('gcm', 'if (ahead) ahead--; say_flipped(); }', 'if (ahead) ahead--; }', 'fliptail'),
 ]

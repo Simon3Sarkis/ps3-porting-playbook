@@ -1,5 +1,10 @@
 # What changed in the kit
 
+## 27 December 2026: the jump behind a flip, for games that count finished pictures themselves
+- **The jump right behind a flip is read before the flip waits for the screen** (`jump_behind`, gcm.cpp). On the console the chip is past both at once; here the flip can stand for a whole picture. A game with a label of its own before the flip takes that label as the end of the picture and writes the next one over the same place, so what the reader found there afterwards was the middle of a new command. It froze after 96 pictures (every buffer waited for a label that no longer came) or stopped with "graphics command FFFFFFFF is not one". Test `labelflip`. Rule: whatever the reader still needs behind a command that waits has to be read before the wait.
+- Only a jump that stands right behind the flip is covered. A game that puts other commands between them and does not wait for the flip would still be read too late.
+- **`fliptail` had gone blind**: its slow command EB00 has its function run on a thread of its own by now and no longer held the reader up, and one of its planted mistakes no longer fitted the code. It now holds the reader itself (`game.marked`) and notices all of them again.
+
 ## 26 December 2026, late evening: buttons, triggers and menus, found by the person the port is for's hands
 - **`pc::key_name` knows the buttons of a controller.** The page "Controller buttons" asks it for the name of what was pressed; it had names for keys only, so every button was "none was pressed". For every game whose menu passes `pc::key_name` on. Test: `menu_book_test`, with the real table. A game's `capture(false)` should call `pads_let_go()`, or the button that was the answer works in the menu too.
 - **`TMX_PLUG="26:start,40:r2/0.3"`**: a pretended DualSense that is plugged in. `TMX_PRESS` puts its presses in behind the input layer; this one goes the whole way: SDL, the player's own buttons, the question for a new one. What comes back to the triggers stands in the log. `r2=35/2` pulls the trigger 35 % of its way, `p2=` is a second controller.
