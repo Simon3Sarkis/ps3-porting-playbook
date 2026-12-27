@@ -17,6 +17,11 @@ static Kind kind_of(SDL_Gamepad* p) {
     case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO: return SWITCH_PRO; case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR: return JOYCON_PAIR; case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT: return JOYCON_LEFT; case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT: return JOYCON_RIGHT; default: return OTHER_PAD;
     }
 }
+// A run in a hidden window has no player. A controller that somebody holds on this PC belongs to what they are playing, not to an automatic run: without this its buttons reached the game in the test, and the test could shake it.
+// What the run plugs in itself (pretend, TMX_PLUG) counts. TMX_REAL_CONTROLLERS=1: real ones too, for a test of one
+bool (*is_pretended)(uint32_t) = [](uint32_t id) { return SDL_IsJoystickVirtual(id); };
+static bool nobody_plays() { return GetEnvironmentVariableA("TMX_HIDDEN_WINDOW", nullptr, 0) && !GetEnvironmentVariableA("TMX_REAL_CONTROLLERS", nullptr, 0); }
+static bool somebody_elses(SDL_JoystickID id) { return nobody_plays() && !is_pretended(id); }
 static void arrive(SDL_JoystickID id) {
     if (over) return;                                                  // to open one sends it something
     for (auto& o : open_pads) if (o.pad && o.id == id) return; int k = 0; while (k < SLOTS && open_pads[k].pad) k++; if (k == SLOTS) { say("controls: more than %d controllers, \"%s\" is left out", SLOTS, SDL_GetGamepadNameForID(id)); return; }
@@ -51,7 +56,7 @@ static void teach_step(double t) {
     if (over && !school.begun) return;
     bool on, skip; { Lock l; on = lesson.on; skip = lesson_skips; lesson_skips = false; } if (!on) { if (school.begun) { for (auto& o : school.all) SDL_CloseJoystick(o.j); school = {}; } return; }
     if (!school.begun) { school.begun = true; school.at = -1; }
-    int n = 0; if (SDL_JoystickID* ids = SDL_GetJoysticks(&n)) { for (int i = 0; i < n; i++) if (std::none_of(school.all.begin(), school.all.end(), [&](auto& o) { return o.id == ids[i]; })) if (SDL_Joystick* j = SDL_OpenJoystick(ids[i])) school.all.push_back({ ids[i], j, raw_state(j) }); SDL_free(ids); }
+    int n = 0; if (SDL_JoystickID* ids = SDL_GetJoysticks(&n)) { for (int i = 0; i < n; i++) if (!somebody_elses(ids[i]) && std::none_of(school.all.begin(), school.all.end(), [&](auto& o) { return o.id == ids[i]; })) if (SDL_Joystick* j = SDL_OpenJoystick(ids[i])) school.all.push_back({ ids[i], j, raw_state(j) }); SDL_free(ids); }
     if (school.at < 0) { for (size_t i = 0; i < school.all.size(); i++) if (Lesson::any(school.all[i].rest, raw_state(school.all[i].j))) { school.at = (int)i; const char* c = SDL_GetJoystickName(school.all[i].j); school.work = {}; school.work.begin(school.all[i].rest, t); Lock l; lesson.found = true; lesson.name = c ? c : "?"; lesson.asks = Lesson::ASKS; break; } return; }
     auto& o = school.all[(size_t)school.at]; if (!SDL_JoystickConnected(o.j)) { Lock l; lesson.on = false; lesson.done = true; lesson.answers = 0; return; } if (skip) school.work.skip(t); else school.work.look(raw_state(o.j), t); if (!school.work.over()) { Lock l; lesson.ask = school.work.asks(); return; }
     int answers = school.work.answers(); if (answers >= 4) { char guid[40]; SDL_GUIDToString(SDL_GetJoystickGUIDForID(o.id), guid, sizeof guid); const char* c = SDL_GetJoystickName(o.j); std::string line = school.work.line(guid, c ? c : ""); if (SDL_SetGamepadMapping(o.id, line.c_str())) { say("controls: \"%s\" was taught, %d answers: %s", c ? c : "?", answers, line.c_str()); keep_mapping(line); } else { say("controls: this cannot be a mapping (%s): %s", SDL_GetError(), line.c_str()); answers = 0; } } else answers = 0;
@@ -186,6 +191,8 @@ static DWORD WINAPI run(void*) {
         for (std::wstring p : { L"SYSTEM\\CurrentControlSet\\Services\\", L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\WUDF\\Services\\" }) if (HKEY k; !RegOpenKeyExW(HKEY_LOCAL_MACHINE, (p + n).c_str(), 0, KEY_READ, &k)) { RegCloseKey(k); return true; }
 #endif
         (void)n; return false; }; const bool sony = ps3 == 1 || (ps3 == 2 && (installed(L"sixaxis") || !installed(L"dshidmini"))); double begin = now();
+    static const char* const kReal[] = { SDL_HINT_JOYSTICK_HIDAPI, SDL_HINT_JOYSTICK_HIDAPI_PS3, SDL_HINT_JOYSTICK_HIDAPI_PS3_SIXAXIS_DRIVER, SDL_HINT_XINPUT_ENABLED, SDL_HINT_JOYSTICK_RAWINPUT, SDL_HINT_JOYSTICK_DIRECTINPUT, SDL_HINT_JOYSTICK_WGI, SDL_HINT_JOYSTICK_GAMEINPUT };      // the ways to a real controller on Windows. The two for the DualShock 3 do not ask the general HIDAPI one
+    static bool shut; if (nobody_plays()) { for (auto h : kReal) SDL_SetHintWithPriority(h, "0", SDL_HINT_OVERRIDE); shut = true; say("controls: a hidden run, so the controllers of this PC are left alone"); } else if (shut) { for (auto h : kReal) SDL_ResetHint(h); shut = false; }
     SDL_SetHintWithPriority(SDL_HINT_TIMER_RESOLUTION, "0", SDL_HINT_OVERRIDE); SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1"); SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1"); SDL_SetHint(sony ? SDL_HINT_JOYSTICK_HIDAPI_PS3_SIXAXIS_DRIVER : SDL_HINT_JOYSTICK_HIDAPI_PS3, "1");
     sdl = SDL_InitSubSystem(SDL_INIT_GAMEPAD); if (!sdl) say("controls: SDL does not start (%s), only keyboard and mouse", SDL_GetError());
     else { wchar_t p[MAX_PATH]; DWORD n = GetModuleFileNameW(nullptr, p, MAX_PATH); while (n && p[n - 1] != '\\') n--; std::wstring f(p, n); f += L"gamecontrollerdb.txt"; if (const wchar_t* x = _wgetenv(L"TMX_CONTROLLERS")) f = x; char u[MAX_PATH * 3]; WideCharToMultiByte(CP_UTF8, 0, f.c_str(), -1, u, sizeof u, nullptr, nullptr); int m = GetFileAttributesW(f.c_str()) == INVALID_FILE_ATTRIBUTES ? -1 : SDL_AddGamepadMappingsFromFile(u); if (std::string own = own_file(); !own.empty()) if (int k = SDL_AddGamepadMappingsFromFile(own.c_str()); k > 0) say("controls: %d of this player's own", k);
@@ -197,7 +204,7 @@ static DWORD WINAPI run(void*) {
         if (listening) { raw_read(); MSG m; while (PeekMessageW(&m, w, 0, 0, PM_REMOVE)) DispatchMessageW(&m); lost_releases(t); }
         { static uint32_t told; uint32_t is; { Lock l; is = lost_now; } if (uint32_t news = is ^ told) { told = is; if (host.lost) for (uint32_t p = 0; p < PORTS; p++) if (news >> p & 1) host.lost(p, is >> p & 1); } }
         if (sdl) {
-            players_are(host.players ? host.players() : 0); SDL_Event e; while (SDL_PollEvent(&e)) { if (e.type == SDL_EVENT_GAMEPAD_ADDED) arrive(e.gdevice.which); else if (e.type == SDL_EVENT_GAMEPAD_REMOVED) leave(e.gdevice.which); else if (e.type == SDL_EVENT_JOYSTICK_ADDED) unknown(e.jdevice.which); }
+            players_are(host.players ? host.players() : 0); SDL_Event e; while (SDL_PollEvent(&e)) { if (e.type == SDL_EVENT_GAMEPAD_ADDED) { if (!somebody_elses(e.gdevice.which)) arrive(e.gdevice.which); } else if (e.type == SDL_EVENT_GAMEPAD_REMOVED) leave(e.gdevice.which); else if (e.type == SDL_EVENT_JOYSTICK_ADDED && !somebody_elses(e.jdevice.which)) unknown(e.jdevice.which); }
             teach_step(now()); if (silence.exchange(false)) { last_word(closing); SetEvent(silent); } t = now(); haptic_line(); for (int k = 0; k < SLOTS; k++) if (open_pads[k].pad) { take(k, t); haptic(k, t); give(k, t); feel(k, t); } look_for_doubles(t);
         } else if (silence.exchange(false)) SetEvent(silent);
         bool any = false; for (auto& o : open_pads) any |= o.pad != nullptr; { Lock l; any |= lesson.on; } int wait = any || listening ? poll : 100; HANDLE h[2] = { wake, timer }; LARGE_INTEGER due; due.QuadPart = -10000ll * wait; if (timer && SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE)) WaitForMultipleObjects(2, h, FALSE, 200); else WaitForSingleObject(wake, (DWORD)wait);

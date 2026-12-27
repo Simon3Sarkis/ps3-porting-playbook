@@ -50,6 +50,7 @@ void used(int slot, double t);                                        // slot -1
 void give_ports();                                                    // after a controller came or went (with the lock held)
 void leaves(int slot);                                                // this one is about to go (with the lock held)
 bool devices_start(); void devices_stop(); void devices_wake();
+extern bool (*is_pretended)(uint32_t id);                                // is this controller made up by a test? (input_devices.cpp) For tests
 void lost_releases(double t); extern bool (*windows_says)(int code);     // a key whose release never came (input_devices.cpp); windows_says: is it down? For tests       // the thread that owns SDL and the raw keyboard and mouse
 Pictures pictures_of(Kind);
 int stick_byte(float x);                                              // -1..1 as the game understands it -> 0..255, the opposite of the game's own dead zone

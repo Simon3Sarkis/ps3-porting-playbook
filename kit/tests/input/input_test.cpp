@@ -4,7 +4,7 @@
 #include "input_haptics.h"
 #include "input_leader.h"
 #include "input_teach.h"
-namespace tmx::input { void lost_releases(double t); extern bool (*windows_says)(int code); }      // input_devices.cpp
+namespace tmx::input { void lost_releases(double t); extern bool (*windows_says)(int code); extern bool (*is_pretended)(uint32_t id); }      // input_devices.cpp
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -17,6 +17,7 @@ namespace tmx::input { void lost_releases(double t); extern bool (*windows_says)
 #include <vector>
 #define NOMINMAX
 #include <windows.h>
+#include <SDL3/SDL_hints.h>
 using namespace tmx::input;
 static int bad; static const char* running;
 #define CHECK(x) do { if (!(x)) { printf("%s:%d: %s\n", running, __LINE__, #x); bad++; } } while (0)
@@ -395,7 +396,20 @@ static void cost() {
     auto t = [](FILETIME v) { return (double)((uint64_t)v.dwHighDateTime << 32 | v.dwLowDateTime) / 1e7; }; double cpu = (t(k1) + t(u1) - t(k0) - t(u0)) / 4 * 100; printf("  one look of the game: %.2f us; the thread with two pretended controllers: %.2f %% of one core\n", us, cpu); CHECK(us < 20); CHECK(cpu < 5); unplug(a); unplug(b);
 }
 static void again() { for (int i = 0; i < 3; i++) { uint32_t id = plug(DUALSHOCK_4); rumble(0, 1, 255); soon([&] { return pretend_feedback(id).low > 0; }); stop(); CHECK(connected() == 1); CHECK(pretend_feedback(id).low == 0); pretend_gone(id); CHECK(start()); } }
+static void hidden() {  // a run in a hidden window leaves the controllers of this PC alone, but not what it plugs in itself
+    auto was = is_pretended; auto env = [](const char* n, const char* v) { SetEnvironmentVariableA(n, v); }; const Kind kTwo[] = { XBOX_360, OTHER_PAD };      // OTHER_PAD: one that nothing knows comes another way in
+    static const char* const kWays[] = { SDL_HINT_JOYSTICK_HIDAPI, SDL_HINT_JOYSTICK_HIDAPI_PS3, SDL_HINT_JOYSTICK_HIDAPI_PS3_SIXAXIS_DRIVER, SDL_HINT_XINPUT_ENABLED, SDL_HINT_JOYSTICK_RAWINPUT, SDL_HINT_JOYSTICK_DIRECTINPUT, SDL_HINT_JOYSTICK_WGI, SDL_HINT_JOYSTICK_GAMEINPUT };
+    auto open_ways = [&] { int n = 0; for (auto h : kWays) n += SDL_GetHintBoolean(h, true); return n; }; auto dualshock_3 = [] { return SDL_GetHintBoolean(SDL_HINT_JOYSTICK_HIDAPI_PS3, false) || SDL_GetHintBoolean(SDL_HINT_JOYSTICK_HIDAPI_PS3_SIXAXIS_DRIVER, false); };
+    static std::string told; auto say_was = host.say; host.say = [](const char* s) { told += s; };
+    stop(); for (auto h : kWays) SDL_SetHintWithPriority(h, "1", SDL_HINT_OVERRIDE);      // build_test.py shuts most of them for the whole program. Open, so that it shows who shuts them
+    env("TMX_HIDDEN_WINDOW", "1"); CHECK(start()); Sleep(300); CHECK(!open_ways());
+    is_pretended = [](uint32_t) { return false; }; for (Kind k : kTwo) { told.clear(); uint32_t id = pretend(k, "Somebody's", 0x1234, 0x5680); CHECK(id); pretend_button(id, PAD_CODE, 255); for (int i = 0; i < 60; i++) { Sleep(5); CHECK(port_of(id) == -9); CHECK(resting(pad())); } rumble(0, 1, 255); Sleep(50); CHECK(pretend_feedback(id).count == 0); rumble(0, 0, 0);
+        pretend_button(id, PAD_CODE, 0); teach(true); Sleep(150); pretend_button(id, PAD_CODE, 255); Sleep(300); CHECK(!teaching().found); teach(false); Sleep(150); CHECK(told.find("Somebody") == told.npos); pretend_gone(id); }
+    is_pretended = was; for (Kind k : kTwo) { uint32_t id = pretend(k); CHECK(id); CHECK(soon([&] { return port_of(id) != -9; })); CHECK(connected() == 1); unplug(id); }
+    stop(); env("TMX_REAL_CONTROLLERS", "1"); CHECK(start()); Sleep(300); CHECK(dualshock_3()); is_pretended = [](uint32_t) { return false; }; { uint32_t id = pretend(XBOX_360); CHECK(soon([&] { return port_of(id) != -9; })); unplug(id); } env("TMX_REAL_CONTROLLERS", nullptr);
+    stop(); env("TMX_HIDDEN_WINDOW", nullptr); CHECK(start()); Sleep(300); CHECK(dualshock_3()); { uint32_t id = pretend(XBOX_360); CHECK(soon([&] { return port_of(id) != -9; })); unplug(id); } is_pretended = was; host.say = say_was; stop(); CHECK(start());
+}
 int main(int n, char** a) {
-    setvbuf(stdout, nullptr, _IONBF, 0); static const struct { const char* name; void (*f)(); } tests[] = { { "older", older }, { "kinds", kinds }, { "adaptive", adaptive }, { "the_end", the_end }, { "pressure", pressure }, { "plain", plain }, { "feedback", feedback }, { "fine", fine }, { "players", players }, { "lost", lost }, { "held", held }, { "prompts", prompts }, { "quick", quick }, { "hands", hands_ }, { "letgo", letgo }, { "which", which }, { "actions", actions }, { "steering", steering }, { "turbo", turbo }, { "mouse", mouse }, { "aim", aim }, { "own", own_keys_of_a_game }, { "motion", motion }, { "binding", binding }, { "pointer", pointer }, { "two", two }, { "twin", twin }, { "taught", taught }, { "waits", waits }, { "goes_on", goes_on }, { "family", family }, { "by_itself", by_itself }, { "cost", cost }, { "again", again } };
+    setvbuf(stdout, nullptr, _IONBF, 0); static const struct { const char* name; void (*f)(); } tests[] = { { "older", older }, { "kinds", kinds }, { "adaptive", adaptive }, { "the_end", the_end }, { "pressure", pressure }, { "plain", plain }, { "feedback", feedback }, { "fine", fine }, { "players", players }, { "lost", lost }, { "held", held }, { "prompts", prompts }, { "quick", quick }, { "hands", hands_ }, { "letgo", letgo }, { "which", which }, { "actions", actions }, { "steering", steering }, { "turbo", turbo }, { "mouse", mouse }, { "aim", aim }, { "own", own_keys_of_a_game }, { "hidden", hidden }, { "motion", motion }, { "binding", binding }, { "pointer", pointer }, { "two", two }, { "twin", twin }, { "taught", taught }, { "waits", waits }, { "goes_on", goes_on }, { "family", family }, { "by_itself", by_itself }, { "cost", cost }, { "again", again } };
     int all = 0; for (auto& t : tests) { bool want = n < 2; for (int i = 1; i < n; i++) want |= !strcmp(a[i], t.name); if (!want) continue; running = t.name; begin(); int was = bad; t.f(); printf("%-10s %s\n", t.name, bad == was ? "good" : "BAD"); all++; } stop(); printf("%d tests, %d mistakes\n", all, bad); return bad ? 1 : 0;
 }

@@ -8,6 +8,7 @@ O = Path(os.environ.get('TMX_TEST_OUT', R / 'build/tests/input')); O.mkdir(paren
 SDL = Path(os.environ.get('TMX_SDL') or next((p for p in GIVEN if (p / 'SDL3-static.lib').exists()), GIVEN[0])); known = [p for p in [p / 'gamecontrollerdb.txt' for p in GIVEN] + [R / 'build/runtime/gamecontrollerdb.txt'] if p.exists()]
 if known: os.environ.setdefault('TMX_MAPPINGS', str(known[0]))
 os.environ.update({k: '0' for k in ('SDL_JOYSTICK_HIDAPI', 'SDL_XINPUT_ENABLED', 'SDL_JOYSTICK_RAWINPUT', 'SDL_JOYSTICK_DIRECTINPUT', 'SDL_JOYSTICK_WGI', 'SDL_JOYSTICK_GAMEINPUT')})      # a real controller that is plugged in would take a place
+os.environ.pop('TMX_HIDDEN_WINDOW', None)      # the pretended controllers of the older tests stand for real ones
 CL = where.CLANG_CL
 FLAGS = '-nologo -std:c++20 -O2 -Z7 -EHsc -W4 -arch:AVX2 -clang:-ffp-contract=off -clang:-frounding-math -D_CRT_SECURE_NO_WARNINGS -Wno-unused-function -Wno-missing-field-initializers -Wno-unused-label'.split(); LIBS = 'user32 gdi32 shell32 winmm imm32 setupapi version ole32 oleaut32 advapi32 cfgmgr32'.split()
 PARTS = {'input': ['input', 'input_options', 'input_devices', 'input_haptics'], 'buttons': ['input', 'input_options', 'input_devices', 'input_haptics', 'button_pictures', 'game_file']}; what = sys.argv[1]

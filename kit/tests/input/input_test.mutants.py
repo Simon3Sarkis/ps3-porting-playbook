@@ -144,4 +144,8 @@
     ('input_devices.cpp', 'if (!agreed[c]) continue;', '', 'by_itself'), ('input_devices.cpp', 'else if (t - up_since[c] > 0.1)', 'else if (false)', 'by_itself'), ('input_devices.cpp', 'else if (t - up_since[c] > 0.1)', 'else if (t - up_since[c] > 0.01)', 'by_itself'),
     ('input_devices.cpp', 'if (v[i] || t - o.came_at > 0.1) o.let_go[i] = true; }', 'o.let_go[i] = true; } else if (false) {}', 'by_itself'),
     ('input.cpp', 'config.mouse_menu && !menus_point &&', 'config.mouse_menu &&', 'by_itself'), ('input.cpp', 'std::exp((me.menu_at - t) / 0.2)', '1', 'by_itself'), 
+    # a hidden run and the controllers of this PC (27 December 2026)
+    ('input_devices.cpp', 'return nobody_plays() && !is_pretended(id);', 'return (void)id, false;', 'hidden'), ('input_devices.cpp', 'return nobody_plays() && !is_pretended(id);', 'return (void)id, nobody_plays();', 'hidden'), ('input_devices.cpp', 'return nobody_plays() && !is_pretended(id);', 'return !is_pretended(id);', 'hidden'),
+    ('input_devices.cpp', '{ if (!somebody_elses(e.gdevice.which)) arrive(e.gdevice.which); }', 'arrive(e.gdevice.which);', 'hidden'), ('input_devices.cpp', ' && !somebody_elses(e.jdevice.which)) unknown', ') unknown', 'hidden'), ('input_devices.cpp', '!somebody_elses(ids[i]) && ', '', 'hidden'),
+    ('input_devices.cpp', '&& !GetEnvironmentVariableA("TMX_REAL_CONTROLLERS", nullptr, 0)', '', 'hidden'), ('input_devices.cpp', 'SDL_SetHintWithPriority(h, "0", SDL_HINT_OVERRIDE); shut', '(void)h; shut', 'hidden'), ('input_devices.cpp', 'SDL_HINT_JOYSTICK_HIDAPI_PS3_SIXAXIS_DRIVER, SDL_HINT_XINPUT', 'SDL_HINT_XINPUT', 'hidden'), ('input_devices.cpp', 'for (auto h : kReal) SDL_ResetHint(h);', '', 'hidden'),
 ]

@@ -1,5 +1,8 @@
 # What changed in the kit
 
+## 27 December 2026: a hidden run leaves the player's controllers alone
+- **With `TMX_HIDDEN_WINDOW` real controllers do not count.** A test of a new game ran hidden while somebody switched on a controller at the same PC: the buttons reached the game in the test, a menu opened and the player walked, and a game that shakes could have shaken it. Now SDL's drivers for them are off (Windows; the DualShock 3 has two of its own), and what still arrives is not taken, not even by the page that teaches a new controller. `TMX_PRESS` and `TMX_PLUG` work as before. **`TMX_REAL_CONTROLLERS=1`** lets them in, for a test of a real one. A run in a window that can be seen: as before. Test: `tests/input` ("hidden").
+
 ## 26 December 2026, late evening: buttons, triggers and menus, found by the person the port is for's hands
 - **`pc::key_name` knows the buttons of a controller.** The page "Controller buttons" asks it for the name of what was pressed; it had names for keys only, so every button was "none was pressed". For every game whose menu passes `pc::key_name` on. Test: `menu_book_test`, with the real table. A game's `capture(false)` should call `pads_let_go()`, or the button that was the answer works in the menu too.
 - **`TMX_PLUG="26:start,40:r2/0.3"`**: a pretended DualSense that is plugged in. `TMX_PRESS` puts its presses in behind the input layer; this one goes the whole way: SDL, the player's own buttons, the question for a new one. What comes back to the triggers stands in the log. `r2=35/2` pulls the trigger 35 % of its way, `p2=` is a second controller.
