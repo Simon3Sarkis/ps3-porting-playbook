@@ -76,3 +76,54 @@ static void made_movie(Ppu& c) {
     CHECK(!L(cellVdecClose, p.handle));
 }
 static Test t2("mademovie", made_movie);
+// Streams that a disc rarely has, and damaged ones, written here piece by piece. A picture is flat: grey 192, or taken from another picture without moving. Planes begin as 16, so what was not decoded shows
+static void head(Writer& w, u32 width, u32 height, bool whole = true) { w.start(0xB3); w.put(width & 4095, 12); w.put(height & 4095, 12); w.put(0x34, 8); w.put(1000, 18); w.put(1, 1); w.put(20, 10); w.put(0, 3); w.start(0xB5); w.put(0x148, 12); w.put(whole, 1); w.put(1, 2); w.put(width >> 12, 2); w.put(height >> 12, 2); w.put(0, 12); w.put(1, 1); w.put(0, 16); }
+static void group(Writer& w, bool closed) { w.start(0xB8); w.put(0, 25); w.put(closed, 1); w.put(0, 1); }
+static void picture(Writer& w, u32 type, u32 order, u32 structure = 3, u32 vbv = 0xFFFF) {
+    w.start(0); w.put(order, 10); w.put(type, 3); w.put(vbv, 16); if (type > 1) w.put(7, 4); if (type > 2) w.put(7, 4); w.put(0, 1); w.start(0xB5); w.put(8, 4); w.put(type > 1 ? 0x11 : 0xFF, 8); w.put(type > 2 ? 0x11 : 0xFF, 8); w.put(0, 2); w.put(structure, 2); w.put(structure == 3, 2); w.put(0, 5); w.put(structure == 3 ? 3 : 0, 2); w.put(0, 1);
+}
+static void slices(Writer& w, u32 columns, u32 rows, const char* first, const char* rest = nullptr) { for (u32 y = 0; y < rows; y++) { w.start((u8)(y + 1)); w.put(1, 5); w.put(0, 1); for (u32 x = 0; x < columns; x++) w.code(x && rest ? rest : first); } }
+static void grey(Writer& w, u32 columns, u32 rows) { slices(w, columns, rows, "11" "111110" "1000000" "10" "10010" "10010" "10010" "0010" "0010", "11" "10010" "10010" "10010" "10010" "0010" "0010"); }
+static const char *const FROM_BEFORE = "1" "0010" "11", *const FROM_BEHIND = "1" "010" "11", *const P_FROM_TOP = "1" "001" "01" "0" "11", *const B_FROM_TOP = "1" "010" "01" "0" "11";      // a B picture's, forward and backward; and of field pictures, from the top field
+namespace {
+struct Direct { mpeg2::Decoder d; std::vector<std::shared_ptr<mpeg2::Frame>> out; s64 n = 0; bool feed(const Writer& w) { return d.feed(w.b.data(), w.b.size(), n++, out); } size_t end() { d.drain(out); return out.size(); } bool flat(size_t i) { return i < out.size() && std::all_of(out[i]->plane[0].begin(), out[i]->plane[0].end(), [](u8 x) { return x == 192; }); } };
+}
+static void missing_references(Ppu&) {
+    { Direct t; Writer a, b, e; head(a, 32, 32, false); group(a, true); picture(a, 1, 0, 1); grey(a, 2, 1); CHECK(t.feed(a)); head(b, 64, 64, false); picture(b, 3, 0); slices(b, 4, 4, FROM_BEFORE); CHECK(!t.feed(b));      // one field, then another size and a B picture: there is nothing left to look at (it read from address 0)
+      picture(e, 1, 0); grey(e, 4, 4); CHECK(t.feed(e)); CHECK(t.end() == 2 && t.flat(1)); }
+    { Direct t; Writer a; head(a, 32, 32, false); group(a, true); picture(a, 1, 0, 1); grey(a, 2, 1); picture(a, 3, 0, 2); slices(a, 2, 1, B_FROM_TOP); t.feed(a); CHECK(t.end() == 2); }      // a B field is not the other half of an I field
+}
+static Test t3("filmrefs", missing_references);
+static void odd_sizes(Ppu&) {
+    { Direct t; Writer a, b; head(a, 16, 16); for (u32 chroma = 2; chroma; chroma--) { a.start(0xB5); a.put(0x148, 12); a.put(1, 1); a.put(chroma, 2); a.put(chroma == 1 ? 3 : 0, 2); a.put(0, 14); a.put(1, 1); a.put(0, 16); } picture(a, 1, 0); grey(a, 1, 1); CHECK(!t.feed(a)); CHECK(!t.end()); for (auto& f : t.out) CHECK(f->info.width <= f->stride[0]);      // it was called 12304 wide and had one macroblock
+      head(b, 16, 16); picture(b, 1, 0); grey(b, 1, 1); t.out.clear(); CHECK(t.feed(b)); CHECK(t.end() == 1 && t.flat(0)); }
+    { Direct t; Writer a, b; head(a, 16, 16); a.start(0xB5); a.put(0x148, 12); a.put(1, 1); a.put(2, 2); a.put(0, 16); a.put(1, 1); a.put(0, 16); picture(a, 1, 0); CHECK(!t.feed(a)); a = {}; a.start(0xB5); a.put(0x148, 12); a.put(1, 1); a.put(1, 2); a.put(0, 16); a.put(1, 1); a.put(0, 16); picture(a, 1, 0); CHECK(!t.feed(a)); CHECK(!t.end()); }      // colours of another kind: a good extension alone does not make up for it
+    static const u32 sizes[][2] = { { 1921, 1088 }, { 1920, 1089 }, { 6000, 32 }, { 32, 6000 } }; for (auto& s : sizes) { Direct t; Writer a; head(a, s[0], s[1]); for (u32 i = 0; i < 3; i++) picture(a, 1, i); CHECK(!t.feed(a)); CHECK(!t.end()); }
+    Direct t; Writer a; head(a, 1920, 1088); picture(a, 1, 0); grey(a, 120, 68); CHECK(t.feed(a)); CHECK(t.end() == 1 && t.flat(0) && t.out[0]->plane[0].size() == 1920 * 1088);
+}
+static Test t4("filmsizes", odd_sizes);
+static void leading_pictures(Ppu&) {                                   // I(1) B(0) P(2) at the very start: right in a closed group, whose B picture looks only behind itself; in an open one its reference is missing
+    for (bool closed : { true, false }) { Direct t; Writer a, b, e; head(a, 32, 32); group(a, closed); picture(a, 1, 1); grey(a, 2, 2); CHECK(t.feed(a)); picture(b, 3, 0); slices(b, 2, 2, FROM_BEHIND); CHECK(t.feed(b) == closed); picture(e, 2, 2); slices(e, 2, 2, "1" "001" "11"); CHECK(t.feed(e));
+        CHECK(t.end() == (closed ? 3u : 2u)); for (u32 i = 0; i < t.out.size(); i++) { CHECK(t.flat(i)); CHECK(t.out[i]->info.time_reference == i + !closed); } }
+}
+static Test t5("filmgroups", leading_pictures);
+static void open_film(Ppu& c, Show& p) { show = &p; p.out = library_memory.take(0x8000, 128); const u32 type = record({ 0, 0 }), need = mem(16), box = mem(4); CHECK(!L(cellVdecQueryAttr, type, need)); const u32 bytes = rd(need), room = library_memory.take(bytes, 128); CHECK(!L(cellVdecOpen, type, record({ room, bytes, 1000, 0x4000, 250, 4 }), record({ native_descriptor(on_message), 0 }), box)); p.handle = rd(box); }
+static void play(Ppu& c, Show& p, std::initializer_list<const Writer*> in) {      // one sequence, to its end
+    p.got.clear(); p.done = p.wrong = 0; const u32 ended = p.ended; u32 i = 0; CHECK(!L(cellVdecStartSeq, p.handle)); for (auto* w : in) { const u32 at = library_memory.take((u32)w->b.size(), 128); memcpy(g + at, w->b.data(), w->b.size()); const u32 u = record({ at, (u32)w->b.size(), 0, i, 0, i, 0, i, 0, 0 }); i++; while (L(cellVdecDecodeAu, p.handle, 0, u)) Sleep(1); }
+    CHECK(!L(cellVdecEndSeq, p.handle)); for (int k = 0; k < 1000 && p.ended == ended; k++) Sleep(5); CHECK(p.ended == ended + 1 && p.done == i);
+}
+static void two_fields(Ppu& c) {                                       // an I field and a P field that is taken from it, at the very start, in one access unit or in two; and a field that stays alone
+    Writer a, b, both; head(a, 32, 32, false); picture(a, 1, 0, 1, 111); grey(a, 2, 1); picture(b, 2, 0, 2, 222); slices(b, 2, 1, P_FROM_TOP); both = a; both.b.insert(both.b.end(), b.b.begin(), b.b.end()); { Direct t; CHECK(t.feed(both)); CHECK(t.end() == 1 && t.flat(0)); } { Direct t; CHECK(t.feed(a) && t.feed(b)); CHECK(t.end() == 1 && t.flat(0)); } { Direct t; Writer dark; head(dark, 32, 32, false); picture(dark, 1, 0); CHECK(t.feed(dark) && t.feed(both)); CHECK(t.end() == 2 && !t.flat(0) && t.flat(1)); }      // the last: the P field looks at its own frame, not at the picture before
+    for (u32 type : { 1, 3 }) for (bool code : { true, false }) { Direct t; Writer x, y, z; head(x, 32, 32, false); for (u32 i = 0; i < 2; i++) { picture(x, 1, i); grey(x, 2, 2); } picture(x, type, 2, 1); if (type == 1) grey(x, 2, 1); else slices(x, 2, 1, B_FROM_TOP); if (code) x.start(0xB7); CHECK(t.feed(x)); if (!code) CHECK(t.end() == 3);      // a field that stays alone before the end of the sequence: its frame is given out there, and the next field, of the other parity, is a picture of its own (it went into the old frame and was never shown)
+        picture(y, type, 0, 2); if (type == 1) grey(y, 2, 1); else slices(y, 2, 1, B_FROM_TOP); CHECK(t.feed(y)); picture(z, 1, 1); grey(z, 2, 2); CHECK(t.feed(z)); CHECK(t.end() == 5); CHECK(t.flat(4)); }
+    Show p; open_film(c, p); p.fetch = false; const u32 box = mem(4), format = record({ 3, 0, 0 }); for (int way = 0; way < 3; way++) { if (way == 0) play(c, p, { &both }); else if (way == 1) play(c, p, { &a, &b }); else play(c, p, { &a }); CHECK(!p.wrong); CHECK(!L(cellVdecGetPicItem, p.handle, box)); const u8* q = g + rd(rd(box) + 72);
+        const bool pair = way < 2; CHECK(q[18] == 1 && q[19] == (pair ? 2 : 0) && q[20] == 1 && q[21] == (pair ? 2 : 0)); CHECK(ld16(q + 34) == 111 && ld16(q + 36) == (pair ? 222 : 0)); CHECK(!L(cellVdecGetPicture, p.handle, format, 0)); CHECK(L(cellVdecGetPicItem, p.handle, box) == 0xFFFFFFFF80610104ull); }
+    CHECK(!L(cellVdecClose, p.handle));
+}
+static Test t6("filmfields", two_fields);
+static void grown_film(Ppu& c) {                                       // the game's buffer fits the first size. The last I or P picture comes out only at the end of the sequence, and one of another size must not come there either
+    Writer a, b, e; head(a, 32, 32); picture(a, 1, 0); grey(a, 2, 2); head(b, 128, 128); picture(b, 1, 0); grey(b, 8, 8); picture(e, 2, 1); slices(e, 8, 8, "1" "001" "11"); Show p; open_film(c, p); auto right = [&] { CHECK(p.got.size() == 1); for (auto& q : p.got) CHECK(q.user == 0 && q.width == 32 && q.height == 32); };
+    play(c, p, { &a, &b }); right(); CHECK(!p.wrong); play(c, p, { &a, &b, &e }); right(); CHECK(p.wrong == 1);      // the large picture came out with the third access unit, whose AUDONE says so
+    play(c, p, { &b }); CHECK(p.got.size() == 1 && p.got[0].width == 128 && !p.wrong); CHECK(!L(cellVdecClose, p.handle));      // a film of one picture: its size is the first one, also at the end
+}
+static Test t7("filmgrows", grown_film);

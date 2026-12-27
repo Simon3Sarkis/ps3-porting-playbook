@@ -81,7 +81,7 @@ struct Mpeg2Coder {                                                    // the sa
     mpeg2::Decoder d; s64 count = 0; std::map<s64, Unit> inside; u32 width = 0, height = 0;
     void take(std::vector<std::shared_ptr<mpeg2::Frame>>& frames, std::vector<Picture>& to) {
         for (auto& f : frames) {
-            auto u = inside.find(f->tag); if (u == inside.end()) continue; const u32 w = f->info.width, h = f->info.height, half = (w + 1) / 2, rows = (h + 1) / 2; Picture p{ u->second, w, h, false, {}, {}, f->info }; inside.erase(u); if (w != width || h != height) { width = w; height = h; log("movie: MPEG-2, %u x %u", w, h); }
+            auto u = inside.find(f->tag); if (u == inside.end() || f->info.width > f->stride[0] || f->info.height > f->lines[0]) continue; const u32 w = f->info.width, h = f->info.height, half = (w + 1) / 2, rows = (h + 1) / 2; Picture p{ u->second, w, h, false, {}, {}, f->info }; inside.erase(u); if (w != width || h != height) { width = w; height = h; log("movie: MPEG-2, %u x %u", w, h); }
             p.luma.resize((size_t)w * h); p.chroma.resize((size_t)half * 2 * rows); for (u32 y = 0; y < h; y++) memcpy(&p.luma[(size_t)y * w], &f->plane[0][(size_t)y * f->stride[0]], w);
             for (u32 y = 0; y < rows; y++) { u8* o = &p.chroma[(size_t)y * half * 2]; const u8 *a = &f->plane[1][(size_t)y * f->stride[1]], *b = &f->plane[2][(size_t)y * f->stride[2]]; for (u32 x = 0; x < half; x++) { o[x * 2] = a[x]; o[x * 2 + 1] = b[x]; } }
             to.push_back(std::move(p));
@@ -115,9 +115,9 @@ static void work(Thread& t, Decoder* v) {
         for (;;) {
             v->open(); while (v->orders.empty() && !v->closing) v->sleep("movie data"); if (v->closing) { v->close(); break; } Order o = std::move(v->orders.front()); v->orders.pop_front(); bool stale = o.sequence != v->sequence; v->close(); std::vector<Picture> made;
             if (o.kind == Order::START) { if (old) mpeg2.flush(); else avc.flush(); width = height = 0; v->open(); v->pictures.clear(); v->close(); continue; }
-            if (o.kind == Order::END) { if (old) mpeg2.drain(made); else avc.drain(made); } else { bool ok = stale || (old ? mpeg2.feed(o.data, o.unit, made) : avc.feed(o.data, o.unit, made));
-                for (auto& p : made) { if (!width && p.width <= 1920 && p.height <= 1088) { width = p.width; height = p.height; } if (p.width != width || p.height != height) ok = false; } std::erase_if(made, [&](auto& p) { return p.width != width || p.height != height; });   // the game made its buffer for the first size
-                if (!ok) log("movie: an access unit of %u bytes is damaged", o.unit.size); v->open(); v->waiting--; v->close(); tell(AUDONE, ok ? (u64)OK : VDEC_DAMAGED); }
+            bool ok = true; if (o.kind == Order::END) { if (old) mpeg2.drain(made); else avc.drain(made); } else ok = stale || (old ? mpeg2.feed(o.data, o.unit, made) : avc.feed(o.data, o.unit, made));
+            for (auto& p : made) { if (!width && p.width <= 1920 && p.height <= 1088) { width = p.width; height = p.height; } if (p.width != width || p.height != height) ok = false; } std::erase_if(made, [&](auto& p) { return p.width != width || p.height != height; });   // the game made its buffer for the first size. Also at the end of a sequence, where the MPEG-2 decoder gives out its last picture
+            if (o.kind == Order::END) { if (!ok) log("movie: a picture of another size at the end is left out"); } else { if (!ok) log("movie: an access unit of %u bytes is damaged", o.unit.size); v->open(); v->waiting--; v->close(); tell(AUDONE, ok ? (u64)OK : VDEC_DAMAGED); }
             for (auto& p : made) { v->open(); while (v->pictures.size() >= READY_PICTURES && !v->closing && v->sequence == o.sequence) v->sleep("room for a picture"); bool wanted = !v->closing && v->sequence == o.sequence; if (wanted) v->pictures.push_back(std::move(p)); v->close(); if (wanted) tell(PICOUT, OK); }
             if (o.kind == Order::END) { v->open(); v->state = Decoder::DORMANT; v->close(); tell(SEQDONE, OK); }
         }
@@ -155,7 +155,7 @@ LIB(cellVdecGetPicItem) {  // (handle, item**): the oldest picture not described
     st32(m + i, v->format); st32(m + i + 4, u.at); st32(m + i + 8, u.size); m[i + 12] = 1; st64(m + i + 16, u.pts); st64(m + i + 24, ~0ull); st64(m + i + 32, u.dts); st64(m + i + 40, ~0ull); st64(m + i + 48, u.user); st32(m + i + 72, a);   // one access unit per picture; no second time
     if (v->format == MPEG2) {
         const mpeg2::Info& q = p.mpeg2; st16(m + a, p.width); st16(m + a + 2, p.height); const u8 b[] = { q.aspect, q.rate, q.progressive_sequence, q.low_delay, q.video_format, q.colours, q.primaries, q.transfer, q.matrix }; memcpy(m + a + 4, b, sizeof b); st16(m + a + 14, q.time_reference);
-        const bool pair = q.structure != 3; m[a + 18] = q.type; m[a + 20] = q.structure; if (pair) { st16(m + a + 16, q.time_reference); m[a + 19] = q.type; m[a + 21] = 3 - q.structure; } m[a + 22] = q.top_first; m[a + 23] = q.repeat_first; m[a + 24] = q.progressive;
+        const bool pair = q.second_type != 0; m[a + 18] = q.type; m[a + 20] = q.structure; if (pair) { st16(m + a + 16, q.time_reference); m[a + 19] = q.second_type; st16(m + a + 36, q.second_vbv_delay); m[a + 21] = 3 - q.structure; } m[a + 22] = q.top_first; m[a + 23] = q.repeat_first; m[a + 24] = q.progressive;
         st32(m + a + 28, q.time_code); m[a + 32] = q.closed; m[a + 33] = q.broken; st16(m + a + 34, q.vbv_delay); st16(m + a + 38, p.width); st16(m + a + 40, p.height); st32(m + A(1), i); return OK;      // no centre offsets, no captions; which headers were there (at 68 and 72) is not told
     }
     st16(m + a, p.width); st16(m + a + 2, p.height); m[a + 4] = u.type; m[a + 6] = u.idr; st32(m + A(1), i); return OK;   // of the H.264 details only size and kind: the game reads none

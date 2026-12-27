@@ -93,8 +93,8 @@ struct Decoder::Inner {
     void matrix(Bits& b, u8* to) { for (int i = 0; i < 64; i++) to[kZigzag[i]] = (u8)b.get(8); }
     void give(const Ref& f) { if (f && out) out->push_back(f); }
     void begin_picture(int64_t tag) {
-        const bool pair = second && now && structure != 3 && now->info.structure != 3 && now->info.structure != structure; second = false;
-        if (pair) return;                                              // the other field of the same picture
+        const bool pair = second && now && structure != 3 && now->info.structure != 3 && now->info.structure != structure && now_is_reference == (pic.type != 3); second = false;
+        if (pair) { now->info.second_type = pic.type; now->info.second_vbv_delay = pic.vbv_delay; return; }      // the other field of the same picture; often a P after an I
         finish(); now = std::make_shared<Frame>(); now->tag = tag; for (int k = 0; k < 3; k++) { now->stride[k] = mbw * (k ? 8 : 16); now->lines[k] = mbh * (k ? 8 : 16); now->plane[k].assign((size_t)now->stride[k] * now->lines[k], k ? 128 : 16); }
         now->info = pic; now_is_reference = pic.type != 3; second = structure != 3;
         if (now_is_reference) { if (held) give(after); held = false; before = after; after = now; if (!before) before = now; }
@@ -191,7 +191,8 @@ struct Decoder::Inner {
     }
     static u32 my_(u32 row) { return row; }
     // ---- headers (6.2)
-    void size_changed() { const u32 w = seq.width + 15u >> 4, h = seq.progressive_sequence ? seq.height + 15u >> 4 : (seq.height + 31u >> 5) * 2; if (w != mbw || h != mbh) { if (mbw) { finish(); if (held) give(after); held = false; before = after = now = nullptr; } mbw = w; mbh = h; } }
+    void size_changed() { const u32 w = seq.width + 15u >> 4, h = seq.progressive_sequence ? seq.height + 15u >> 4 : (seq.height + 31u >> 5) * 2; if (w != mbw || h != mbh) { if (mbw) { finish(); if (held) give(after); held = false; before = after = now = nullptr; second = false; } mbw = w; mbh = h; } }
+    void no_sequence(bool& ok) { sequence = extended = picture = ok = false; }      // nothing counts until a new sequence header: another extension would make the size grow, and pictures went on with the old planes
     bool feed(const u8* d, size_t n, int64_t tag) {
         bool ok = true; size_t at = 0; auto next = [&](size_t from) { for (size_t i = from; i + 3 < n; i++) if (d[i + 2] > 1) i += 2; else if (!d[i] && !d[i + 1] && d[i + 2] == 1) return i; return n; };
         for (at = next(0); at < n;) {
@@ -200,18 +201,19 @@ struct Decoder::Inner {
                 seq.width = (uint16_t)b.get(12); seq.height = (uint16_t)b.get(12); seq.aspect = (u8)b.get(4); seq.rate = (u8)b.get(4); b.skip(18 + 1 + 10 + 1); memcpy(intra, kIntraMatrix, 64); memset(other, 16, 64); if (b.get(1)) matrix(b, intra); if (b.get(1)) matrix(b, other);
                 sequence = seq.width && seq.height; extended = false; picture = false;
             } else if (code == 0xB5) switch (b.get(4)) {
-                case 1: { b.skip(8); seq.progressive_sequence = b.get(1); if (b.get(2) != 1) { sequence = false; ok = false; break; } seq.width |= (uint16_t)(b.get(2) << 12); seq.height |= (uint16_t)(b.get(2) << 12); b.skip(12 + 1 + 8); seq.low_delay = b.get(1); if (sequence) { extended = true; size_changed(); } } break;
+                case 1: { b.skip(8); seq.progressive_sequence = b.get(1); if (b.get(2) != 1) { no_sequence(ok); break; } seq.width |= (uint16_t)(b.get(2) << 12); seq.height |= (uint16_t)(b.get(2) << 12); b.skip(12 + 1 + 8); seq.low_delay = b.get(1); if (seq.width > 1920 || seq.height > 1088) { no_sequence(ok); break; } /* video.cpp shows nothing larger, and a picture of the 14 bits each way would take 400 MB */ if (sequence) { extended = true; size_changed(); } } break;
                 case 2: seq.video_format = (u8)b.get(3); if ((seq.colours = b.get(1))) { seq.primaries = (u8)b.get(8); seq.transfer = (u8)b.get(8); seq.matrix = (u8)b.get(8); } break;
                 case 3: if (b.get(1)) matrix(b, intra); if (b.get(1)) matrix(b, other); break;
                 case 8: if (picture) {
                     for (auto& s : fcode) for (auto& t : s) t = b.get(4); dc_precision = b.get(2); structure = b.get(2); pic.top_first = b.get(1); one_way = b.get(1); hidden = b.get(1); uneven = b.get(1); table_one = b.get(1); alternate = b.get(1); pic.repeat_first = b.get(1); b.skip(1); pic.progressive = b.get(1); pic.structure = (u8)structure;
                     for (int s = 0; s < 2; s++) for (int t = 0; t < 2; t++) if (fcode[s][t] == 0 || fcode[s][t] > 9 && (s ? pic.type == 3 : pic.type != 1 || hidden)) { fcode[s][t] = 1; ok = false; } else if (fcode[s][t] > 9) fcode[s][t] = 1;
-                    const bool can = extended && structure && (pic.type == 1 || second && now_is_reference || (pic.type == 2 ? after != nullptr : before && after && before != after)); if (!can) { picture = false; ok = false; break; } begin_picture(tag);
+                    const bool can = extended && structure && (pic.type == 1 || (pic.type == 2 ? after != nullptr : before && after && (before != after || seq.closed)));      // B pictures at the head of a closed group look only at the picture behind them
+                    if (!can) { picture = false; ok = false; break; } begin_picture(tag);
                 } break;
             } else if (code == 0xB8) { seq.time_code = b.get(25); seq.closed = b.get(1); seq.broken = b.get(1); }
             else if (code == 0) { const Info s = seq; pic = s; pic.time_reference = (uint16_t)b.get(10); pic.type = (u8)b.get(3); pic.vbv_delay = (uint16_t)b.get(16); picture = extended && pic.type >= 1 && pic.type <= 3; structure = 3; if (!picture) ok = false; }
             else if (code >= 1 && code <= 0xAF) { if (!picture || !now) { ok = false; continue; } bad = false; slice(b, code - 1u); ok &= !bad; }
-            else if (code == 0xB7) { finish(); if (held) give(after); held = false; }
+            else if (code == 0xB7) { finish(); if (held) give(after); held = second = false; }      // a field that stayed alone waits for no other: the next one went into a frame that was already given out
         }
         if (now && !(second && structure != 3)) finish(); return ok;
     }
@@ -219,6 +221,6 @@ struct Decoder::Inner {
 Decoder::Decoder() : in(std::make_unique<Inner>()) {}
 Decoder::~Decoder() = default;
 bool Decoder::feed(const uint8_t* d, size_t n, int64_t tag, std::vector<std::shared_ptr<Frame>>& out) { in->out = &out; const bool ok = in->feed(d, n, tag); in->out = nullptr; return ok; }
-void Decoder::drain(std::vector<std::shared_ptr<Frame>>& out) { in->out = &out; in->finish(); if (in->held) in->give(in->after); in->held = false; in->out = nullptr; }
+void Decoder::drain(std::vector<std::shared_ptr<Frame>>& out) { in->out = &out; in->finish(); if (in->held) in->give(in->after); in->held = in->second = false; in->out = nullptr; }
 void Decoder::reset() { in = std::make_unique<Inner>(); }
 }
