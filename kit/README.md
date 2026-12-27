@@ -59,4 +59,4 @@ Each `[program NAME]` has its own code table, hooks, patches and SPU programs. T
     python ../kit/tests/ppu/device_test.py      (loads and stores that patches.txt marks with `device`; needs build/tools/ppu.exe)
     python ../kit/tests/ppu/row_test.py         (jumps into a row of stores; needs build/tools/ppu.exe)
     python tests/spu/module_test.py             (SPU programs with a header, and what the translator leaves out)
-    python ../kit/tests/ppu/run.py --strings
+    python ../kit/tests/ppu/run.py --strings    (instructions whose words the test makes itself, against the model; needs build/tools/ppu.exe)

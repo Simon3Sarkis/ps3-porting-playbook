@@ -174,7 +174,7 @@ TM_INLINE f64 fsqrt_(f64 x) { return _mm_cvtsd_f64(_mm_sqrt_sd(_mm_setzero_pd(),
 TM_INLINE f64 to_s32(f64 x, bool cut) {
     s32 i = cut ? _mm_cvttsd_si32(_mm_set_sd(x)) : _mm_cvtsd_si32(_mm_set_sd(x));
     if (i == INT32_MIN && x > 0) i = INT32_MAX;
-    return u2d(0xFFF8000000000000ull | (u32)i);
+    return u2d((u64)(s64)i);                                          // the architecture leaves the upper half open, but programs hand the result to fcfid as it is, and that reads all 64 bits: the sign goes on
 }
 TM_INLINE f64 to_s64(f64 x, bool cut) {
     s64 i = cut ? _mm_cvttsd_si64(_mm_set_sd(x)) : _mm_cvtsd_si64(_mm_set_sd(x));
@@ -316,7 +316,7 @@ TM_INLINE V vrefp(V b) { return vi(_mm_div_ps(_mm_set1_ps(1), vf(b))); }
 TM_INLINE V vrsqrtefp(V b) { return vi(_mm_div_ps(_mm_set1_ps(1), _mm_sqrt_ps(vf(b)))); }
 template <class F> TM_INLINE V each_float(V a, F f) { alignas(16) f32 x[4]; _mm_store_ps(x, vf(a)); for (f32& e : x) e = f(e); return vi(_mm_load_ps(x)); }
 TM_INLINE V vexptefp(V b) { return each_float(b, [](f32 x) { return ::exp2f(x); }); }
-TM_INLINE V vlogefp(V b) { return each_float(b, [](f32 x) { return ::log2f(x); }); }
+TM_INLINE V vlogefp(V b) { return each_float(b, [](f32 x) { return ::log2f(x < 0x1p-126f && x > -0x1p-126f ? 0.0f : x); }); }      // a denormal counts as 0 here, and log2f looks at the bits itself
 TM_INLINE __m128 scale(u32 n) { return _mm_set1_ps(u2f((127 + n) << 23)); }
 TM_INLINE __m128 unscale(u32 n) { return _mm_set1_ps(u2f((127 - n) << 23)); }
 TM_INLINE V vcfsx(V b, u32 n) { return vi(_mm_mul_ps(_mm_cvtepi32_ps(b), unscale(n))); }

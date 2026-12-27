@@ -39,6 +39,12 @@ MUTANTS = [
     ('g', '(tmx::s64)(tmx::s8)', '(tmx::u8)'), ('g', 'single(', '('), ('g', '~c.r[', 'c.r['), ('g', 'bias32', ''),
     ('h', 'return _mm_srav_epi32(', 'return _mm_srlv_epi32('),
     ('g', ' << 24;', ';'), ('g', ' >> 24);', ');'), ('g', 'c.r[0] = ld32(m + (tmx::u32)(e + 4))', 'c.r[1] = ld32(m + (tmx::u32)(e + 4))'),      # lswi, stswi
+    ('h', 'return u2d((u64)(s64)i);', 'return u2d(0xFFF8000000000000ull | (u32)i);'), ('h', 'x > -0x1p-126f ? 0.0f : x)', 'x > -0x1p-126f ? x : x)'),      # the words made in run.py: these are noticed with every game
+    ('h', 'm[ea] = b[15 - (ea & 15)]', 'm[ea] = b[ea & 15]'), ('h', 'b[7 - (ea >> 1 & 7)]', 'b[ea >> 1 & 7]'),
+    ('h', 'memcpy(m + ea, b, 16 - (ea & 15)); }', 'memcpy(m + ea, b, 15 - (ea & 15)); }'), ('h', 'memcpy(m + (ea & ~15u), b + 16 - n, n); }', 'memcpy(m + (ea & ~15u), b, n); }'),
+    ('h', '_mm_cvtsi32_si128(64 - n)', '_mm_cvtsi32_si128(63 - n)'), ('h', '_mm_cmpnge_ps(x, n)', '_mm_cmplt_ps(x, n)'), ('h', '_mm_min_epu16(b, k), _mm_min_epu16(a, k)', 'b, a'),
+    ('h', '_mm_mullo_epi32(_mm_and_si128(a, k), _mm_and_si128(b, k))', '_mm_mullo_epi32(_mm_and_si128(a, k), b)'), ('g', 'msum<tmx::u16', 'msum<tmx::s16'), ('g', '_mm_madd_epi16(', '_mm_mullo_epi16('),
+    ('g', '_mm_cvtepi8_epi16', '_mm_cvtepu8_epi16'), ('g', '_byteswap_uint64(ld64(', '(ld64('),
 ]
 
 def apply(n, header, generated):

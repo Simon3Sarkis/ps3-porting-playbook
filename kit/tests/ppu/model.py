@@ -26,17 +26,20 @@ def ilog2(v):  # floor of log2 of a positive fraction
     return e if Q(2) ** e <= v else e - 1
 
 def pack(x, eb, fb, flush=True):
-    """Nearest, ties to even; results below the normal range become zero when `flush`."""
+    """Nearest, ties to even; results below the normal range become zero when `flush`.
+
+    Whether a result lies below is asked after rounding to full precision, as the PC does it (see the head of ppu.h). Rounded as a denormal, with fewer
+    bits, 2^-126 - 2^-150 would become the smallest normal number; it is zero here."""
     top, bias = (1 << eb) - 1, (1 << (eb - 1)) - 1
     if x[0] == 'n': return top << fb | 1 << (fb - 1)
     if x[0] == 'i': return x[1] << (eb + fb) | top << fb
     if x[0] == 'z': return x[1] << (eb + fb)
     v, s = abs(x[1]), int(x[1] < 0)
-    e = max(ilog2(v), 1 - bias)
+    e = ilog2(v) if flush else max(ilog2(v), 1 - bias)
     m = v / Q(2) ** (e - fb); n = m.numerator // m.denominator; r = m - n
     if r > Q(1, 2) or (r == Q(1, 2) and n & 1): n += 1
     if n >> (fb + 1): n >>= 1; e += 1
-    if n < 1 << fb: return s << (eb + fb) | (0 if flush else n)
+    if n < 1 << fb or e < 1 - bias: return s << (eb + fb) | (0 if flush else n)
     return s << (eb + fb) | (top << fb if e > bias else (e + bias) << fb | n & ((1 << fb) - 1))
 
 D = lambda b: parse(b, 11, 52)
@@ -180,6 +183,8 @@ class Run:
         if update: self.out['r', ra] = ea & M64
         return True
 
+    def i_lhbrx(self, t, a, b): self.out['r', t] = int.from_bytes(self.load(self.ea(a, b), 2), 'little')
+    def i_ldbrx(self, t, a, b): self.out['r', t] = int.from_bytes(self.load(self.ea(a, b), 8), 'little')
     def i_lwbrx(self, t, a, b): self.out['r', t] = int.from_bytes(self.load(self.ea(a, b), 4), 'little')
     def i_stwbrx(self, t, a, b): self.store(self.ea(a, b), (self.r(t) & M32).to_bytes(4, 'little'))
     def string(self, a, n): n = n or 32; return (self.r(a) if a else 0) & M32, [min(4, n - k) for k in range(0, n, 4)]      # where, and how many bytes go to each register
@@ -198,7 +203,7 @@ class Run:
     def i_stdcx(self, t, a, b): self.cond(t, a, b, 8)
     def i_dcbz(self, a, b): self.load(self.ea(a, b) & ~127, 128); self.store(self.ea(a, b) & ~127, bytes(128))
     def i_dcbt(self, *a): pass
-    i_nop = i_sync = i_lwsync = i_isync = i_eieio = i_dcbt
+    i_dcbf = i_dcbst = i_nop = i_sync = i_lwsync = i_isync = i_eieio = i_dcbt
     def i_lvx(self, t, a, b): self.set_v(t, self.load(self.ea(a, b) & ~15, 16))
     i_lvxl = i_lvx
     def i_lvewx(self, t, a, b):  # only the addressed word is defined
@@ -208,6 +213,13 @@ class Run:
     def i_stvewx(self, t, a, b): ea = self.ea(a, b) & ~3; self.store(ea, self.v(t)[ea & 15:(ea & 15) + 4])
     def i_lvlx(self, t, a, b): ea = self.ea(a, b); n = 16 - (ea & 15); self.set_v(t, self.load(ea, n) + bytes(16 - n))
     def i_lvrx(self, t, a, b): ea = self.ea(a, b); n = ea & 15; self.set_v(t, bytes(16 - n) + (self.load(ea - n, n) if n else b''))
+    def i_lvehx(self, t, a, b): ea = self.ea(a, b) & ~1; self.near['lane', t] = (ea & 15, self.load(ea, 2))      # only the addressed half is defined
+    def i_stvebx(self, t, a, b): ea = self.ea(a, b); self.store(ea, self.v(t)[ea & 15:(ea & 15) + 1])
+    def i_stvehx(self, t, a, b): ea = self.ea(a, b) & ~1; self.store(ea, self.v(t)[ea & 15:(ea & 15) + 2])
+    def i_stvlx(self, t, a, b): ea = self.ea(a, b); n = 16 - (ea & 15); self.load(ea, n); self.store(ea, self.v(t)[:n])
+    def i_stvrx(self, t, a, b):
+        ea = self.ea(a, b); n = ea & 15
+        if n: self.load(ea - n, n); self.store(ea - n, self.v(t)[16 - n:])
     def i_lvsl(self, t, a, b): n = self.ea(a, b) & 15; self.set_v(t, bytes(range(n, n + 16)))
     def i_lvsr(self, t, a, b): n = self.ea(a, b) & 15; self.set_v(t, bytes(range(16 - n, 32 - n)))
 
@@ -298,6 +310,7 @@ class Run:
     def i_mfocrf(self, t, m): self.near['field', t] = 28 - 4 * (7 - m.bit_length() + 1), self.s['cr']  # the rest is undefined
     def i_mtocrf(self, m, s):
         k = sum(15 << 4 * i for i in range(8) if m >> i & 1); self.out['cr'] = self.s['cr'] & ~k | self.r(s) & k
+    i_mtcrf = i_mtocrf
     def i_mtcr(self, s): self.i_mtocrf(255, s)
     def i_mflr(self, t): self.out['r', t] = self.s['lr']
     def i_mfctr(self, t): self.out['r', t] = self.s['ctr']
@@ -324,7 +337,7 @@ class Run:
         x, y = self.f(a), self.f(b)
         if 'n' in (x[0], y[0]): self.cr_bits(f, 0, 0, 0, 1)
         else: self.cr_bits(f, less(x, y), less(y, x), same(x, y), 0)
-    def i_fctiwz(self, t, b, how='z'): self.near['low', t] = to_int(self.f(b), how, -1 << 31, (1 << 31) - 1, -1 << 31) & M32
+    def i_fctiwz(self, t, b, how='z'): self.out['f', t] = to_int(self.f(b), how, -1 << 31, (1 << 31) - 1, -1 << 31) & M64      # with its sign through the upper half: programs hand this to fcfid as it is
     def i_fctiw(self, t, b): self.i_fctiwz(t, b, 'n')
     def i_fctidz(self, t, b, how='z'): self.out['f', t] = to_int(self.f(b), how, -1 << 63, (1 << 63) - 1, -1 << 63) & M64
     def i_fctid(self, t, b): self.i_fctidz(t, b, 'n')
@@ -370,6 +383,33 @@ class Run:
     def i_vspltish(self, d, i): self.set_v(d, join([i] * 8, 2))
     def i_vspltisw(self, d, i): self.set_v(d, join([i] * 4, 4))
     def i_vpkuwum(self, d, a, b): self.set_v(d, join(lanes(self.v(a), 4) + lanes(self.v(b), 4), 2))
+    def pack2(self, d, a, b, get, n, lo, hi): self.set_v(d, join([clamp(x, lo, hi) for x in get(self.v(a), n) + get(self.v(b), n)], n // 2))
+    def i_vpkuhus(self, d, a, b): self.pack2(d, a, b, lanes, 2, 0, 255)
+    def i_vpkuwus(self, d, a, b): self.pack2(d, a, b, lanes, 4, 0, 65535)
+    def i_vpkshus(self, d, a, b): self.pack2(d, a, b, slanes, 2, 0, 255)
+    def i_vpkswss(self, d, a, b): self.pack2(d, a, b, slanes, 4, -1 << 15, (1 << 15) - 1)
+    def i_vupkhsb(self, d, b): self.set_v(d, join(slanes(self.v(b), 1)[:8], 2))
+    def i_vupklsb(self, d, b): self.set_v(d, join(slanes(self.v(b), 1)[8:], 2))
+    def i_vupkhsh(self, d, b): self.set_v(d, join(slanes(self.v(b), 2)[:4], 4))
+    def i_vupklsh(self, d, b): self.set_v(d, join(slanes(self.v(b), 2)[4:], 4))
+    def mulh(self, d, a, b, get, first): self.set_v(d, join([x * y for x, y in zip(get(self.v(a), 2)[first::2], get(self.v(b), 2)[first::2])], 4))
+    def i_vmulesh(self, d, a, b): self.mulh(d, a, b, slanes, 0)
+    def i_vmulosh(self, d, a, b): self.mulh(d, a, b, slanes, 1)
+    def i_vmulouh(self, d, a, b): self.mulh(d, a, b, lanes, 1)
+    def msum(self, d, a, b, c, get):      # two products of halves and the word of the third, the sum cut to 32 bits
+        x, y, z = get(self.v(a), 2), get(self.v(b), 2), lanes(self.v(c), 4); self.set_v(d, join([x[2 * i] * y[2 * i] + x[2 * i + 1] * y[2 * i + 1] + z[i] for i in range(4)], 4))
+    def i_vmsumuhm(self, *a): self.msum(*a, lanes)
+    def i_vmsumshm(self, *a): self.msum(*a, slanes)
+    def i_vsl(self, d, a, b):      # the whole vector by 0 to 7 bits; defined only when every byte of b says the same number
+        n = {x & 7 for x in self.v(b)}
+        if len(n) > 1: raise Skip
+        self.set_v(d, (int.from_bytes(self.v(a), 'big') << n.pop() & (1 << 128) - 1).to_bytes(16, 'big'))
+    def i_vcmpbfp(self, d, a, b):      # is a within -b .. b? The first bit of a lane: not a <= b, the second: not a >= -b; a NaN sets both
+        out = []
+        for x, y in zip(lanes(self.v(a), 4), lanes(self.v(b), 4)):
+            p, q = Fz(x), Fz(y); nan = 'n' in (p[0], q[0]); out.append((nan or less(q, p)) << 31 | (nan or less(p, neg(q))) << 30)
+        self.set_v(d, join(out, 4))
+        if self.rc: self.cr_bits(6, 0, 0, not any(out), 0)
     def i_vsumsws(self, d, a, b): self.set_v(d, join([0, 0, 0, clamp(sum(slanes(self.v(a), 4)) + slanes(self.v(b), 4)[3], -1 << 31, (1 << 31) - 1)], 4))
     def each_f(self, d, b, fn): self.set_v(d, join([to_f(fn(Fz(e))) for e in lanes(self.v(b), 4)], 4), True)
     def rnd(self, d, b, how):
@@ -396,6 +436,13 @@ class Run:
             y = 0.0 if x[0] == 'z' else float(x[1])
             return ('i', 0) if y >= 128 else ('z', 0) if y < -126 else ('f', Q(2.0 ** y))
         self.est(d, b, one, Q(1, 16))
+    def i_vlogefp(self, d, b):
+        def one(x):
+            if x[0] == 'z': return ('i', 1)
+            if x[0] == 'n' or sgn(x): return ('n',)
+            if x[0] == 'i': return x
+            y = math.log2(x[1].numerator) - math.log2(x[1].denominator); return ('f', Q(y)) if y else ('z', 0)
+        self.est(d, b, one, Q(1, 32))
 
 ARITH = {'add', 'sub', 'subf', 'subc', 'subfc', 'addc', 'adde', 'subfe', 'addze', 'subfze', 'addme', 'subfme', 'neg', 'mullw', 'mulld', 'mulhw', 'mulhwu', 'mulhd', 'mulhdu', 'divw', 'divwu', 'divd', 'divdu'}
 LOGIC = {'and': lambda a, b: a & b, 'andc': lambda a, b: a & ~b, 'or': lambda a, b: a | b, 'orc': lambda a, b: a | ~b, 'xor': lambda a, b: a ^ b, 'nor': lambda a, b: ~(a | b), 'nand': lambda a, b: ~(a & b), 'eqv': lambda a, b: ~(a ^ b)}

@@ -1,5 +1,13 @@
 # What changed in the kit
 
+## 27 December 2026: a number cut to 32 bits keeps its sign
+Every older game: **compile the PPU code again** (`ppu.h`). Nothing has to be translated again.
+- **`fctiw`, `fctiwz` extend the sign** through the upper half of the register (`to_s32`). The architecture leaves that half open, and it held FFF80000. But programs hand the result as it is, often within the next few instructions, to `fcfid`, which reads all 64 bits, and got a number near -2^51 instead of 3.
+- **`vlogefp` of a denormal** is minus infinity, as for 0: the vector unit reads a denormal as 0, and `log2f` did not.
+- **The model of the instructions (`tests/ppu/model.py`) was wrong at one edge**: 2^-126 - 2^-150 has 24 bits, stays below the smallest normal number and is zero here, on purpose (head of `ppu.h`). The model rounded it up to 2^-126, so `run.py` failed now and then, by the luck of its random numbers. The runtime did not change there.
+- **`run.py` knows more instructions**: `lhbrx`, `ldbrx`, `lvehx`, `stvebx`, `stvehx`, `stvlx`, `stvrx`, `dcbf`, `dcbst`, `mtcrf`, `vpkuhus`, `vpkuwus`, `vpkshus`, `vpkswss`, `vupkhsb`, `vupklsb`, `vupkhsh`, `vupklsh`, `vmulesh`, `vmulosh`, `vmulouh`, `vmsumuhm`, `vmsumshm`, `vsl`, `vcmpbfp`, `vlogefp`. A program with a `blrl` or a word of 0 in its census stopped the test before it began.
+- Words of all of these are made by the test itself, and a few cases have their results written down by hand (`fixed`): they run with every game, and with `run.py --strings` without one. 14 more planted mistakes in `mutate.py`.
+
 ## 26 December 2026, late evening: buttons, triggers and menus, found by the person the port is for's hands
 - **`pc::key_name` knows the buttons of a controller.** The page "Controller buttons" asks it for the name of what was pressed; it had names for keys only, so every button was "none was pressed". For every game whose menu passes `pc::key_name` on. Test: `menu_book_test`, with the real table. A game's `capture(false)` should call `pads_let_go()`, or the button that was the answer works in the menu too.
 - **`TMX_PLUG="26:start,40:r2/0.3"`**: a pretended DualSense that is plugged in. `TMX_PRESS` puts its presses in behind the input layer; this one goes the whole way: SDL, the player's own buttons, the question for a new one. What comes back to the triggers stands in the log. `r2=35/2` pulls the trigger 35 % of its way, `p2=` is a second controller.
