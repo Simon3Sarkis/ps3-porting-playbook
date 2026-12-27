@@ -11,10 +11,10 @@ def module(n, words=60): return sign(n) + W(lqa(3, 0x1C0), lqa(4, 0x1D0), *[0x40
 def job(version=b'13', magic=0xA5A5A5A5, info=True, n=9):
     b = sign(n) + W(*[0x40200000] * 4, magic, 0, 0, 0) + b'JOBCRT Ver' + version + W(0x140, 0x100, 0, 0, 1, 2, 3, 4, 5); b += bytes(0x100 - len(b)) + W(RETURN) + bytes(12)
     return b + (b'%SPURS JOB INFO%' + bytes(16) if info else bytes(32))
-def elf(name=b'made/up.elf', cut=False):
-    body = sign(5) + W(RETURN); note = bytes(20) + name + b'\0'; names = b'\0.note.spu_name\0'; at = 0x80; n = at + len(body); s = n + len(note); h = s + len(names) + 3 & ~3
-    b = b'\x7fELF\1\2\1' + bytes(9) + struct.pack('>HHIIIIIHHHHHH', 2, 23, 1, 0x3000, 0x34, h, 0, 0x34, 32, 1, 40, 3, 2) + W(1, at, 0x3000, 0x3000, len(body), len(body), 5, 16)
-    b += bytes(at - len(b)) + body + note + names; b += bytes(h - len(b)) + bytes(40) + W(1, 7, 0, 0, n, len(note), 0, 0, 1, 0) + W(0, 3, 0, 0, s, len(names), 0, 0, 1, 0)
+def elf(name=b'made/up.elf', cut=False, place=0x3000, symbols=()):      # symbols: (address, type)
+    body = sign(5) + W(RETURN); note = bytes(20) + name + b'\0'; names = b'\0.note.spu_name\0'; at = 0x80; n = at + len(body); s = n + len(note); y = s + len(names) + 3 & ~3; h = y + 16 * len(symbols)
+    b = b'\x7fELF\1\2\1' + bytes(9) + struct.pack('>HHIIIIIHHHHHH', 2, 23, 1, 0x3000, 0x34, h, 0, 0x34, 32, 1, 40, 3 + bool(symbols), 2) + W(1, at, place, place, len(body), len(body), 5, 16)
+    b += bytes(at - len(b)) + body + note + names; b += bytes(y - len(b)) + b''.join(W(0, a, 4) + bytes([0x10 | t, 0, 0, 1]) for a, t in symbols) + bytes(40) + W(1, 7, 0, 0, n, len(note), 0, 0, 1, 0) + W(0, 3, 0, 0, s, len(names), 0, 0, 1, 0) + (W(0, 2, 0, 0, y, 16 * len(symbols), 0, 0, 4, 16) if symbols else b'')
     return b[:28] + W(0x7FFFFF00) + b[32:0x60] if cut else b      # cut: its table lies outside of the file
 def program(things, pointers=(), note=False):
     """things: bytes, each on a boundary of 128 behind the PPU's code. pointers: which of them the data names. Returns the file and where each thing stands"""
@@ -42,6 +42,7 @@ whole = lambda b: len(b) + (-len(b) % 128)
 E, J, M = elf(), job(), module(1)
 run('nothing at all', [], [])
 run('no policy module', [E, J], [('elf', 0), ('job', 1)], sizes={0: len(E), 1: len(J)})
+j, at = run('pieces for any place', [elf(b'effect.pic', place=0x80, symbols=[(0x90, 2), (0x88, 1), (0x80, 2), (0x90, 2)]), elf(b'effect.pic.elf', place=0x80, symbols=[(0x80, 2)]), elf(b'effect.pic'), J], [('elf', 0), ('elf', 1), ('elf', 2), ('job', 3)]); say([bool(p.get('anywhere')) for p in j['programs']] == [True, False, False, False], '   only one that is named .pic and linked for the very beginning'); say([p.get('entries') for p in j['programs']] == [[0x80, 0x90], None, None, None], '   and the functions of its own table are its entries')
 run('one', [E, J, M], [('elf', 0), ('job', 1), ('policy', 2)], pointers=[2], note=True, sizes={2: whole(M)})
 run('one without a pointer, a signature inside', [E, M, sign(8) + W(0, 0, 0, 0)], [('elf', 0), ('policy', 1)], sizes={1: whole(M) + 128})
 run('three, only one behind the ELF file', [M, E, module(2, 90), module(3)], [('policy', 0), ('elf', 1), ('policy', 2), ('policy', 3)], pointers=[0, 2, 3], sizes={0: whole(M), 2: whole(module(2, 90))})

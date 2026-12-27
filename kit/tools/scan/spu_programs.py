@@ -36,6 +36,9 @@ for m in re.finditer(rb'\x7fELF\x01\x02\x01', d):
         for s in sh:
             if d[o + st[4] + s[0]:o + st[4] + s[0] + 14] == b'.note.spu_name': name = d[o + s[4] + 20:o + s[4] + s[5]].split(b'\0')[0].decode()
     progs.append(dict(kind='elf', file=o, va=va(o), size=end, entry=h[3], name=name, loads=[dict(at=p[2], file=p[1], bytes=p[4], memory=p[5], code=bool(p[6] & 1)) for p in ph if p[0] == 1]))
+    # A name that ends in .pic, linked for the very beginning: a piece that other SPU code puts wherever it has room (the effects of Sony's sound library are built like this). The functions that its own table names are entries
+    if name.endswith('.pic') and min((x['at'] for x in progs[-1]['loads']), default=0x40000) < 0x200:
+        progs[-1].update(anywhere=True, entries=sorted({W(o + s[4] + 16 * i + 4) for s in sh if s[1] == 2 for i in range(s[5] // 16) if d[o + s[4] + 16 * i + 12] & 15 == 2}))
 # ---- jobs
 inside = lambda o: any(p['file'] <= o < p['file'] + p['size'] for p in progs)
 for m in re.finditer(rb'JOBCRT Ver(\d+)', d):

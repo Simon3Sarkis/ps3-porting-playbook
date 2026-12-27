@@ -41,4 +41,13 @@
     ('spu_threads', 'fopen(path, "wb"); if (!o) return false;', 'fopen(path, "ab"); if (!o) return false;', 'spukeeps'),
     ('spu_threads', 'fopen(path, "wb"); if (!o) return false;', 'fopen(path, "wb"); if (!o) return true;', 'spukeeps'),
     ('spu_threads', 'if (!ok && mine) t.latched |= EV_LOST;', 'if (false) t.latched |= EV_LOST;', 'spulost'), ('spu_threads', 'if (!ok && mine) t.latched |= EV_LOST;', 'if (!ok) t.latched |= EV_LOST;', 'spulost'), ('spu_threads', 'if (was && !(t.latched & EV_LOST) && !(at_line ? as_it_was : !line_lost(t)))', 'if (was && !(t.latched & EV_LOST) && at_line && !as_it_was)', 'spulost'), ('spu_threads', '!(at_line ? as_it_was : !line_lost(t))', '!at_line && line_lost(t)', 'spulost'),
+    ('spu_threads', 'if (t.sig_waits[k]) {', 'if (false) {', 'spusignals'),
+    ('spu_threads', 't.sig_waits[k] = false; t.sig_given[k] = x;', 't.sig_given[k] = x;', 'spusignals'),
+    ('spu_threads', '{ t.sig_handed[n] = false; x = t.sig_given[n]; return true; }', '{ x = t.sig_given[n]; return true; }', 'spusignals'),
+    ('spu_threads', 'for (auto* all : { &wanderers, &movable })', 'for (auto* all : { &wanderers })', 'spucopied'),
+    ('spu_threads', 'if (images[i].size && kSpuList[i]->relocatable) moves(i);', 'if (images[i].size) moves(i);', 'spucopied'),
+    ('spu_threads', 'kSpuList[i]->relocatable && kSpuList[i]->repair_count) moves(i);', 'false) moves(i);', 'spucopied'),
+    ('spu_threads', 'all == &movable ? all_code(q, w.code.data(), bias) : same(q, w.code.data(), bias)', 'same(q, w.code.data(), bias)', 'spucopied'),
+    ('spu_threads', 'if (!entered) return false; spu_load', 'spu_load', 'spucopied'),
+    ('spu_threads', 'if (i->second == ~0u) continue;', 'if (i->second == ~0u) break;', 'spucopied'),
 ]

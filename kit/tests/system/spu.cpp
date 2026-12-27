@@ -10,8 +10,10 @@ static std::function<void(Spu&, u8*, u32)> spu_body; static u32 word(const Spu& 
 static u32 entry(Spu& c, u8* ls, u32) { u32 me = word(c, 3); spu_body(c, ls, me); if (c.srr0 == 1) return kSpuExit; spu_write_channel(c, ls, 28, me * 7 + 1); return spu_stop(c, ls, 0x102, 0); }
 static SpuFn* const kTable[] = { entry }; static const u32 kRuns[][2] = { { 0x1000, 0x1004 } }; static SpuProgram program{ "native", 0, 0x1000, 0x1004, 0x1000, false, 0, 16, kTable, 0, 1, kRuns };
 static SpuFn* const kNone[2048] = {}; static const u32 kLarge[][2] = { { 0x7000, 0x7F00 }, { 0x8100, 0x9000 } }; static SpuProgram large{ "large", 0, 0x7000, 0x9000, 0x7000, false, 0, 0x2000, kNone, 0, 2, kLarge }; static const u32 kLong[][2] = { { 0x5000, 0x5400 } }, kShort[][2] = { { 0, 0x100 } }; static SpuProgram overlay{ "overlay", 0, 0x5000, 0x5400, 0x5000, false, 0, 0x400, kNone, 0, 1, kLong }, second{ "second", 1, 0, 0x100, 0, true, 0, 0x100, kNone, 0, 1, kShort };
+// Two that run anywhere and begin alike, with data behind their code; the second has a mistake that is put right
+static const u32 kTwin[][2] = { { 0, 0x280 } }; static const SpuRepair kWrong[] = { { 0x100, 0x60000100, 0x61000100 } }; static SpuProgram twin{ "twin", 1, 0, 0x300, 0, true, 0, 0x300, kNone, 0, 1, kTwin }, other_twin{ "othertwin", 1, 0, 0x300, 0, true, 0, 0x300, kNone, 0, 1, kTwin, 0, nullptr, 1, kWrong };
 extern SpuProgram raw_first, raw_second;                               // raw_spu.cpp
-namespace tmx { extern const SpuProgram* const kSpuList[] = { &program, &overlay, &second, &raw_first, &raw_second, &large }; extern const u32 kSpuProgramCount = 6; u32 spu_step(Spu& c, u8*, u32 pc) { spu_bad(c, pc, "nothing to interpret"); } }
+namespace tmx { extern const SpuProgram* const kSpuList[] = { &program, &overlay, &second, &raw_first, &raw_second, &large, &twin, &other_twin }; extern const u32 kSpuProgramCount = 8; u32 spu_step(Spu& c, u8*, u32 pc) { spu_bad(c, pc, "nothing to interpret"); } }
 #ifdef TMX_SPU_MFC                                                   // what translated code does itself, and the way through the runtime, by turns
 static u32 in(Spu& c, u32 k) { c.at = 0x1000; return ++c.clock & 1 ? spu_in(c, c.ls, k) : spu_read_channel(c, c.ls, k); } static void out(Spu& c, u32 k, u32 x) { c.at = 0x1000; if (++c.clock % 3) spu_out(c, c.ls, k, x); else spu_write_channel(c, c.ls, k, x); }
 #else
@@ -21,7 +23,7 @@ static u32 count(Spu& c, u32 k) { return spu_channel_count(c, c.ls, k); }
 static void mfc(Spu& c, u32 op, u32 lsa, u32 ea, u32 size, u32 tag = 0) { out(c, 16, lsa); out(c, 17, 0); out(c, 18, ea); out(c, 19, size); out(c, 20, tag); out(c, 21, op); }
 static u32 wait_tags(Spu& c, u32 mask, u32 how = 2) { out(c, 22, mask); out(c, 23, how); return in(c, 24); }
 void spu_images() {                                                    // where the images of the programs above lie. The runtime looks at that once, when the first SPU of any kind is made: raw_spu.cpp calls this too
-    if (!program.guest) { u32 a = user_memory.take(0x10000, 0x10000); program.guest = a; overlay.guest = a + 0x1000; second.guest = a + 0x5000; large.guest = a + 0x1400; for (u32 i = 0; i < 0x2000; i += 4) st32(g + large.guest + i, 0x70000000 + i); for (u32 i = 0; i < 0x400; i += 4) { st32(g + overlay.guest + i, 0x40000000 + i); if (i < 0x100) st32(g + second.guest + i, 0x50000000 + i); } }
+    if (!program.guest) { u32 a = user_memory.take(0x10000, 0x10000); program.guest = a; overlay.guest = a + 0x1000; second.guest = a + 0x5000; large.guest = a + 0x1400; twin.guest = a + 0x6000; other_twin.guest = a + 0x7000; for (u32 i = 0; i < 0x300; i += 4) for (u32 k = 0; k < 2; k++) st32(g + a + 0x6000 + k * 0x1000 + i, 0x60000000 + (i >= 0x50 && i < 0x60 ? i - 16 : i) + (k && i >= 0x200 ? 0x5000 : 0)); for (u32 i = 0; i < 0x2000; i += 4) st32(g + large.guest + i, 0x70000000 + i); for (u32 i = 0; i < 0x400; i += 4) { st32(g + overlay.guest + i, 0x40000000 + i); if (i < 0x100) st32(g + second.guest + i, 0x50000000 + i); } }
 }
 static u32 group(Ppu& c, u32 n, std::vector<u32>* id = nullptr) {
     spu_images(); u32 p = mem(32), a = mem(16), at = mem(16), seg = mem(24), image = mem(16), args = mem(32), name = str("test"); st32(g + a, 5); st32(g + a + 4, name); CHECK(!S(170, p, n, 100, a)); u32 o = rd(p);
@@ -85,6 +87,12 @@ static void spu_events(Ppu& c) {
     CHECK(!S(85, flag, 0x1C00, 1, r, 2000000)); CHECK(ld64(g + r) == 0x1C00); for (u32 x : t) { CHECK(!S(184, x, 0, 2)); CHECK(!S(184, x, 0, 4)); } Sleep(60); for (u32 x : t) CHECK(!S(190, x, 1));
     CHECK(!S(178, o, r, r + 4)); for (u32 k = 0; k < 3; k++) { CHECK(!S(165, t[k], r)); CHECK(rd(r) == k * 7 + 1); } CHECK(!S(171, o)); CHECK(!S(83, flag)); CHECK(!S(129, id, 0));
 }
+static void spu_signals(Ppu& c) {      // two signals one right after the other to an SPU that waits: it had the first one before the second came, whatever its thread needs to wake up
+    for (u32 how = 0; how < 2; how++) for (u32 k = 0; k < 2; k++) { std::atomic<u32> round{ 0 }, wrong{ 0 }, late{ 0 }; std::vector<u32> t; const u32 r = mem(16), N = 60;
+        spu_body = [&](Spu& c, u8*, u32) { for (u32 i = 0; i < N; i++) { round = i + 1; const u32 x = in(c, 3 + k); if (x == i * 4 + 1) { late++; continue; } if (x != i * 4) wrong++; const u64 end = micros() + 300000; while (!count(c, 3 + k) && micros() < end) Sleep(0); if (!count(c, 3 + k) || in(c, 3 + k) != i * 4 + 1) { wrong++; return; } if (count(c, 3 + k)) wrong++; } };
+        const u32 o = group(c, 1, &t); CHECK(!S(187, t[0], how ? 3 : 0)); CHECK(!S(173, o)); for (u32 i = 0; i < N && !wrong; i++) { while (round != i + 1 && !wrong) Sleep(0); Sleep(i & 1 ? 2 : 0); for (u32 x = 0; x < (i & 1 ? 2000u : 20000u); x++) _mm_pause(); S(184, t[0], k, i * 4); S(184, t[0], k, i * 4 + 1); }
+        CHECK(!S(178, o, r, r + 4)); CHECK(!wrong); CHECK(late <= N / 4); CHECK(!S(171, o)); }      // late: on a busy PC the thread may not have been waiting yet, then the second one does replace the first, as on the console
+}
 static void spu_groups(Ppu& c) {
     u32 r = mem(16); std::atomic<u32> runs{ 0 }; spu_body = [&](Spu& c, u8* ls, u32) { CHECK(!ld32(ls + 0x9000)); st32(ls + 0x9000, 1); CHECK(spu::w0(c, 1) == 0x3FFF0); runs++; }; u32 o = group(c, 6); for (int i = 0; i < 150; i++) { CHECK(!S(173, o)); CHECK(!S(178, o, r, r + 4)); CHECK(rd(r) == 2); } CHECK(runs == 900); CHECK(S(178, o, r, r + 4) == ESTAT_); CHECK(!S(171, o)); CHECK(S(171, o) == ESRCH_);
     spu_body = [&](Spu& c, u8* ls, u32 me) { if (me == 2) { Sleep(3); out(c, 28, 77); CHECK(spu_stop(c, ls, 0x101, 0) == kSpuExit); c.srr0 = 1; } else if (me == 0) in(c, 29); else if (me == 1) in(c, 3); else if (me == 3) { u32 b = 0x4000; out(c, 1, 0x400); mfc(c, 0xD0, b, r & ~127u, 128); in(c, 27); for (;;) { in(c, 0); out(c, 2, 0x400); mfc(c, 0xD0, b, r & ~127u, 128); in(c, 27); } } };
@@ -103,6 +111,22 @@ static void spu_code(Ppu& c) {                                       // which pr
         get(0x5080, overlay.guest + 0x80, 0x80); CHECK(is(overlay, 0x5000, 0x5400)); u32 other = mem(0x100); get(0x5000, other, 0x100); CHECK(is(overlay, 0x5100, 0x5400)); CHECK(before.pc == kNowhere);   // data over its beginning
         get(0x5000, overlay.guest, 0x100); CHECK(is(overlay, 0x5000, 0x5400)); memcpy(g + other, g + overlay.guest + 0x40, 0x80); get(0x5040, other, 0x80); CHECK(is(overlay, 0x5000, 0x5400)); c.until = inside.outer;   // the same words from elsewhere change nothing
     });
+}
+namespace tmx { extern bool (*spu_recognise)(Spu& c, const u8* ls, u32 pc); } namespace {
+void spu_copied(Ppu& c) {      // a program that runs anywhere, which the game copied somewhere else in its memory before an SPU took it from there: known by its bytes
+    run_group(c, 1, [&](Spu& c, u8* ls, u32) {
+        auto is = [&](const SpuProgram& p, u32 lo, u32 hi) { for (u32 i = 0; i < c.loaded_count; i++) if (c.loaded[i].program == &p) return c.loaded[i].lo == lo && c.loaded[i].hi == hi; return lo == hi; };
+        auto get = [&](u32 lsa, u32 ea, u32 n) { mfc(c, 0x40, lsa, ea, n); wait_tags(c, 1); }; const u32 other = user_memory.take(0x1000, 0x1000); memcpy(g + other, g + second.guest, 0x100); memcpy(g + other + 0x400, g + overlay.guest, 0x400);
+        get(0x9040, other, 0x100); CHECK(is(second, 0, 0)); CHECK(spu_recognise(c, ls, 0x9050)); CHECK(is(second, 0x9040, 0x9140)); CHECK(!spu_recognise(c, ls, 0x9050));      // the second time it is loaded already
+        st32(g + other + 0x80, 1); get(0x9040, other, 0x100); CHECK(!is(second, 0x9040, 0x9140)); get(0xA040, other, 0x100); CHECK(!spu_recognise(c, ls, 0xA050));      // one word is another: not that program
+        get(0xB000, other + 0x400, 0x400); CHECK(!spu_recognise(c, ls, 0xB010)); CHECK(is(overlay, 0, 0));      // one that runs only where it was linked is not taken for it elsewhere
+        // of two that begin alike it is the one whose code is there to the end, and its data may be another
+        const u32 t = other + 0x800; auto twins = [&](u32 lsa, u32 pc) { get(lsa, t, 0x300); return spu_recognise(c, ls, pc); }; memcpy(g + t, g + other_twin.guest, 0x300); CHECK(ld32(g + t + 0x100) == 0x61000100);
+        CHECK(twins(0xC000, 0xC010)); CHECK(is(other_twin, 0xC000, 0xC300)); CHECK(is(twin, 0, 0)); st32(g + t + 0x290, 5); CHECK(twins(0xD000, 0xD010)); CHECK(!twins(0xE000, 0xE2A0));      // nobody enters data
+        CHECK(spu_recognise(c, ls, 0xE044));      // where the same 16 bytes stand twice the next ones tell
+        st32(g + t + 0x100, 0x60000100); CHECK(twins(0xF000, 0xF010)); st32(g + t + 0x210, 5); CHECK(!twins(0x10000, 0x10010)); CHECK(is(twin, 0, 0));      // a copy from before the mistake was put right; one whose code nobody knows
+    });
+}
 }
 // Pieces of two programs and other words arrive in any order, at any place: what the runner takes for code must be that code, word by word. The hash of all it believed must be the same as with a build that looks at every
 // transfer (-DTMX_LOOK_ALWAYS): the maps may only save looking, never change what comes out
@@ -191,4 +215,4 @@ static void spu_lost(Ppu& c) {
         take(a); change(a); CHECK(put(a) == 1); CHECK(told()); CHECK(!told()); take(a); CHECK(put(a) == 0); CHECK(!told()); CHECK(put(a) == 1); CHECK(!told());      // the last: there was no reservation, so none was lost
         take(a); change(a); take(b); CHECK(told()); take(a); CHECK(!told()); change(a); take(a); CHECK(told()); take(a); CHECK(!told()); take(a); CHECK(put(b) == 1); CHECK(!told()); out(c, 1, 0); });
 }
-static Test all_[] = { { "spulost", spu_lost }, { "spuarrivals", spu_arrivals }, { "flags", event_flags }, { "spumoves", spu_moves }, { "spulines", spu_lines }, { "spuwake", spu_wake<CONDITIONAL> }, { "spuplain", spu_wake<ALONE> }, { "spulooked", spu_wake<LOOKED> }, { "spuevents", spu_events }, { "spugroups", spu_groups }, { "spucode", spu_code }, { "spuinterrupts", spu_interrupts }, { "spucomputes", spu_computes }, { "shortwaits", short_waits }, { "mailboxes", mailboxes }, { "spukeeps", spu_keeps }, { "places", places } };
+static Test all_[] = { { "spulost", spu_lost }, { "spuarrivals", spu_arrivals }, { "flags", event_flags }, { "spumoves", spu_moves }, { "spulines", spu_lines }, { "spuwake", spu_wake<CONDITIONAL> }, { "spuplain", spu_wake<ALONE> }, { "spulooked", spu_wake<LOOKED> }, { "spuevents", spu_events }, { "spugroups", spu_groups }, { "spusignals", spu_signals }, { "spucopied", spu_copied }, { "spucode", spu_code }, { "spuinterrupts", spu_interrupts }, { "spucomputes", spu_computes }, { "shortwaits", short_waits }, { "mailboxes", mailboxes }, { "spukeeps", spu_keeps }, { "places", places } };
