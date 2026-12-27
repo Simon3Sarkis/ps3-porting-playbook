@@ -127,6 +127,10 @@ static s64 days(s64 y, s64 mo, s64 d) { y -= mo <= 2; s64 e = y / 400, n = y - e
 LIB(cellRtcGetCurrentClockLocalTime) { FILETIME f, l; const u64 now = (tape_clock() - 504911232000000000ull / 10) * 10; f.dwHighDateTime = (DWORD)(now >> 32); f.dwLowDateTime = (DWORD)now; SYSTEMTIME u, x; FileTimeToSystemTime(&f, &u); SystemTimeToTzSpecificLocalTime(nullptr, &u, &x); l = f; const u16 v[6] = { x.wYear, x.wMonth, x.wDay, x.wHour, x.wMinute, x.wSecond }; for (u32 i = 0; i < 6; i++) st16(m + A(0) + i * 2, v[i]); st32(m + A(0) + 12, (l.dwLowDateTime / 10) % 1000000 ); return OK; }
 LIB(cellRtcGetDayOfWeek) { SYSTEMTIME x{}; x.wYear = (WORD)A(0); x.wMonth = (WORD)A(1); x.wDay = (WORD)A(2); FILETIME f; if (!SystemTimeToFileTime(&x, &f) || !FileTimeToSystemTime(&f, &x)) return 0xFFFFFFFF80010621ull; return x.wDayOfWeek; }      // (year, month, day): 0 = Sunday
 LIB(cellRtcGetTick) { u32 p = A(0); s64 d = days((s64)ld16(m + p), (s64)ld16(m + p + 2), (s64)ld16(m + p + 4)); st64(m + A(1), (u64)((d * 86400 + (s64)ld16(m + p + 6) * 3600 + (s64)ld16(m + p + 8) * 60 + (s64)ld16(m + p + 10)) * 1000000 + (s64)ld32(m + p + 12))); return OK; }
+LIB(cellRtcGetTime_t) {  // (time*, seconds since 1970*, 64 bits)
+    const u32 p = A(0); if (!p || !A(1)) return 0xFFFFFFFF80010602ull; const s64 s = (days((s64)ld16(m + p), (s64)ld16(m + p + 2), (s64)ld16(m + p + 4)) - 719162) * 86400 + (s64)ld16(m + p + 6) * 3600 + (s64)ld16(m + p + 8) * 60 + (s64)ld16(m + p + 10);
+    st64(m + A(1), (u64)std::max<s64>(s, 0)); return s < 0 ? 0xFFFFFFFF80010603ull : OK;
+}
 LIB(cellRtcSetTick) {
     u32 p = A(0); u64 t = ld64(m + A(1)), us = t % 1000000, s = t / 1000000 % 86400; s64 z = (s64)(t / 86400000000ull) + 306, e = z / 146097, o = z - e * 146097, y = (o - o / 1460 + o / 36524 - o / 146096) / 365, n = o - (365 * y + y / 4 - y / 100), k = (5 * n + 2) / 153, mo = k < 10 ? k + 3 : k - 9;
     st16(m + p, (u32)(y + e * 400 + (mo <= 2))); st16(m + p + 2, (u32)mo); st16(m + p + 4, (u32)(n - (153 * k + 2) / 5 + 1)); st16(m + p + 6, (u32)(s / 3600)); st16(m + p + 8, (u32)(s / 60 % 60)); st16(m + p + 10, (u32)(s % 60)); st32(m + p + 12, (u32)us); return OK;

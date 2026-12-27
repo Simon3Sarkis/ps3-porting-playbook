@@ -37,13 +37,13 @@ struct FlipStatus {
     void operator=(u32 x) { u64 now = micros(); if (x) since = now; else if (is && now - since > 1000000) log("the game waited %.1f s for a picture", (now - since) / 1e6); is = x; }
     operator u32() { if (is && micros() - since > 100000) sleep_micros(1000); return is; }
 }; static FlipStatus flip_status;
-static std::atomic<u32> vblank_handler{ 0 }, user_handler{ 0 }, flip_mode{ 2 }, flips{ 0 }, vblanks{ 0 }; struct Screen { u32 offset, pitch, width, height; }; static Screen screens[8];
+static std::atomic<u32> vblank_handler{ 0 }, second_handler{ 0 }, second_frequency{ 1 }, user_handler{ 0 }, flip_mode{ 2 }, flips{ 0 }, vblanks{ 0 }; struct Screen { u32 offset, pitch, width, height; }; static Screen screens[8];
 u32 pictures_so_far() { return flips; }
 static HANDLE vblank_event;
 // A flip is done for the game only when the reader has read on behind it. The console's chip queues a flip and reads on at once, so when the game sees it done, the rest of that picture's commands (a label, the jump to
 // the next buffer) was read long ago, and the game writes the next picture over them. Here the flip is done on the spot and that label can take longer than the game needs: the reader then met zeros or half a command.
 // The game's functions for events of the chip: "the flip is done" and marks among the commands. The console calls them from an interrupt while the chip reads on, so they have a thread of their own here. On the thread that reads the commands one of them waited for a lock whose owner waited for that reader
-static std::atomic<u32> flip_handler{ 0 }; static std::atomic<u64> last_flip{ 0 }; static SRWLOCK interrupt_lock = SRWLOCK_INIT; static CONDITION_VARIABLE interrupt_news = CONDITION_VARIABLE_INIT; static std::deque<std::pair<u32, u32>> interrupts;      // function, its number
+static std::atomic<u32> flip_handler{ 0 }; static std::atomic<u64> last_flip{ 0 }, last_second{ 0 }; static SRWLOCK interrupt_lock = SRWLOCK_INIT; static CONDITION_VARIABLE interrupt_news = CONDITION_VARIABLE_INIT; static std::deque<std::pair<u32, u32>> interrupts;      // function, its number
 static void interrupt(u32 f, u32 x) { AcquireSRWLockExclusive(&interrupt_lock); interrupts.push_back({ f, x }); ReleaseSRWLockExclusive(&interrupt_lock); WakeConditionVariable(&interrupt_news); }
 static void run_interrupts(Thread& t) { for (;;) { AcquireSRWLockExclusive(&interrupt_lock); while (interrupts.empty()) SleepConditionVariableSRW(&interrupt_news, &interrupt_lock, INFINITE, 0); auto [f, x] = interrupts.front(); interrupts.pop_front(); ReleaseSRWLockExclusive(&interrupt_lock); guest_call(t.cpu, f, { x }); } }
 static bool flip_unsaid; static void say_flipped() { if (flip_unsaid) { flip_unsaid = false; flip_status = 0; last_flip = micros(); if (u32 f = flip_handler) interrupt(f, 1); } }                                      // only the reader's thread
@@ -238,8 +238,10 @@ static void run_queue(Thread& t) {
         _ReadWriteBarrier(); st32(g + control + 4, get);
     }
 }
+// The "second V" is a signal of its own beside the display's, by default at 59.94 a second (1); 2: with the display's lines, which here is the same; 3: none. Its function gets the number 1 like the other
+static void second_v(Thread& t) { if (second_frequency == 3) return; last_second = micros(); if (u32 f = second_handler) guest_call(t.cpu, f, { 1 }); }
 static void run_vblank(Thread& t) {
-    u64 next = micros(); for (;;) { next += 16683; u64 now = micros(); if (next > now) sleep_micros(next - now); else next = now; vblanks++; SetEvent(vblank_event); if (u32 f = vblank_handler) guest_call(t.cpu, f, { 1 }); }  // 59.94 a second
+    u64 next = micros(); for (;;) { next += 16683; u64 now = micros(); if (next > now) sleep_micros(next - now); else next = now; vblanks++; SetEvent(vblank_event); if (u32 f = vblank_handler) guest_call(t.cpu, f, { 1 }); second_v(t); }  // 59.94 a second
 }
 
 // ---- writing commands: { begin, end, current, function for a full buffer }
@@ -276,11 +278,14 @@ static void reader_leaves() {
     static u32 end; u32 last = end; end = rd(control); auto left = [&] { u32 get = rd(control + 4); return last - get > 0x100; }; if (!last || last == end || left()) return;   // last == end: nothing new was released, so the reader has nothing to read
     u64 since = micros(); for (u32 i = 0; !left(); i++) { if (micros() - since > 10000000) { log("the reader of the graphics commands does not leave %X (it is at %X): the game goes on", last, rd(control + 4)); return; } wait_a_little(i, control + 4, left); }
 }
+LIB(cellGcmGetReportDataAddressLocation) { u32 k = A(0); if (A(1) == 1) { if (k >= 0x100000) return 0; return io_address(0x0E000000 + k * 16); } return k < 0x800 ? reports + k * 16 : 0; }      // (number, 0 = the chip's memory, 1 = main memory at E000000)
 LIB(cellGcmAddressToOffset) { u32 o; if (u64 r = to_offset(A(0), o)) return r; if (game.reader_leaves && game.reader_leaves(c)) reader_leaves(); st32(m + A(1), o); return OK; }
 LIB(cellGcmIoOffsetToAddress) { u32 a = io_address(A(0)); if (!a) return GCM_FAILURE; st32(m + A(1), a); return OK; }
 LIB(cellGcmMapEaIoAddress) { return map_io(A(0), A(1), A(2)); }
 LIB(cellGcmMapEaIoAddressWithFlags) { return map_io(A(0), A(1), A(2)); }
 LIB(cellGcmUnmapEaIoAddress) { u32 p = A(0) >> 20; AcquireSRWLockExclusive(&map_lock); u16 i = io_of_ea[p]; if (i != 0xFFFF) { io_of_ea[p] = 0xFFFF; if (i < 0x200) ea_of_io[i] = 0xFFFF; } ReleaseSRWLockExclusive(&map_lock); gpu::mirror_moved(); return i == 0xFFFF ? GCM_FAILURE : OK; }   // one megabyte: the game takes a mapping back piece by piece
+LIB(cellGcmUnmapIoAddress) { u32 i = A(0) >> 20; if (i >= 0x200) return GCM_FAILURE; AcquireSRWLockExclusive(&map_lock); u16 p = ea_of_io[i]; if (p != 0xFFFF) { ea_of_io[i] = 0xFFFF; if (p < 0x1000) io_of_ea[p] = 0xFFFF; } const bool more = p != 0xFFFF && i + 1 < 0x200 && ea_of_io[i + 1] == p + 1; ReleaseSRWLockExclusive(&map_lock); gpu::mirror_moved();
+    static std::atomic<bool> said{ false }; if (more && !said.exchange(true)) log("cellGcmUnmapIoAddress takes back one megabyte at %X, what follows it stays mapped: the console may take back the whole piece (said once)", i << 20); return p == 0xFFFF ? GCM_FAILURE : OK; }   // the same, named by the chip's side, and one megabyte here too, which is a guess
 LIB(cellGcmGetTiledPitchSize) { for (u32 e = 0x100; e <= 0x10000; e *= 2) for (u32 k : { 8, 10, 12, 13, 14 }) { u32 p = e * k / 8; if (p >= 0x200 && p != 0x280 && p != 0x340 && p != 0x380 && p != 0x680 && p <= 0x10000 && A(0) <= p) return p; } return 0; }
 LIB(cellGcmGetDefaultCommandWordSize) { return 0x400; }
 LIB(cellGcmGetDefaultSegmentWordSize) { return 0x100; }
@@ -291,6 +296,9 @@ LIB(cellGcmGetFlipStatus) { while (gpu::window_hooks.held && gpu::window_hooks.h
 LIB(cellGcmSetFlipStatus) { flip_status = 0; return OK; }
 LIB(cellGcmResetFlipStatus) { flip_status = 1; return OK; }
 LIB(cellGcmSetVBlankHandler) { vblank_handler = A(0); return OK; }
+LIB(cellGcmSetSecondVHandler) { second_handler = A(0); return OK; }
+LIB(cellGcmSetSecondVFrequency) { if (A(0) >= 1 && A(0) <= 3) second_frequency = A(0); else log("frequency %u of the second V is not one", A(0)); return OK; }      // returns nothing on the console, so a wrong number only leaves everything as it was
+LIB(cellGcmGetLastSecondVTime) { return last_second; }                // microseconds, the clock of cellGcmGetLastFlipTime
 LIB(cellGcmSetFlipHandler) { flip_handler = A(0); return OK; }
 LIB(cellGcmGetLastFlipTime) { return last_flip; }                     // microseconds, the system's clock
 LIB(cellGcmSetGraphicsHandler) { if (A(0)) log("a function for errors of the graphics chip at %X: never called, ours has none", A(0)); return OK; }

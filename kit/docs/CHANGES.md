@@ -1,5 +1,15 @@
 # What changed in the kit
 
+## 27 December 2026: ten library calls that were missing
+A game imports them and the kit had none of them. Test: `tests/system/second_v.cpp` with `second_v.mutants.py`. Nothing changes for a game that does not call them.
+- **`cellGcmSetSecondVHandler`, `cellGcmSetSecondVFrequency`, `cellGcmGetLastSecondVTime`**: the chip's second signal beside the display's, here on the same thread right after it. 1: 59.94 a second, 2: with the display's lines (here the same as 1), 3: none. Assumed, not found described: the number 1 that its function gets, 59.94 a second before the game sets anything, and that the time is in microseconds on the clock of `cellGcmGetLastFlipTime`.
+- **`cellGcmGetReportDataAddressLocation`**: where an answer of the chip stands, in its own memory (2048 of them) or in main memory at E000000 (sixteen megabytes). 0 for a number behind the end: that is our choice.
+- **`cellGcmUnmapIoAddress`**: like `cellGcmUnmapEaIoAddress`, by the chip's address, and like it one megabyte at a time. Other descriptions say that the console takes back the whole piece that was mapped: look here if a game maps larger pieces and takes them back. The log says once when what follows the megabyte stays mapped.
+- **`UTF8stoUTF16s`, `UTF16stoUTF8s`**: like the two for UCS-2, with pairs of units for what lies above FFFF. A pair is never cut in half.
+- **`cellRtcGetTime_t`**: 64 bits. Before 1970: 0 and the error for a wrong value.
+- **`cellPadGetCapabilityInfo`**: the same bits as in `cellPadGetInfo2`, in the first of 32 words.
+- **`cellMsgDialogOpenErrorCode`**: a window with the number and one button. The console has a sentence of its own for many numbers, ours says the same for all.
+
 ## 26 December 2026, late evening: buttons, triggers and menus, found by the person the port is for's hands
 - **`pc::key_name` knows the buttons of a controller.** The page "Controller buttons" asks it for the name of what was pressed; it had names for keys only, so every button was "none was pressed". For every game whose menu passes `pc::key_name` on. Test: `menu_book_test`, with the real table. A game's `capture(false)` should call `pads_let_go()`, or the button that was the answer works in the menu too.
 - **`TMX_PLUG="26:start,40:r2/0.3"`**: a pretended DualSense that is plugged in. `TMX_PRESS` puts its presses in behind the input layer; this one goes the whole way: SDL, the player's own buttons, the question for a new one. What comes back to the triggers stands in the log. `r2=35/2` pulls the trigger 35 % of its way, `p2=` is a second controller.

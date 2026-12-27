@@ -139,6 +139,7 @@ LIB(cellPadGetInfo2) {  // { most, connected, system info, status[7], setting[7]
     st32(m + i + 4, n); return OK;
 }
 static u64 check(u32 port) { return !most ? PAD_NOT_STARTED : port >= MOST_PADS ? PAD_BAD : port >= std::min<u32>(most, PORTS) || !ports[port].there ? PAD_NO_DEVICE : OK; }
+LIB(cellPadGetCapabilityInfo) { Lock l; if (!most) return PAD_NOT_STARTED; look(); if (u64 r = check(A(0))) return r; if (!A(1)) return PAD_BAD; memset(m + A(1), 0, 128); st32(m + A(1), CAPABILITY); return OK; }      // (port, value[32]): only the first one is used
 LIB(cellPadGetData) {  // (port, { length, value[64] }): length 0 = nothing new. A controller with motion sensors never rests, so with them on there is something new every 10 ms, which the game's own filter counts on
     Lock l; if (!most) return PAD_NOT_STARTED; look(); if (u64 r = check(A(0))) return r; if (!A(1)) return PAD_BAD; Port& p = ports[A(0)]; if (!tapped(A(0)) && intercepted()) { st32(m + A(1), 0); return OK; }
     u16 b[VALUES]; read_port(A(0), p.setting, b); u64 now = micros(); bool sensors = p.setting & SENSOR_ON; u32 length = sensors ? 24 : p.setting & PRESS_ON ? 20 : 8; b[1] = (u16)(0x70 | length / 2);
