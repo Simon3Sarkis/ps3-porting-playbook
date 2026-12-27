@@ -49,4 +49,11 @@
     ('audio', 'if (x.second == q) return TRANS_EVENT; x.second = q; return OK;', 'return TRANS_EVENT;', 'notify'),
     ('audio', '&& i < 100; i++', '&& i < 1; i++', 'notify'),
     ('audio', 'if (!key) key = 0x8000CAFE02460300ull;', '', 'notify'),
+    ('audio_decode', 'if (!std::exchange(o.d->told[i], true))', '', 'adecitems'),
+    ('audio_decode', 'told[k.slot] = false;', '', 'adecitems'),
+    ('ac3', 'x[0][n] = l + r; x[1][n] = l - r;', 'x[0][n] = l + r;', 'ac3modes'),
+    ('ac3', '(c == 1 && s.phase[i] ? -1 : 1) * ', '', 'ac3modes'),
+    ('ac3', '{ Ac3::LEFT, Ac3::RIGHT, Ac3::LEFT_BACK },', '{ Ac3::LEFT, Ac3::CENTRE, Ac3::RIGHT },', 'ac3modes'),
+    ('ac3', 'pcm[RIGHT_BACK][i] = pcm[LEFT_BACK][i] *= 0.70710678f;', '{}', 'ac3modes'),
+    ('ac3', '? 4 : s.first ? 3 : 2;', '? 4 : 4;', 'ac3modes'),
 ]

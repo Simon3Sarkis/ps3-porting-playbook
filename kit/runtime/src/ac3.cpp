@@ -41,7 +41,7 @@ struct Ac3::Bits {
 };
 enum { CPL = 5, LOW = 6, SETS = 7, FULL = 5 };                        // sets of exponents: five channels, the coupling channel, LFE
 struct State {                                                        // what a block keeps from the one before it, within a frame
-    bool coupling, coupled[FULL]; u32 bands, first, last, size[18]; float share[FULL][18]; u32 begin[SETS], end[SETS]; u8 exponent[SETS][256], bap[SETS][256]; float dynrng;
+    bool coupling, coupled[FULL], turned, phase[18], summed[4]; u32 bands, first, last, size[18]; float share[FULL][18]; u32 begin[SETS], end[SETS]; u8 exponent[SETS][256], bap[SETS][256]; float dynrng;
     s32 slow_decay, fast_decay, slow_gain, knee, floor, coarse, fine[SETS], fast_gain[SETS], fast_leak, slow_leak;
 };
 
@@ -69,37 +69,43 @@ static void allocate(State& s, u32 k) {
 // Exponents come as differences, three in seven bits, each for 1, 2 or 4 coefficients (7.1.3)
 static bool exponents(u32 first, u32 groups, u32 repeat, u8* out, auto&& get) { s32 x = (s32)first; for (u32 g = 0; g < groups; g++) { u32 v = get(); if (v >= 125) return false; const u32 d[3] = { v / 25, v / 5 % 5, v % 5 }; for (u32 k : d) { x += (s32)k - 2; if (x < 0 || x > 24) return false; for (u32 i = 0; i < repeat; i++) *out++ = (u8)x; } } return true; }
 
+// The channel modes (5.8.2.3): how many full channels there are, and where each belongs. A single one in the back is put into the left one here, decode() shares it out. Mode 0, two languages at once, is not known
+static const u8 kFull[8] = { 0, 1, 2, 3, 3, 4, 4, 5 }; static const u8 kPlace[8][FULL] = { {}, { Ac3::CENTRE }, { Ac3::LEFT, Ac3::RIGHT }, { Ac3::LEFT, Ac3::CENTRE, Ac3::RIGHT }, { Ac3::LEFT, Ac3::RIGHT, Ac3::LEFT_BACK }, { Ac3::LEFT, Ac3::CENTRE, Ac3::RIGHT, Ac3::LEFT_BACK },
+    { Ac3::LEFT, Ac3::RIGHT, Ac3::LEFT_BACK, Ac3::RIGHT_BACK }, { Ac3::LEFT, Ac3::CENTRE, Ac3::RIGHT, Ac3::LEFT_BACK, Ac3::RIGHT_BACK } };
 void Ac3::block(Bits& b, u32 k, State& s) {
-    bool two[FULL], dithered[FULL]; for (bool& x : two) use.short_blocks += x = b.get(1); for (bool& x : dithered) x = b.get(1);
+    const u32 full = kFull[info.acmod]; bool two[FULL]{}, dithered[FULL]{}; for (u32 c = 0; c < full; c++) use.short_blocks += two[c] = b.get(1); for (u32 c = 0; c < full; c++) dithered[c] = b.get(1);
     if (b.get(1)) { s32 x = b.sget(8); s.dynrng = std::ldexp((float)(32 + (x & 31)) / 64, (x >> 5) + 1); float part = s.dynrng < 1 ? cut : boost; if (part != 1) s.dynrng = std::pow(s.dynrng, part); use.dynrng++; } else if (!k) s.dynrng = 1;   // (7.7.1.2)
     bool fresh[SETS]{};                                               // a new allocation is needed
     if (b.get(1)) {
         if ((s.coupling = b.get(1))) {
-            for (bool& x : s.coupled) x = b.get(1); u32 from = b.get(4), to = b.get(4) + 3; if (from >= to) { b.bad = true; return; } s.first = from; s.last = to; s.bands = 0; s.begin[CPL] = 37 + 12 * from; s.end[CPL] = 37 + 12 * to;
+            for (u32 c = 0; c < full; c++) s.coupled[c] = b.get(1); s.turned = info.acmod == 2 && b.get(1); memset(s.phase, 0, sizeof s.phase); u32 from = b.get(4), to = b.get(4) + 3; if (from >= to) { b.bad = true; return; } s.first = from; s.last = to; s.bands = 0; s.begin[CPL] = 37 + 12 * from; s.end[CPL] = 37 + 12 * to;
             s.size[s.bands++] = 12; for (u32 i = from + 1; i < to; i++) if (b.get(1)) s.size[s.bands - 1] += 12; else s.size[s.bands++] = 12;
         } else { for (bool& x : s.coupled) x = false; }
         for (bool& x : fresh) x = true;
     } else if (!k) { b.bad = true; return; }
     use.coupled += s.coupling;
-    if (s.coupling) for (u32 c = 0; c < FULL; c++) if (s.coupled[c] && b.get(1)) { u32 master = 3 * b.get(2); for (u32 i = 0; i < s.bands; i++) { u32 e = b.get(4), x = b.get(4); s.share[c][i] = std::ldexp(e == 15 ? (float)x / 16 : (float)(x + 16) / 32, 3 - (int)(e + master)); } }   // 7.4.3, with the factor 8 of 7.4.2
+    bool shares = false; if (s.coupling) for (u32 c = 0; c < full; c++) if (s.coupled[c] && b.get(1)) { shares = true; u32 master = 3 * b.get(2); for (u32 i = 0; i < s.bands; i++) { u32 e = b.get(4), x = b.get(4); s.share[c][i] = std::ldexp(e == 15 ? (float)x / 16 : (float)(x + 16) / 32, 3 - (int)(e + master)); } }   // 7.4.3, with the factor 8 of 7.4.2
+    if (s.turned && shares) for (u32 i = 0; i < s.bands; i++) s.phase[i] = b.get(1);      // the right channel's shared part upside down
+    // two channels may be sent as their half sum and half difference, in up to four bands (7.5)
+    const u32 sums = !s.coupling || s.first > 2 ? 4 : s.first ? 3 : 2; if (info.acmod == 2) { if (b.get(1)) { for (u32 i = 0; i < sums; i++) s.summed[i] = b.get(1); } else if (!k) { b.bad = true; return; } }
     // exponents
-    u32 how[SETS]{}, wide[FULL]{}; if (s.coupling) how[CPL] = b.get(2); for (u32 c = 0; c < FULL; c++) how[c] = b.get(2); how[LOW] = b.get(1);
-    for (u32 c = 0; c < FULL; c++) if (how[c]) { u32 end; if (s.coupled[c]) end = s.begin[CPL]; else { wide[c] = b.get(6); if (wide[c] > 60) { b.bad = true; return; } end = wide[c] * 3 + 73; } s.end[c] = end; }
-    if (!k && ((s.coupling && !how[CPL]) || !how[0] || !how[1] || !how[2] || !how[3] || !how[4] || !how[LOW])) { b.bad = true; return; }
+    u32 how[SETS]{}, wide[FULL]{}; if (s.coupling) how[CPL] = b.get(2); for (u32 c = 0; c < full; c++) how[c] = b.get(2); if (info.lfe) how[LOW] = b.get(1);
+    for (u32 c = 0; c < full; c++) if (how[c]) { u32 end; if (s.coupled[c]) end = s.begin[CPL]; else { wide[c] = b.get(6); if (wide[c] > 60) { b.bad = true; return; } end = wide[c] * 3 + 73; } s.end[c] = end; }
+    if (!k) { bool all = (!s.coupling || how[CPL]) && (!info.lfe || how[LOW]); for (u32 c = 0; c < full; c++) all &= how[c] != 0; if (!all) { b.bad = true; return; } }
     auto seven = [&] { return b.get(7); };
     if (how[CPL]) { u32 r = 1u << (how[CPL] - 1), first = b.get(4) << 1; if (!exponents(first, (s.end[CPL] - s.begin[CPL]) / (3 * r), r, s.exponent[CPL] + s.begin[CPL], seven)) { b.bad = true; return; } fresh[CPL] = true; }
-    for (u32 c = 0; c < FULL; c++) if (how[c]) { u32 r = 1u << (how[c] - 1), first = b.get(4); s.exponent[c][0] = (u8)first; u8 e[256 + 12]; if (!exponents(first, (s.end[c] - 1 + 3 * (r - 1)) / (3 * r), r, e, seven)) { b.bad = true; return; } memcpy(s.exponent[c] + 1, e, s.end[c] - 1); b.get(2); fresh[c] = true; } else use.reuse++;
+    for (u32 c = 0; c < full; c++) if (how[c]) { u32 r = 1u << (how[c] - 1), first = b.get(4); s.exponent[c][0] = (u8)first; u8 e[256 + 12]; if (!exponents(first, (s.end[c] - 1 + 3 * (r - 1)) / (3 * r), r, e, seven)) { b.bad = true; return; } memcpy(s.exponent[c] + 1, e, s.end[c] - 1); b.get(2); fresh[c] = true; } else use.reuse++;
     if (how[LOW]) { u32 first = b.get(4); s.exponent[LOW][0] = (u8)first; if (!exponents(first, 2, 1, s.exponent[LOW] + 1, seven)) { b.bad = true; return; } fresh[LOW] = true; }
-    for (u32 c = 0; c < FULL; c++) if (s.coupled[c] ? s.end[c] != s.begin[CPL] : false) { b.bad = true; return; }   // coupling moved without new exponents
+    for (u32 c = 0; c < full; c++) if (s.coupled[c] ? s.end[c] != s.begin[CPL] : false) { b.bad = true; return; }   // coupling moved without new exponents
     // parameters of the bit allocation
     auto all = [&] { for (bool& x : fresh) x = true; };
     if (b.get(1)) { s.slow_decay = kSlowDecay[b.get(2)]; s.fast_decay = kFastDecay[b.get(2)]; s.slow_gain = kSlowGain[b.get(2)]; s.knee = kKnee[b.get(2)]; s.floor = kFloor[b.get(3)]; all(); } else if (!k) { b.bad = true; return; }
-    if (b.get(1)) { s.coarse = (s32)b.get(6); auto one = [&](u32 i) { s.fine[i] = (s32)b.get(4); s.fast_gain[i] = (s32)(b.get(3) + 1) * 128; }; if (s.coupling) one(CPL); else s.fine[CPL] = 0; for (u32 c = 0; c < FULL; c++) one(c); one(LOW); all(); } else if (!k) { b.bad = true; return; }
+    if (b.get(1)) { s.coarse = (s32)b.get(6); auto one = [&](u32 i) { s.fine[i] = (s32)b.get(4); s.fast_gain[i] = (s32)(b.get(3) + 1) * 128; }; if (s.coupling) one(CPL); else s.fine[CPL] = 0; for (u32 c = 0; c < full; c++) one(c); if (info.lfe) one(LOW); all(); } else if (!k) { b.bad = true; return; }
     if (s.coupling) { if (b.get(1)) { s.fast_leak = (s32)b.get(3); s.slow_leak = (s32)b.get(3); use.leak++; fresh[CPL] = true; } else if (!k) { b.bad = true; return; } }
-    if (b.get(1)) for (u32 n = 0; n < FULL + (s.coupling ? 1u : 0u); n++) { u32 x = b.get(2); if (x == 3) { b.bad = true; return; } if (x == 1) stop("an AC-3 stream with changes to the bit allocation (7.2.2.6), which no movie of the game has"); }   // the movies always say "none"
+    if (b.get(1)) for (u32 n = 0; n < full + (s.coupling ? 1u : 0u); n++) { u32 x = b.get(2); if (x == 3) { b.bad = true; return; } if (x == 1) stop("an AC-3 stream with changes to the bit allocation (7.2.2.6), which no movie of the game has"); }   // the movies always say "none"
     if (b.get(1)) { u32 n = b.get(9); use.skipped += n; b.at = std::min(b.at + n * 8, b.end); }
     if (b.bad) return;
-    for (u32 i = 0; i < SETS; i++) if (fresh[i] && (i != CPL || s.coupling)) allocate(s, i);
+    for (u32 i = 0; i < SETS; i++) if (fresh[i] && (i == CPL ? s.coupling : i == LOW ? info.lfe != 0 : i < full)) allocate(s, i);
     // mantissas (7.3): small ones are packed together across channels
     float x[SETS][256]{}; u32 left1 = 0, left2 = 0, left4 = 0, code1 = 0, code2 = 0, code4 = 0;
     auto unpack = [&](u32 i) {
@@ -117,14 +123,15 @@ void Ac3::block(Bits& b, u32 k, State& s) {
             x[i][n] = v * kScale[s.exponent[i][n]];
         }
     };
-    bool done = false; for (u32 c = 0; c < FULL; c++) { unpack(c); if (s.coupled[c] && !done) { unpack(CPL); done = true; } } unpack(LOW); if (b.bad) return;
+    bool done = false; for (u32 c = 0; c < full; c++) { unpack(c); if (s.coupled[c] && !done) { unpack(CPL); done = true; } } if (info.lfe) unpack(LOW); if (b.bad) return;
     // noise where nothing was sent (7.3.4), and the coupled channels' upper part from the shared one (7.4)
     auto random = [&] { noise = noise * 1664525 + 1013904223; return (float)(s32)noise * (0.70710678f / 2147483648.0f) * dither; };
-    for (u32 c = 0; c < FULL; c++) {
+    for (u32 c = 0; c < full; c++) {
         if (dithered[c]) for (u32 n = 0; n < s.end[c]; n++) if (!s.bap[c][n]) x[c][n] = random() * kScale[s.exponent[c][n]];
-        if (s.coupled[c]) for (u32 i = 0, n = s.begin[CPL]; i < s.bands; i++) for (u32 e = n + s.size[i]; n < e; n++) x[c][n] = s.share[c][i] * (s.bap[CPL][n] || !dithered[c] ? x[CPL][n] : random() * kScale[s.exponent[CPL][n]]);
+        if (s.coupled[c]) for (u32 i = 0, n = s.begin[CPL]; i < s.bands; i++) for (u32 e = n + s.size[i]; n < e; n++) x[c][n] = (c == 1 && s.phase[i] ? -1 : 1) * s.share[c][i] * (s.bap[CPL][n] || !dithered[c] ? x[CPL][n] : random() * kScale[s.exponent[CPL][n]]);
     }
-    for (u32 c = 0; c < CHANNELS; c++) { u32 i = c == LFE ? (u32)LOW : c; for (u32 n = 0; n < 253; n++) x[i][n] *= s.dynrng; transform(c, x[i], c != LFE && two[c], pcm[c] + k * BLOCK); }
+    if (info.acmod == 2) { static const u32 from[5] = { 13, 25, 37, 61, 253 }; const u32 end = std::min(s.end[0], s.end[1]); for (u32 i = 0; i < sums; i++) if (s.summed[i]) { use.summed++; for (u32 n = from[i]; n < std::min(end, from[i + 1]); n++) { const float l = x[0][n], r = x[1][n]; x[0][n] = l + r; x[1][n] = l - r; } } }
+    for (u32 c = 0; c < full + info.lfe; c++) { const u32 i = c == full ? (u32)LOW : c, to = c == full ? (u32)LFE : kPlace[info.acmod][c]; for (u32 n = 0; n < 253; n++) x[i][n] *= s.dynrng; transform(to, x[i], c != full && two[c], pcm[to] + k * BLOCK); }
 }
 
 // ---- back to samples (7.9.4)
@@ -160,11 +167,12 @@ Ac3::Result Ac3::decode(const u8* p, u32 size) {
     Bits b{ p, bytes * 8 - 18 }; b.at = 40;                           // the frame ends with two flags and the second checksum
     info = {}; info.bytes = bytes; info.kbits = rate; info.fscod = (u8)fscod; info.frmsizecod = (u8)code; info.bsid = (u8)b.get(5); info.bsmod = (u8)b.get(3); info.acmod = (u8)b.get(3);
     if (info.acmod & 1 && info.acmod != 1) info.cmixlev = (u8)b.get(2); if (info.acmod & 4) info.surmixlev = (u8)b.get(2); if (info.acmod == 2) info.dsurmod = (u8)b.get(2); info.lfe = (u8)b.get(1);
-    if (fscod || info.bsid > 8 || info.acmod != 7 || !info.lfe) stop("an AC-3 stream with sample rate code %u, version %u, channel mode %u, LFE %u: the decoder only knows what the game's movies use (48 kHz, 5.1 channels)", fscod, info.bsid, info.acmod, info.lfe);
+    if (fscod || info.bsid > 8 || !info.acmod) stop("an AC-3 stream with sample rate code %u, version %u, channel mode %u, LFE %u: the decoder knows 48 kHz and every mode but two languages at once", fscod, info.bsid, info.acmod, info.lfe);
     info.dialnorm = (u8)b.get(5); if (b.get(1)) b.get(8); if (b.get(1)) b.get(8); if (b.get(1)) b.get(7); info.copyright = (u8)b.get(1); info.original = (u8)b.get(1);   // heavy compression, language and mixing level are not used
     if (b.get(1)) b.get(14); if (b.get(1)) b.get(14); if (b.get(1)) { u32 n = b.get(6) + 1; b.at += n * 8; }
-    State s; memset(&s, 0, sizeof s); s.end[LOW] = 7; for (u32 k = 0; k < SAMPLES / BLOCK; k++) { block(b, k, s); if (b.bad) return silence(DAMAGED); }
+    State s; memset(&s, 0, sizeof s); memset(pcm, 0, sizeof pcm); s.end[LOW] = 7; for (u32 k = 0; k < SAMPLES / BLOCK; k++) { block(b, k, s); if (b.bad) return silence(DAMAGED); }
     float gain = info.dialnorm ? std::pow(10.0f, (float)((int)info.dialnorm - 31) / 20) : 1.0f; if (gain != 1) for (auto& c : pcm) for (float& x : c) x *= gain;   // dialogue level (7.6), 0 is reserved and means 31
+    if (info.acmod == 4 || info.acmod == 5) for (u32 i = 0; i < SAMPLES; i++) pcm[RIGHT_BACK][i] = pcm[LEFT_BACK][i] *= 0.70710678f;      // one channel in the back: the same strength on two speakers
     use.frames++; return GOOD;
 }
 // Not made smaller by 1 / (1 + c + s), which would keep every sum below 1 (7.8.2): the samples are floats and the game turns them down itself. Measured on two recordings of a PS3: films are 0.55 to 0.65 times as loud as the game after

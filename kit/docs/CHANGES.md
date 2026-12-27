@@ -1,5 +1,9 @@
 # What changed in the kit
 
+## 27 December 2026: AC-3 with every channel mode, and each piece of sound named once
+- **`ac3.cpp`** decodes one to five full channels with or without the low one (it knew 3/2 with it only), with half sum and half difference for two channels and the turned phase of shared parts. A single channel in the back goes to both sides, 3 dB lower. Test `ac3modes`: frames written by the test itself for all seven modes, compared with what the standard's formula gives.
+- **`cellAdecGetPcmItem`** describes each item once, fetched or not, and then answers EMPTY. It gave the oldest unfetched one again and again: a player that empties the decoder before it closes it (items until EMPTY, then their samples) never came to an end. Test `adecitems`.
+
 ## 26 December 2026, late evening: buttons, triggers and menus, found by the person the port is for's hands
 - **`pc::key_name` knows the buttons of a controller.** The page "Controller buttons" asks it for the name of what was pressed; it had names for keys only, so every button was "none was pressed". For every game whose menu passes `pc::key_name` on. Test: `menu_book_test`, with the real table. A game's `capture(false)` should call `pads_let_go()`, or the button that was the answer works in the menu too.
 - **`TMX_PLUG="26:start,40:r2/0.3"`**: a pretended DualSense that is plugged in. `TMX_PRESS` puts its presses in behind the input layer; this one goes the whole way: SDL, the player's own buttons, the question for a new one. What comes back to the triggers stands in the log. `r2=35/2` pulls the trigger 35 % of its way, `p2=` is a second controller.

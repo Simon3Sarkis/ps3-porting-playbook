@@ -9,7 +9,7 @@ enum : u64 { FATAL = 0xFFFFFFFF80610001ull, SEQUENCE = 0xFFFFFFFF80610002ull, AR
 enum : u32 { AUDONE, PCMOUT, ERROR_, SEQDONE, TYPE_AC3 = 2, SLOTS = 4, NO_TIME = 0xFFFFFFFF, FRAME = 2880, ITEM = 0, INPUT = 64, STREAM = 128, HEAD = 256, SLOT = HEAD + Ac3::SAMPLES * 4 * Ac3::CHANNELS, MEMORY = SLOTS * SLOT + 128 };   // FRAME: 1,536 samples in 1/90,000 s
 struct Decoder {                                                      // an input occupies a slot from DecodeAu until the game has taken its samples
     struct Format { u32 channels, place[Ac3::CHANNELS]; float cut, boost, scale; }; struct Command { u32 what, slot; Format format; };   // what: 0 = start, 1 = decode, 2 = end
-    SRWLOCK lock = SRWLOCK_INIT; CONDITION_VARIABLE news = CONDITION_VARIABLE_INIT; u32 memory = 0, callback = 0, user = 0, handle = 0; bool started = false, closing = false, ended = false, used[SLOTS]{}; std::deque<Command> commands; std::deque<u32> items; Thread* thread = nullptr;
+    SRWLOCK lock = SRWLOCK_INIT; CONDITION_VARIABLE news = CONDITION_VARIABLE_INIT; u32 memory = 0, callback = 0, user = 0, handle = 0; bool started = false, closing = false, ended = false, used[SLOTS]{}, told[SLOTS]{}; std::deque<Command> commands; std::deque<u32> items; Thread* thread = nullptr;
     Ac3 ac3; u32 upper = NO_TIME, lower = NO_TIME, calls = 0;
     u32 slot(u32 i) const { return memory + i * SLOT; }
     void run(Thread& t);
@@ -42,7 +42,7 @@ void Decoder::run(Thread& t) {
         auto stopping = [&] { AcquireSRWLockShared(&lock); bool x = closing; ReleaseSRWLockShared(&lock); return x; };
         if (k.what == 0) { format = k.format; ac3.reset(); upper = lower = NO_TIME; ac3.cut = format.cut; ac3.boost = format.boost; continue; } if (k.what == 2) { tell(t, SEQDONE, OK); continue; }
         u64 r = decode(format, slot(k.slot)); if (r) tell(t, ERROR_, r); tell(t, AUDONE, slot(k.slot) + INPUT); if (stopping()) continue;   // the game may wait inside PCMOUT for room that nobody makes any more
-        AcquireSRWLockExclusive(&lock); items.push_back(k.slot); ReleaseSRWLockExclusive(&lock); tell(t, PCMOUT, r);
+        AcquireSRWLockExclusive(&lock); items.push_back(k.slot); told[k.slot] = false; ReleaseSRWLockExclusive(&lock); tell(t, PCMOUT, r);
     }
 }
 
@@ -70,7 +70,9 @@ LIB(cellAdecDecodeAu) {  // (handle, { data, size, time(8), user data(8) })
     for (u32 i = 0; i < SLOTS; i++) if (!d.used[i]) { d.used[i] = true; memcpy(g + d.slot(i) + INPUT, m + A(1), 24); d.commands.push_back({ 1, i, {} }); WakeAllConditionVariable(&d.news); return OK; } return BUSY;
 }
 LIB(cellAdecEndSeq) { Open o(A(0)); if (!o.d) return ARGUMENT; if (!o.d->started) return SEQUENCE; o.d->started = false; o.d->commands.push_back({ 2, 0, {} }); WakeAllConditionVariable(&o.d->news); return OK; }   // what is queued is still decoded, then comes SEQDONE
-LIB(cellAdecGetPcmItem) { if (!A(1)) return ARGUMENT; Open o(A(0)); if (!o.d) return ARGUMENT; if (o.d->items.empty()) return EMPTY; st32(m + A(1), o.d->slot(o.d->items.front()) + ITEM); return OK; }
+LIB(cellAdecGetPcmItem) {  // each item is described once, whether its samples have been fetched or not: a player that closes asks until there is no more, and only then drops the samples
+    if (!A(1)) return ARGUMENT; Open o(A(0)); if (!o.d) return ARGUMENT; for (u32 i : o.d->items) if (!std::exchange(o.d->told[i], true)) { st32(m + A(1), o.d->slot(i) + ITEM); return OK; } return EMPTY;
+}
 LIB(cellAdecGetPcm) {  // (handle, buffer or null): hands the oldest item over and frees its slot
     Open o(A(0)); if (!o.d) return ARGUMENT; Decoder& d = *o.d; if (d.items.empty()) return EMPTY; u32 i = d.items.front(), item = d.slot(i) + ITEM; d.items.pop_front(); if (A(1)) memcpy(m + A(1), g + (u32)ld32(g + item + 8), (u32)ld32(g + item + 12)); d.used[i] = false; return OK;
 }

@@ -1,4 +1,4 @@
-// AC-3 (Dolby Digital) decoder, written from ATSC A/52. Knows what the game's movies use: 48 kHz, 3/2 channels with LFE, bit stream version 8 or lower.
+// AC-3 (Dolby Digital) decoder, written from ATSC A/52. Knows 48 kHz, one to five channels with or without LFE, bit stream version 8 or lower.
 #pragma once
 #include <tmx/ppu.h>
 
@@ -11,7 +11,7 @@ struct Ac3 {
     float pcm[CHANNELS][SAMPLES];                                     // 1.0 = full scale
     float dither = 1.0f;                                              // 0 turns the noise in empty places off, for comparisons
     float cut = 1, boost = 1;                                         // how much of the stream's dynamic range control is followed, 0 to 1
-    struct Use { u64 frames, coupled, short_blocks, reuse, dynrng, leak, skipped; u64 bap[16]; } use{};   // what the streams contained, for the tests
+    struct Use { u64 frames, coupled, short_blocks, reuse, dynrng, leak, skipped, summed; u64 bap[16]; } use{};   // what the streams contained, for the tests
 
     Result decode(const u8* data, u32 size);                          // one frame; anything but GOOD leaves silence in pcm
     void reset() { memset(delay, 0, sizeof delay); }                  // a new stream begins
