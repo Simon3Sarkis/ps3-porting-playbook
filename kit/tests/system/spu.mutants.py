@@ -1,4 +1,5 @@
 [
+    ('spu_threads', 'if (!same_line(g + ea, to)) continue;', '', 'spuwhole'),
     ('spu_threads', 'if (!std::exchange(c.opened, false)) {', 'if (false) {', 'spucomputes'), ('spu_threads', 'if (!std::exchange(c.opened, false)) {', 'if (!c.opened) {', 'spucomputes'),
     ('spu_threads', 'if (!std::exchange(c.opened, false)) { t.windows = 0; die_if_told(t); return false; }', 'if (!std::exchange(c.opened, false)) { t.windows = 0; return false; }', 'spucomputes'),
     ('spu_threads', 'if (++t.windows > 300) { die_if_told(t); Idle rests(t);', 'if (++t.windows > 3000000) { die_if_told(t); Idle rests(t);', 'spucomputes'),

@@ -191,4 +191,11 @@ static void spu_lost(Ppu& c) {
         take(a); change(a); CHECK(put(a) == 1); CHECK(told()); CHECK(!told()); take(a); CHECK(put(a) == 0); CHECK(!told()); CHECK(put(a) == 1); CHECK(!told());      // the last: there was no reservation, so none was lost
         take(a); change(a); take(b); CHECK(told()); take(a); CHECK(!told()); change(a); take(a); CHECK(told()); take(a); CHECK(!told()); take(a); CHECK(put(b) == 1); CHECK(!told()); out(c, 1, 0); });
 }
-static Test all_[] = { { "spulost", spu_lost }, { "spuarrivals", spu_arrivals }, { "flags", event_flags }, { "spumoves", spu_moves }, { "spulines", spu_lines }, { "spuwake", spu_wake<CONDITIONAL> }, { "spuplain", spu_wake<ALONE> }, { "spulooked", spu_wake<LOOKED> }, { "spuevents", spu_events }, { "spugroups", spu_groups }, { "spucode", spu_code }, { "spuinterrupts", spu_interrupts }, { "spucomputes", spu_computes }, { "shortwaits", short_waits }, { "mailboxes", mailboxes }, { "spukeeps", spu_keeps }, { "places", places } };
+// a line is read as it stood at one moment, also while plain stores change it: of two words the one that is always written first is never the older one
+static void spu_whole(Ppu& c) {
+    u32 line = mem(128); std::atomic<bool> stop_{ false }; std::atomic<u32> changes{ 0 }, torn{ 0 };
+    run_group(c, 2, [&](Spu& c, u8* ls, u32 me) { const u32 at = 0x4000 + me * 0x100; u32 last = 0; for (u32 i = 0; i < 2000000; i++) { mfc(c, 0xD0, at, line, 128); in(c, 27); const u32 first = (u32)ld32(ls + at + 0x10), then = (u32)ld32(ls + at + 0x70); if ((s32)(then - first) > 0) torn++; if (then != last) { changes++; last = then; } } if (me == 0) stop_ = true; },
+        [&] { for (u32 k = 1; !stop_; k++) { st32(g + line + 0x10, k); _ReadWriteBarrier(); st32(g + line + 0x70, k); for (int i = 0; i < 30; i++) _mm_pause(); } });
+    printf("  a line that changes under the reader: %u changes seen, %u times half of one\n", changes.load(), torn.load()); CHECK(changes > 1000); CHECK(!torn);
+}
+static Test all_[] = { { "spulost", spu_lost }, { "spuarrivals", spu_arrivals }, { "flags", event_flags }, { "spumoves", spu_moves }, { "spulines", spu_lines }, { "spuwhole", spu_whole }, { "spuwake", spu_wake<CONDITIONAL> }, { "spuplain", spu_wake<ALONE> }, { "spulooked", spu_wake<LOOKED> }, { "spuevents", spu_events }, { "spugroups", spu_groups }, { "spucode", spu_code }, { "spuinterrupts", spu_interrupts }, { "spucomputes", spu_computes }, { "shortwaits", short_waits }, { "mailboxes", mailboxes }, { "spukeeps", spu_keeps }, { "places", places } };
