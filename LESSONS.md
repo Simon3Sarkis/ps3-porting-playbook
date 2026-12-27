@@ -25,6 +25,9 @@ What happened, why, and the **rule** we took from it. "(our conclusion)" means n
 
 **1.10 The virus scanner deleted our test program,** three times. **Rule:** if a program vanishes, look there first. Never switch the scanner off by script.
 
+**1.11 The start took a minute longer than the day before, in `vkCreateInstance`.** Intel's driver (32.0.101.9261) keeps one store of shaders for each program NAME and reads all of it at every start. Several ports and all their test runs were called `tmx.exe`; that store had grown to its limit of 512 MB and cost 57 seconds. Under a name of its own the same program starts without that minute. **Rule:** a port has a program name of its own from the first run on, also in tests.
+
+
 ## 2. Measuring
 
 **2.1 The same program was once faster, once slower.** Other programs, other clocks, other starting places. **Rule:** compare in turns, A B A B. Best: switch the variant inside one running program every 1.5 seconds. Never compare with a number from another day.

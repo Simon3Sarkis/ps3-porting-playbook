@@ -83,6 +83,7 @@ struct GameMemory final : gpu::Memory {                               // what th
 #endif
 };
 static GameMemory game_memory; static gpu::State chip{};              // everything about the chip belongs to the thread "graphics"
+static std::atomic<bool> reader_ready;                                // the thread "graphics" has the card and begins to read commands
 static bool drawing;                                                  // false: only what other processors see
 static u64 waited[3]; enum { ON_LABEL, ON_COMMANDS, ON_SCREEN };      // microseconds
 static u32 number(const char* name, u32 otherwise) { const char* x = getenv(name); return x && *x ? (u32)atoi(x) : otherwise; }
@@ -219,7 +220,8 @@ static void lost_way(u32 get, u32 back) {
     Sleep(20); log("graphics commands: the reader is at %X, came by a call before %X, put %X, flips %u", get, back, rd(control), (u32)flips); for (int k = 0; k < (back ? 2 : 1); k++) for (u32 i = 0; i < 160; i += 8) { char b[200]; int n = snprintf(b, sizeof b, "  %8X:", from[k] + i * 4); for (u32 j = 0; j < 8; j++) { const u32 a = io_address(from[k] + (i + j) * 4), now = a ? rd(a) : 0; n += snprintf(b + n, sizeof b - (size_t)n, now == was[k][i + j] ? " %08X" : " %08X!", was[k][i + j]); } log("%s", b); }
 }
 static void run_queue(Thread& t) {
-    start_drawing(); u32 get = rd(control + 4), back = 0, ahead = 0; const bool shelf = gpu::shelf_wanted() || gpu::mirror_wanted();
+    if (const u32 late = number("TMX_CARD_LATE", 0)) Sleep(late);       // for the test: a card that takes its time (milliseconds)
+    start_drawing(); reader_ready = true; u32 get = rd(control + 4), back = 0, ahead = 0; const bool shelf = gpu::shelf_wanted() || gpu::mirror_wanted();
     for (;;) {
         if (get == rd(control)) { t.doing = "graphics commands"; Waiting w{ ON_COMMANDS }; while (get == rd(control)) w.a_little(control, [&] { return get != rd(control); }); t.doing = nullptr; }
         u32 taken = 0; if (!capture.on && (ahead || !shelf)) if (const u32 a = io_address(get)) {      // most commands only set values: as many of them at once as are released, in one piece, and before anybody waits long to hear how far the reader is
@@ -262,7 +264,9 @@ LIB(_cellGcmInitBody) {
     st32(m + config, kLocal); st32(m + config + 4, io); st32(m + config + 8, kLocalSize); st32(m + config + 12, io_size); st32(m + config + 16, 650000000); st32(m + config + 20, 500000000); for (u32 i = 0; i < 0x1000; i += 4) st32(m + labels + i, 0x1337C0D3); st32(m + labels + 0x10, 0);      // label 1 is the library's own: 0 = no flip is under way, and none is before the first
     for (u32 i = 0; i < 2048 * 16; i += 16) { st64(m + reports + i, ~0ull); st32(m + reports + i + 8, 0); st32(m + reports + i + 12, ~0u); }
     buffer = io; buffer_size = size; segment = 0x8000; static u32 f = native_descriptor(next_segment); st32(m + first_context, io + 0x1000); st32(m + first_context + 4, io + segment - 4); st32(m + first_context + 8, io + 0x1000); st32(m + first_context + 12, f); st32(m + A(0), first_context); st32(m + control, 0x1000); st32(m + control + 4, 0x1000); st32(m + control + 8, 0);
-    thread_start(thread_create("graphics", 0, 0, 0, 0x20000, false, run_queue)); thread_start(thread_create("graphics interrupts", 0, 0, 0, 0x20000, false, run_interrupts)); thread_start(thread_create("vertical sync", 0, 0, 0, 0x20000, false, run_vblank)); return OK;
+    thread_start(thread_create("graphics", 0, 0, 0, 0x20000, false, run_queue)); thread_start(thread_create("graphics interrupts", 0, 0, 0, 0x20000, false, run_interrupts)); thread_start(thread_create("vertical sync", 0, 0, 0, 0x20000, false, run_vblank));
+    // The console's chip reads from the first moment on. Opening a card can take seconds, and a game that runs on meanwhile writes over commands nobody has read: one lost the pictures it had sent before its first frame
+    self(c).doing = "the graphics card"; while (!reader_ready) Sleep(1); self(c).doing = nullptr; return OK;
 }
 LIB(cellGcmGetConfiguration) { memcpy(m + A(0), m + config, 24); return OK; }
 LIB(cellGcmGetControlRegister) { return control; }
