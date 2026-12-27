@@ -1,5 +1,9 @@
 # What changed in the kit
 
+## 27 December 2026: runs without a card make the chip's copies
+- **`TMX_NULL_GPU` makes what the chip copies in memory** (`copy_without_card`, rsx.cpp): the copy of bytes (NV0039), and the copy of an image (NV3089) that is neither scaled, swizzled nor converted. Nothing was copied before. A game that keeps its sounds in graphics memory and has the chip bring them back then read old bytes, asked for 331 MB for an echo and ended itself, 149 seconds after the start, always at the same place: it looked like a fault of the port and was one of the test run. Test `nullcopy`. Rule: before a fault that shows only without a card is hunted in the game, look at what such a run leaves out.
+- Still left out: scaled and converted copies, pixels sent through the queue (NV308A), everything drawn, and so what a game reads back of it.
+
 ## 26 December 2026, late evening: buttons, triggers and menus, found by the person the port is for's hands
 - **`pc::key_name` knows the buttons of a controller.** The page "Controller buttons" asks it for the name of what was pressed; it had names for keys only, so every button was "none was pressed". For every game whose menu passes `pc::key_name` on. Test: `menu_book_test`, with the real table. A game's `capture(false)` should call `pads_let_go()`, or the button that was the answer works in the menu too.
 - **`TMX_PLUG="26:start,40:r2/0.3"`**: a pretended DualSense that is plugged in. `TMX_PRESS` puts its presses in behind the input layer; this one goes the whole way: SDL, the player's own buttons, the question for a new one. What comes back to the triggers stands in the log. `r2=35/2` pulls the trigger 35 % of its way, `p2=` is a second controller.

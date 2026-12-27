@@ -581,8 +581,21 @@ u32 chip_run(State& s, const u8* from, u32 bytes, u32 most, u32& headers, u32& d
     }
     c.dirty |= dirty & DIRTY; c.unit_dirty |= units; return (u32)(p - from);
 }
+// TMX_NULL_GPU: nothing is drawn, but what the chip copies in memory the game reads again, a sound for one that lay in graphics memory. Without it a run without the card goes wrong where the console does not.
+// The copy of bytes (NV0039), and the copy of an image (NV3089) that changes neither its size nor its pixels: that is a copy of memory too
+static void copy_without_card(State& s, bool image) {
+    u32 a = s(0x230C), b = s(0x2310), row = s(0x231C), rows = s(0x2320); s32 pa = (s32)s(0x2314), pb = (s32)s(0x2318); Space from = space_of(s(0x2184)), to = space_of(s(0x2188));
+    if (image) {
+        const u32 in = s(0xC400), at = s(0xC40C), clip = s(0xC308), most = s(0xC30C), out = s(0xC310), size = s(0xC314), f = s(0xC300), t = s(0x6300), bytes = f == 3 || f == 4 ? 4 : f == 8 ? 1 : 2; if (s(0xC198) == 0x31337A73 || s(0xC318) != 1 << 20 || s(0xC31C) != 1 << 20 || bytes != (t == 1 ? 1u : t >= 6 ? 4u : 2u)) return;
+        auto lo = [](u32 x) { return (s32)(x & 0xFFFF); }; auto hi = [](u32 x) { return (s32)(x >> 16); }; const s32 x = std::max(lo(out), lo(clip)), y = std::max(hi(out), hi(clip)), u = lo(at) / 16 + x - lo(out), v = hi(at) / 16 + y - hi(out);
+        const s32 w = std::min({ lo(out) + lo(size), lo(clip) + lo(most), x + lo(in) - u }) - x, h = std::min({ hi(out) + hi(size), hi(clip) + hi(most), y + hi(in) - v }) - y; if (w <= 0 || h <= 0) return;
+        from = space_of(s(0xC184)); to = space_of(s(0x6188)); pa = s(0xC404) & 0xFFFF; pb = s(0x6304) >> 16; a = s(0xC408) + v * pa + u * bytes; b = s(0x630C) + y * pb + x * bytes; row = w * bytes; rows = h;
+    }
+    if (!s.memory || !row || !rows) return;
+    std::vector<u8> line(row); for (u32 i = 0; i < rows; i++) if (!s.memory->read(from, a + pa * (s32)i, line.data(), row) || !s.memory->write(to, b + pb * (s32)i, line.data(), row)) { ONCE("rsx: a copy from %X to %X leaves the mapped memory", a, b); return; }
+}
 void chip_method(State& s, u32 method, u32 value) {
-    method &= 0xFFFC; if (!chip) { s.set(method, value); return; } Chip& c = *chip; u32 k = kind_of[method >> 2]; if (!c.words.empty() && (method < 0xA400 || method >= 0xC000)) inline_pixels(c, s);
+    method &= 0xFFFC; if (!chip) { s.set(method, value); if (method == 0x2328 || method == 0xC40C) copy_without_card(s, method == 0xC40C); return; } Chip& c = *chip; u32 k = kind_of[method >> 2]; if (!c.words.empty() && (method < 0xA400 || method >= 0xC000)) inline_pixels(c, s);
     if (!k) { log("rsx: method %04X (value %08X) is not known", method, value); kind_of[method >> 2] = KNOWN; chip_stats.unknown++; }        // once each
     // Values that change between the pieces of one draw: what has been asked for until now is drawn with the old ones (the same plant three times, each with a place of its own, between one beginning and one end)
     if (!(k & ACTS) && s(0x1808) && (k & VALUE || !holds(s, method, value))) {      // something else from here on. Lists are cut; a strip or fan would lose what joins its pieces, and what comes through the queue word by word may be in the middle of a vertex
