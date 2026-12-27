@@ -102,6 +102,9 @@ Most of our hardest faults come from one difference: on the console some steps a
 
 **4.13 A game without a lock relies on the chip being quick.** The second game writes its menu into the same memory for every frame and only sleeps a little before. We read it 10 ms later instead of 1, and 1 frame in 150 was torn. **Rule:** the time from "commands released" to "vertices read" is part of being right, not only of speed.
 
+**4.14 A line that counts as there at once came in pieces.** A game leaves room in its graphics commands, puts a jump to itself (a gate) at the beginning of the room and of every 128 bytes in it, and lets an SPU write over them. It relies on such a line being there in one step. We copied it from front to back, so the gate could be open before the rest had come, and the reader took the commands of an earlier picture for new ones. A test that widens the gap shows it a few times in 100,000 lines. The game stopped in 3 of its runs, 1.5 to 2.5 minutes after the start, each time with another message, and ran through in others. Our first cure, for a fault that we had only read in the code, was for something else.
+**Rule:** what the console does in one step needs an order here: whatever lets somebody in goes last. Write the reader's last jumps and the writer's last places into the log of such a stop before you guess. Here it showed that the wrong command was already a right one a moment after it had been read, so somebody was still writing.
+
 ## 5. Pictures
 
 **5.1 One register was ignored and everything was too dark.** **Rule:** log every unknown register with its first value, also harmless ones. The chip starts with the library's values, not with zeros.

@@ -12,6 +12,7 @@ namespace tmx::rt::gpu { struct Blit; struct State; struct Flat { float part = 1
 namespace tmx::rt {
 struct Damage { const char* file; u64 at; u8 wrong[16], right[16]; };      // 16 bytes that are damaged in some copies of the disc, and what they have to be (files.cpp)
 u32 commands_read();                                                  // gcm.cpp: the address of the graphics command that the drawing thread is at, 0 if there is none
+u32 gate_word(u32 ea);                                                 // gcm.cpp: the jump to itself that would hold the reader of the graphics commands at this place of main memory, 0 if the chip does not see it
 u32 chip_offset_of(u32 ea);                                            // where the graphics chip sees this place, in graphics memory or in main memory that is mapped for it; ~0: nowhere
 extern std::atomic<u32> shots_wanted;                                  // tests: so many of the next pictures go to TMX_SHOT, from the moment that a game's own part knows
 struct GameFunctions {

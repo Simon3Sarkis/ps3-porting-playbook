@@ -81,6 +81,20 @@ void line_changed(u32 ea, u32 size) {                                 // called 
     for (u32 i = 0, n = made_count; i < n; i++) if (SpuThread* t = made[i]) { u32 l = t->sleeps_on; if (l != ~0u && l + 128 > ea && l < ea + size) poke(*t); }
 }
 static const bool flush_way = [] { const char* e = getenv("TMX_FLUSH"); return !e || *e != '0'; }();
+// Gates: a game leaves room in its graphics commands, puts a jump to itself at the beginning of the room and of each line in it, and lets an SPU write over them. On the console a line of 128 bytes counts as there at once. Here it comes in pieces, and the reader could be through the
+// gate while the rest of the line still held the commands of an earlier picture. So the pieces with a gate in them come last, the first of them last of all. word: what a gate at ea looks like. Which of the 16 bytes from ea on (inside one line) hold one: a bit each
+static u32 gates(u32 ea, u32 n, u32 word) {
+    const V swap = _mm_setr_epi8(3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12), first = _mm_setr_epi32(0, 4, 8, 12); u32 r = 0; if (!word) return 0;
+    for (u32 i = 0; i < n; i += 16) r |= (u32)(_mm_movemask_epi8(_mm_cmpeq_epi32(_mm_shuffle_epi8(_mm_loadu_si128((const V*)(g + ea + i)), swap), _mm_add_epi32(_mm_set1_epi32((int)(word + i)), first))) != 0) << (i >> 4); return r;
+}
+static bool any_gate(u32 ea, u32 n, u32 word) {                        // the same question for a long piece, 32 bytes at a time. What is left at its end may be a gate: nothing comes after it
+    const __m256i swap = _mm256_setr_epi8(3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12, 3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12), step = _mm256_set1_epi32(32); __m256i want = _mm256_add_epi32(_mm256_set1_epi32((int)word), _mm256_setr_epi32(0, 4, 8, 12, 16, 20, 24, 28)), hit = _mm256_setzero_si256();
+    for (const u8* at = g + ea; n >= 32; n -= 32, at += 32) { hit = _mm256_or_si256(hit, _mm256_cmpeq_epi32(_mm256_shuffle_epi8(_mm256_loadu_si256((const __m256i*)at), swap), want)); want = _mm256_add_epi32(want, step); } return !_mm256_testz_si256(hit, hit);
+}
+static void copy_gates_last(u32 ea, const u8* from, u32 n, u32 gate) { // whole pieces of 16 bytes inside one line
+    for (u32 i = 0; i < n; i += 16) if (!(gate >> (i >> 4) & 1)) _mm_storeu_si128((V*)(g + ea + i), _mm_loadu_si128((const V*)(from + i)));
+    for (u32 i = n; i;) { i -= 16; if (gate >> (i >> 4) & 1) { _ReadWriteBarrier(); _mm_storeu_si128((V*)(g + ea + i), _mm_loadu_si128((const V*)(from + i))); } }
+}
 static bool same_line(const u8* a, const u8* b) { __m256i x = _mm256_setzero_si256(); for (u32 i = 0; i < 128; i += 32) x = _mm256_or_si256(x, _mm256_xor_si256(_mm256_loadu_si256((const __m256i*)(a + i)), _mm256_loadu_si256((const __m256i*)(b + i)))); return _mm256_testz_si256(x, x); }
 // Sony's libraries put work up with plain stores (cellSpursReadyCountStore: one byte), which nobody sees but the processor of the console. An SPU that slept noticed them when its time was over, a millisecond late:
 // in one game 20,000 times in half a minute, and the main thread stood still meanwhile. So import_call looks after each call of such a library. TMX_LINES=0: not
@@ -97,7 +111,8 @@ static bool put_conditional(SpuThread& t, u32 ea, const u8* from) {
     if (!t.reserved || t.line != ea) return false; volatile LONG* line = (volatile LONG*)&line_version(ea); u32 v = t.version;
     if (InterlockedCompareExchange(line, (LONG)(v | 1), (LONG)v) != (LONG)v) return false;
     if (!same_line(g + ea, t.kept)) { InterlockedExchange(line, (LONG)v); return false; }
-    for (u32 i = 0; i < 128; i += 16) {
+    const u32 gate = gates(ea, 128, gate_word(ea)); for (u32 k = 0; k < 16; k++) {
+        const u32 at = k < 8 ? k : 15 - k, i = at * 16; if ((gate >> at & 1) != k >> 3) continue;
         V was = _mm_load_si128((const V*)(t.kept + i)), now = _mm_loadu_si128((const V*)(from + i)), stays = _mm_cmpeq_epi8(was, now); if (_mm_movemask_epi8(stays) == 0xFFFF) continue;
         alignas(16) s64 cur[2]; _mm_store_si128((V*)cur, was);
         for (;;) {                                                    // bytes that are not what they were belong to a plain store that came just now: they win
@@ -109,7 +124,7 @@ static bool put_conditional(SpuThread& t, u32 ea, const u8* from) {
 }
 static void put_always(u32 ea, const u8* from) {
     volatile LONG* line = (volatile LONG*)&line_version(ea); u32 v; do v = line_read(ea); while (InterlockedCompareExchange(line, (LONG)(v | 1), (LONG)v) != (LONG)v);
-    copy_line(g + ea, from); InterlockedExchange(line, (LONG)(v + 2));
+    if (const u32 gate = gates(ea, 128, gate_word(ea))) [[unlikely]] copy_gates_last(ea, from, 128, gate); else copy_line(g + ea, from); InterlockedExchange(line, (LONG)(v + 2));
 }
 
 // ---- which translated program is in local store. Known by where its bytes come from; whatever overwrites other code makes that code unknown,
@@ -193,6 +208,11 @@ static void copy(u8* to, const u8* from, u32 n) {                     // ascendi
     switch (n) { case 1: *(volatile u8*)to = *from; return; case 2: *(volatile u16*)to = *(const u16*)from; return; case 4: *(volatile u32*)to = *(const u32*)from; return; case 8: *(volatile u64*)to = *(const u64*)from; return; }
     for (; n >= 32; n -= 32, to += 32, from += 32) _mm256_storeu_si256((__m256i*)to, _mm256_loadu_si256((const __m256i*)from)); if (n) _mm_storeu_si128((V*)to, _mm_loadu_si128((const V*)from));
 }
+static void copy_large(u32 ea, const u8* from, u32 n) {               // to main memory: as it stands, or line by line if there are gates. The chip sees memory by the megabyte
+    for (u32 k; n; ea += k, from += k, n -= k) { k = std::min(n, 0x100000 - (ea & 0xFFFFF)); const u32 word = gate_word(ea); if (!word || !any_gate(ea, k, word)) [[likely]] { copy(g + ea, from, k); continue; }
+        for (u32 i = 0, l; i < k; i += l) { l = std::min(k - i, 128 - (ea + i & 127)); if (const u32 gate = gates(ea + i, l, word + i)) copy_gates_last(ea + i, from + i, l, gate); else copy(g + ea + i, from + i, l); } }
+}
+TM_INLINE void copy_out(u32 ea, const u8* from, u32 n) { if (n < 32) copy(g + ea, from, n); else copy_large(ea, from, n); }
 static void signal(SpuThread& t, u32 k, u32 x) { { Shared s(t); t.sig[k] = t.sig_or >> k & 1 && t.sig_full[k] ? t.sig[k] | x : x; t.sig_full[k] = true; } poke(t); }
 }
 namespace tmx { static void keep_beside_log(const rt::SpuThread& t); }
@@ -215,7 +235,7 @@ static void transfer(SpuThread& t, bool put, u32 lsa, u32 eah, u32 ea, u32 n) {
         if (put && maps_code(o_, o, n)) { static std::atomic<bool> told; if (!told.exchange(true)) log("%s writes %X bytes over code of %s, at %X", t.name, n, o_.name, o); }
         if (put) copy(there, t.ls + lsa, n); else copy(t.ls + lsa, there, n); return;
     }
-    if (put) { copy(there, t.ls + lsa, n); _ReadWriteBarrier(); WATCH(t, "writes", ea, n); changed(ea, n); } else {
+    if (put) { copy_out(ea, t.ls + lsa, n); _ReadWriteBarrier(); WATCH(t, "writes", ea, n); changed(ea, n); } else {
 #ifdef TMX_LOOK_ALWAYS                                                // for the test "spuarrivals": without the maps the same must come out
         code_arrives(t, lsa, ea, n);
 #else

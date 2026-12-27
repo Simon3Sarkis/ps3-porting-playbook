@@ -201,6 +201,9 @@ static void start_drawing() {
     card_thread = GetCurrentThreadId(); card_quiet = quiet; gpu::recorder_begins = [] { place_own("recorder"); }; gpu::window_closes = gpu::pipes_halt; if (gpu::window_asked()) gpu::pipes_halt(); { int x = UNUSED; if (!card.compare_exchange_strong(x, USED)) for (;;) Sleep(1000); } gpu::upscale::home = paths.user + "/upscalers"; gpu::chip_start(chip, s); drawing = gpu::device.device != nullptr; if (drawing && game.card_start) game.card_start(g); if (!drawing) stop("The graphics card or its driver cannot be used: Vulkan 1.3 is needed. A newer driver may help.");
 }
 u32 chip_offset_of(u32 ea) { u32 o; return to_offset(ea, o) == OK ? o : ~0u; }      // game.h
+u32 gate_word(u32 ea) {                                                // game.h. In the form 0x20000000 | offset, the only one that a game was seen to use as a gate
+    if (!control) return 0; const u16 p = *(volatile u16*)&io_of_ea[ea >> 20 & 0xFFF]; return p == 0xFFFF ? 0 : 0x20000000 | (u32)p << 20 | (ea & 0xFFFFF);
+}
 u32 commands_read() { return control ? io_address(rd(control + 4)) : 0; }      // game.h: where the drawing thread reads
 static u32 released(u32 at, u32 back) {                               // how many steps of run_queue's loop lie ahead before PUT or a closed gate: what they draw was written before they were released, that is before now
     u32 put = rd(control), n = 0; for (; at != put && n < 1u << 18; n++) {
