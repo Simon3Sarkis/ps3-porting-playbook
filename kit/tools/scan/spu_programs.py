@@ -1,6 +1,6 @@
 """Extracts every SPU program of an EBOOT: python -I tools/scan/spu_programs.py exe/game/EBOOT.elf exe/game/spu
 
-Four kinds are known and translated: ELF files, SPURS jobs (raw images with a JOBCRT header at +0x30 and an info block at the end), SPURS policy modules (raw images for address 0xA00;
+Four kinds are known and translated: ELF files, SPURS jobs (raw images with a JOBCRT header at +0x30 and an info block at the end; those of an early SDK have neither, see old_job), SPURS policy modules (raw images for address 0xA00;
 there may be none, one or several) and modules (raw images with a header that says for which place of local store they are linked). Writes the images and index.json.
 
 What looks like an SPU program and is none of these is listed with its place, on the screen and in index.json under "unknown": it is NOT translated, somebody has to look at it. These are
@@ -71,12 +71,21 @@ def module(o, end):
     if not size: size = min(room, stop) if stop > 48 else room; size = max(48, len(d[o:o + size].rstrip(b'\0')) + 15 & ~15)
     if at % 16 or entry % 4 or not at <= entry < at + size or at + size > 0x40000: return None      # no place or entry that makes sense: listed as unknown
     return dict(kind='module', file=o, va=va(o), size=size, entry=entry, loads=[dict(at=at, file=0, bytes=size, memory=size, code=True)])
+# A job of an early SDK (seen in a program for system software 1.93): raw, linked for no place, begins at its first byte like the later ones, but without their header. Known by one of two things: the four words behind the
+# signature (two times xori $80,$80,2 and a branch to the next instruction), or a word in the data that points to it with its length behind, in bytes and a multiple of 16, as a job's descriptor wants it. The length includes empty
+# memory at the end. Without a pointer it goes up to the last word that is not zero. Code and data are not told apart: header[1], up to where there may be code, is the last word that is not zero
+def old_job(o, end):
+    if o % 128: return None
+    room = end - o; size = next((s for a in address.get(va(o), []) if a + 8 <= len(d) for s in [W(a + 4)] if 0 <= room - s < 0x100 and s % 16 == 0 and s >= 48), 0); used = len(d[o:end].rstrip(b'\0')) + 3 & ~3
+    if not size and (o + 32 > end or [W(o + 16 + 4 * k) for k in range(4)] != [0x4400A850, 0x32000080] * 2): return None
+    size = size or used + 15 & ~15; return dict(kind='job', file=o, va=va(o), size=size, header=[size, min(used, size)] + [0] * 7, info=[0] * 8)
 modules = []; second = []
 for k, o in enumerate(signed):
     if modules and o < modules[-1]['file'] + modules[-1]['size']: second.append((o, modules[-1])); continue      # nothing points to it: a part of the module
     if m := module(o, until(o, signed[k + 1:k + 2])): modules.append(m); continue
     e = until(o, signed[k + 1:k + 2]); reads = {(W(a) >> 7 & 0xFFFF) * 4 for a in range(o + 16, e - 3, 4) if W(a) >> 23 == 0x61}      # lqa: what it loads from fixed places
-    if o % 128 == 0 and ({0x1C0, 0x1D0} <= reads or W(o + 16) >> 23 == 0x61 and [W(o + 20), W(o + 24), W(o + 28)] == [0x1C080082, 0x40800005, 0x24000082]): modules.append(dict(kind='policy', file=o, va=va(o), size=until(o, [x for x in signed[k + 1:] if va(x) in address or module(x, until(x, []))]) - o)); continue
+    if o % 128 == 0 and ({0x1C0, 0x1D0} <= reads or W(o + 16) >> 23 == 0x61 and [W(o + 20), W(o + 24), W(o + 28)] == [0x1C080082, 0x40800005, 0x24000082]): modules.append(dict(kind='policy', file=o, va=va(o), size=until(o, [x for x in signed[k + 1:] if va(x) in address or module(x, until(x, [])) or old_job(x, until(x, []))]) - o)); continue
+    if m := old_job(o, e): modules.append(m); continue
     odd(o, e - o, 'a raw image with a signature', signature=d[o:o + 16].hex(), then=[W(o + 16 + 4 * k) for k in range(4)], pointers=address.get(va(o), [])[:4])
 progs += modules; progs.sort(key=lambda p: p['file'])
 for a, b in list(zip(progs, progs[1:])):

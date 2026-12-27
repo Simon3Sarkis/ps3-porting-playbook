@@ -48,6 +48,16 @@ run('three, only one behind the ELF file', [M, E, module(2, 90), module(3)], [('
 raw = sign(4) + W(0x9D0, 0xE40, 0, 0x40, *[0x40200000] * 30, RETURN); half = sign(6) + W(lqa(3, 0x1C0), stqa(4, 0x1D0), RETURN)
 run('raw images of another kind', [raw, M, half], [('policy', 1)], odd=[0, 2], pointers=[0, 1, 2])
 run('jobs of another kind', [job(b'14'), J, job(magic=1), job(info=False), E], [('job', 1), ('elf', 4)], odd=[0, 2, 3])
+# jobs of an early SDK, without a header: by their first words, or by a pointer with the length behind it (program() puts the next pointer or 12345678 there, so the length is written afterwards)
+early = lambda n, start=True, empty=0: sign(n) + W(*([0x4400A850, 0x32000080] * 2 if start else [0x24FF4081, 0x1CF40081, 0x1C0C0081, 0x3203F680]), *[0x40200000] * 23, RETURN) + bytes(empty)
+run('early jobs by their first words', [E, early(3), M, early(4)], [('elf', 0), ('job', 1), ('policy', 2), ('job', 3)], pointers=[2], sizes={1: 0x80, 3: 0x80})
+run('one that begins otherwise, without a length', [early(3, False), M], [('policy', 1)], odd=[0], pointers=[0, 1])
+def lengths(what, size, want):
+    d, at = program([early(3, False, 0x380), M], [0]); k = d.index(W(0x10000 + at[0], 0x12345678)); d = d[:k + 4] + W(size) + d[k + 8:]
+    with tempfile.TemporaryDirectory() as T:
+        (Path(T) / 'x.elf').write_bytes(d); subprocess.run([sys.executable, '-I', '-B', str(TOOL), str(Path(T) / 'x.elf'), str(Path(T) / 'o')], capture_output=True); j = json.loads((Path(T) / 'o/index.json').read_text())
+        say([(p['size'], p['header'][1]) for p in j['programs'] if p['kind'] == 'job'] == want and ('unknown' in j) == (not want), what)
+lengths('an early job by its length, empty memory at its end', 0x400, [(0x400, 0x80)]); lengths('   not with a length that is too long', 0x500, []); lengths('   nor with one that is far too short', 0x100, []); lengths('   nor with an odd one', 0x3F8, [])
 run('an ELF file that is not whole', [J, elf(cut=True)], [('job', 0)], odd=[1])
 j, at = run('a return in the open', [E, bytes(64) + W(RETURN) + bytes(60), J], [('elf', 0), ('job', 2)]); say([(g['first'], g['count']) for g in j['returns_outside']] == [(at[1] + 64, 1)], '   listed with its place, and none out of the PPU code')
 # modules: a header with the entry, the end and the place in local store

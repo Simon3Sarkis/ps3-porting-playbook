@@ -1,5 +1,8 @@
 # What changed in the kit
 
+## 27 December 2026: SPURS jobs of an early SDK
+- **`tools/scan/spu_programs.py`** finds jobs without a JOBCRT header (seen in a program for system software 1.93). They are known by the four words behind the signature, or by a word in the data that points to them with their length behind it. They were listed as UNKNOWN before and not translated.
+
 ## 26 December 2026, late evening: buttons, triggers and menus, found by the person the port is for's hands
 - **`pc::key_name` knows the buttons of a controller.** The page "Controller buttons" asks it for the name of what was pressed; it had names for keys only, so every button was "none was pressed". For every game whose menu passes `pc::key_name` on. Test: `menu_book_test`, with the real table. A game's `capture(false)` should call `pads_let_go()`, or the button that was the answer works in the menu too.
 - **`TMX_PLUG="26:start,40:r2/0.3"`**: a pretended DualSense that is plugged in. `TMX_PRESS` puts its presses in behind the input layer; this one goes the whole way: SDL, the player's own buttons, the question for a new one. What comes back to the triggers stands in the log. `r2=35/2` pulls the trigger 35 % of its way, `p2=` is a second controller.
