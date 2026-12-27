@@ -93,6 +93,13 @@ TM_INLINE void changed(u32 ea, u32 size) { if (!flush_way) _mm_mfence(); if (lin
 TM_INLINE void copy_line(u8* to, const u8* from) { for (u32 i = 0; i < 128; i += 16) _mm_store_si128((V*)(to + i), _mm_load_si128((const V*)(from + i))); }
 static u32 read_line(u32 ea, u8* to) { for (;;) { u32 v = line_read(ea); copy_line(to, g + ea); _ReadWriteBarrier(); if (*(volatile u32*)&line_version(ea) == v) return v; } }
 static bool line_lost(SpuThread& t) { return *(volatile u32*)&line_version(t.line) != t.version || !same_line(g + t.line, t.kept); }
+// TMX_HOLD_LINE=ADDRESS:EVERY:MS (hexadecimal, decimal, decimal), for tests: a program that takes a lock in this line (its first word was 0 and is not any more) stands still with it for MS milliseconds, every so many times, as if the system gave its thread no processor
+static struct Hold { u32 line = 0, every = 0, ms = 0; std::atomic<u32> taken{ 0 }, held{ 0 }; Hold() { if (const char* e = getenv("TMX_HOLD_LINE"); e && sscanf_s(e, "%x:%u:%u", &line, &every, &ms) != 3) every = 0; } } hold;
+void hold_locks(u32 line, u32 every, u32 ms) { hold.line = line; hold.ms = ms; hold.taken = hold.held = 0; hold.every = every; } u32 locks_held() { return hold.held; }      // for the test
+static void hold_line(u32 ea, bool was_free, const char* name) {
+    if (!hold.every || ea != hold.line || !was_free || !ld32(g + ea) || ++hold.taken % hold.every) return;
+    const u32 n = ++hold.held; if (n <= 20 || n % 50 == 0) log("%s stands still for %u ms with the lock %X, hold %u", name, hold.ms, ea, n); Sleep(hold.ms);
+}
 static bool put_conditional(SpuThread& t, u32 ea, const u8* from) {
     if (!t.reserved || t.line != ea) return false; volatile LONG* line = (volatile LONG*)&line_version(ea); u32 v = t.version;
     if (InterlockedCompareExchange(line, (LONG)(v | 1), (LONG)v) != (LONG)v) return false;
@@ -243,7 +250,7 @@ static void command(SpuThread& t, u32 op) {
         t.reserved = true; t.line = ea; t.version = v; memcpy(t.kept, now, 128); memcpy(t.ls + (k.lsa & (LS - 128)), now, 128); t.mfc.atomic_value = 4; t.mfc.atomic_ready = true; return;
     }
     case 0xB4: { const bool mine = t.reserved && t.line == ea; bool ok = put_conditional(t, ea, t.ls + (k.lsa & (LS - 128))); if (!ok && mine) t.latched |= EV_LOST; t.reserved = false;      // it fails because somebody was quicker, and that is what the event says: programs go to wait for it at once
-        t.mfc.atomic_value = !ok; t.mfc.atomic_ready = true; WATCH(t, ok ? "changes" : "could not change", ea, 128); if (ok) changed(ea, 128); return; }
+        t.mfc.atomic_value = !ok; t.mfc.atomic_ready = true; WATCH(t, ok ? "changes" : "could not change", ea, 128); if (ok) { changed(ea, 128); if (hold.every) [[unlikely]] hold_line(ea, !ld32(t.kept), t.name); } return; }
     case 0xB0: case 0xB8: put_always(ea, t.ls + (k.lsa & (LS - 128))); if (t.reserved && t.line == ea) t.reserved = false; if (op == 0xB0) { t.mfc.atomic_value = 2; t.mfc.atomic_ready = true; } WATCH(t, "replaces", ea, 128); changed(ea, 128); return;
     case 0xC0: case 0xC8: case 0xCC: _mm_mfence(); return;
     case 0xA0: case 0xA1: case 0xA2: transfer(t, true, k.lsa, k.eah, k.eal, 4); return;

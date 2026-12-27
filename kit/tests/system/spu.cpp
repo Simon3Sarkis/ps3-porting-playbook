@@ -191,4 +191,13 @@ static void spu_lost(Ppu& c) {
         take(a); change(a); CHECK(put(a) == 1); CHECK(told()); CHECK(!told()); take(a); CHECK(put(a) == 0); CHECK(!told()); CHECK(put(a) == 1); CHECK(!told());      // the last: there was no reservation, so none was lost
         take(a); change(a); take(b); CHECK(told()); take(a); CHECK(!told()); change(a); take(a); CHECK(told()); take(a); CHECK(!told()); take(a); CHECK(put(b) == 1); CHECK(!told()); out(c, 1, 0); });
 }
-static Test all_[] = { { "spulost", spu_lost }, { "spuarrivals", spu_arrivals }, { "flags", event_flags }, { "spumoves", spu_moves }, { "spulines", spu_lines }, { "spuwake", spu_wake<CONDITIONAL> }, { "spuplain", spu_wake<ALONE> }, { "spulooked", spu_wake<LOOKED> }, { "spuevents", spu_events }, { "spugroups", spu_groups }, { "spucode", spu_code }, { "spuinterrupts", spu_interrupts }, { "spucomputes", spu_computes }, { "shortwaits", short_waits }, { "mailboxes", mailboxes }, { "spukeeps", spu_keeps }, { "places", places } };
+// TMX_HOLD_LINE: whoever takes the lock stands still while it has it, every so many times; not who gives it back, not who changes a lock that is taken, and not at another line
+namespace tmx::rt { void hold_locks(u32 line, u32 every, u32 ms); u32 locks_held(); }
+static void spu_holds(Ppu& c) {
+    u32 lock = mem(128), other = mem(128); LARGE_INTEGER f; QueryPerformanceFrequency(&f); auto now = [&] { LARGE_INTEGER t; QueryPerformanceCounter(&t); return t.QuadPart * 1000.0 / f.QuadPart; };
+    rt::hold_locks(lock, 5, 40); run_group(c, 1, [&](Spu& c, u8* ls, u32) {
+        auto put = [&](u32 l, u32 x) { mfc(c, 0xD0, 0x2000, l, 128); CHECK(in(c, 27) == 4); st32(ls + 0x2000, x); const u32 held = rt::locks_held(); const double t = now(); mfc(c, 0xB4, 0x2000, l, 128); CHECK(!in(c, 27)); CHECK(rd(l) == x); const bool stood = rt::locks_held() != held; if (stood) CHECK(now() - t > 35); return stood; };
+        for (u32 i = 1; i <= 20; i++) { CHECK(!put(other, 1)); CHECK(!put(other, 0)); CHECK(put(lock, 1) == (i % 5 == 0)); CHECK(!put(lock, 2)); CHECK(!put(lock, 0)); } });
+    CHECK(rt::locks_held() == 4); rt::hold_locks(0, 0, 0);
+}
+static Test all_[] = { { "spulost", spu_lost }, { "spuholds", spu_holds }, { "spuarrivals", spu_arrivals }, { "flags", event_flags }, { "spumoves", spu_moves }, { "spulines", spu_lines }, { "spuwake", spu_wake<CONDITIONAL> }, { "spuplain", spu_wake<ALONE> }, { "spulooked", spu_wake<LOOKED> }, { "spuevents", spu_events }, { "spugroups", spu_groups }, { "spucode", spu_code }, { "spuinterrupts", spu_interrupts }, { "spucomputes", spu_computes }, { "shortwaits", short_waits }, { "mailboxes", mailboxes }, { "spukeeps", spu_keeps }, { "places", places } };

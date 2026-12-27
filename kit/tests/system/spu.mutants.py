@@ -41,4 +41,6 @@
     ('spu_threads', 'fopen(path, "wb"); if (!o) return false;', 'fopen(path, "ab"); if (!o) return false;', 'spukeeps'),
     ('spu_threads', 'fopen(path, "wb"); if (!o) return false;', 'fopen(path, "wb"); if (!o) return true;', 'spukeeps'),
     ('spu_threads', 'if (!ok && mine) t.latched |= EV_LOST;', 'if (false) t.latched |= EV_LOST;', 'spulost'), ('spu_threads', 'if (!ok && mine) t.latched |= EV_LOST;', 'if (!ok) t.latched |= EV_LOST;', 'spulost'), ('spu_threads', 'if (was && !(t.latched & EV_LOST) && !(at_line ? as_it_was : !line_lost(t)))', 'if (was && !(t.latched & EV_LOST) && at_line && !as_it_was)', 'spulost'), ('spu_threads', '!(at_line ? as_it_was : !line_lost(t))', '!at_line && line_lost(t)', 'spulost'),
+    ('spu_threads', '|| ++hold.taken % hold.every) return;', ') return;', 'spuholds'), ('spu_threads', '|| ea != hold.line || !was_free', '|| ea != hold.line', 'spuholds'),
+    ('spu_threads', 'if (!hold.every || ea != hold.line ||', 'if (!hold.every ||', 'spuholds'), ('spu_threads', '|| !was_free || !ld32(g + ea) ||', '|| was_free ||', 'spuholds'), ('spu_threads', 'hold %u", name, hold.ms, ea, n); Sleep(hold.ms);', 'hold %u", name, hold.ms, ea, n);', 'spuholds'),
 ]
