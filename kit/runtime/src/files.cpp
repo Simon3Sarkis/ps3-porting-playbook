@@ -149,11 +149,18 @@ BOTH(834, fs_chmod, cellFsChmod) { std::wstring w; if (u64 r = host_path(NAME, f
 static std::string plain_of(const std::string& n) {                    // where the decrypted one lies; one that game.txt does not know: where it would be
     std::string s; const bool disc = starts(n, "/dev_bdvd"); if (clean(n, s)) for (auto& d : game_file().data) if (starts(s, (d.place_of == "disc" ? "/dev_bdvd/" : game_folder() + "/") + d.from)) return d.file; return "exe/sdat/" + std::string(disc ? "disc" : "update") + n.substr(n.find_last_of('/')) + ".unedat";
 }
+static u32 open_plain(const std::string& n) {                          // the decrypted copy of an encrypted file, as a new open file
+    const std::string plain = plain_of(n); HANDLE h = CreateFileA(plain.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) stop("%s is encrypted and %s is missing", n.c_str(), plain.c_str()); auto f = std::make_shared<File>(); f->h = h; f->disc = true; f->path = n; return add(f);
+}
 LIB(cellFsSdataOpen) {
     std::string n = NAME; u32 fd = 0; u64 r = open_file(n, 0, fd); if (r) { st32(m + A(2), ~0u); return r; } char head[4]{}; u64 k; { auto f = find(fd); r = transfer(*f, false, (u8*)head, 4, 0, k); }
-    if (!r && !memcmp(head, "NPD", 4)) { file_close(fd, false); std::string plain = plain_of(n); HANDLE h = CreateFileA(plain.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
-        if (h == INVALID_HANDLE_VALUE) stop("%s is encrypted and %s is missing", n.c_str(), plain.c_str()); auto f = std::make_shared<File>(); f->h = h; f->disc = true; f->path = n; fd = add(f); }
+    if (!r && !memcmp(head, "NPD", 4)) { file_close(fd, false); fd = open_plain(n); }
     st32(m + A(2), fd); return r;
+}
+LIB(cellFsSdataOpenByFd) {  // (open file, flags, new file*, where it begins in there (64 bits), -, -). The game closes its own file itself, so that one stays open, and where it stands does not change
+    const u32 out = A(2); const u64 from = A64(3); if (!out) return EFAULT_; st32(m + out, ~0u); auto f = find(A(0)); if (!f || f->folder) return EBADF_; if (from) stop("%s: an encrypted file inside an archive, at %llX, is not written", f->path.c_str(), from);
+    char head[4]{}; u64 k; if (u64 r = transfer(*f, false, (u8*)head, 4, 0, k)) return r; u32 fd = 0; if (!memcmp(head, "NPD", 4)) fd = open_plain(f->path); else if (u64 r = open_file(f->path, 0, fd)) return r; st32(m + out, fd); return OK;      // not encrypted in this copy: the file as it is
 }
 SYS(815, fs_utime) {  // (path, { last access, last change } in seconds since 1970)
     std::wstring w; if (u64 r = host_path(NAME, true, w)) return r; if (!exists(w)) { host_path(NAME, false, w); return exists(w) ? EACCES_ : ENOENT_; } auto time = [&](u32 at) { u64 t = ld64(m + at) * 10000000 + 116444736000000000ull; return FILETIME{ (DWORD)t, (DWORD)(t >> 32) }; }; FILETIME a = time(A(1)), b = time(A(1) + 8);

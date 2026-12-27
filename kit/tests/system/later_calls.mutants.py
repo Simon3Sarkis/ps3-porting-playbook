@@ -1,4 +1,5 @@
-[('services', '(s64)(s32)A(1) * 60000000)', '(s64)(s32)A(1) * 1000000)', 'latercalls'),
+[('celp', 'LIB(cellCelpEncOpen) { return CELP_FAILED; }', 'LIB(cellCelpEncOpen) { return OK; }', 'notthere'), ('mic', 'LIB(cellMicReadDsp) { return closed_mic(); }', 'LIB(cellMicReadDsp) { return OK; }', 'notthere'), ('services', 'memset(m + A(0), 0, 16); return OK; }              // (16 bytes*)', 'memset(m + A(0), 0, 32); return OK; }              // (16 bytes*)', 'notthere'),
+ ('services', '(s64)(s32)A(1) * 60000000)', '(s64)(s32)A(1) * 1000000)', 'latercalls'),
  ('services', '(y - 1980) << 25', '(y - 1900) << 25', 'latercalls'),
  ('services', 'std::filesystem::remove_all(f.path(), x);', 'std::filesystem::remove(f.path(), x);', 'latercalls'),
  ('saves', 'st32(m + A(1), 1); put_text(A(1) + 4, "Player", 64); } return OK;', 'st32(m + A(1), 0); put_text(A(1) + 4, "Player", 64); } return OK;', 'latercalls'),

@@ -14,6 +14,7 @@ struct Dialog {
     std::vector<std::string> bars;                                    // the line above every progress bar
     bool typing = false; std::u16string typed; u32 limit = 0;         // text input: what is in the field, at most `limit` characters
     std::vector<u32> percent;                                         // how far the bars are
+    bool destroys = false;                                            // yes loses something for good: nobody's yes is ever made up, not with TMX_YES=1 either. The last one, so that a list of values still fits
 };
 using Then = std::function<void(Ppu& c, Answer a, const std::u16string& typed)>;
 

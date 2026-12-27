@@ -16,10 +16,11 @@ static void show(u32 id, const Dialog& d) {
     log("DIALOG %u%s: %s%s", id, d.error ? " (error)" : "", t.c_str(), d.buttons == Buttons::YES_NO ? d.cursor_on_no ? " (yes / NO)" : " (YES / no)" : d.buttons == Buttons::OK ? " (OK)" : "");
 }
 // What the player answers. Without one: the button the cursor stands on. A question that was answered with yes and comes straight back gets a no,
-// or "delete saved data and try again?" would go round for ever on a full disk. A no only turns into a yes with TMX_YES=1, for runs without a player ("Confirm movie skip?").
+// or "delete saved data and try again?" would go round for ever on a full disk. A no only turns into a yes with TMX_YES=1, for runs without a player ("Confirm movie skip?"),
+// and never where something would be lost for good (`destroys`).
 static Answer decide(const Open& o) {
     if (dialogs_give_up) return Answer::CANCEL; if (player_decides) return o.answer;
-    static std::string last_yes; static u64 when; if (o.d.buttons == Buttons::NONE || micros() < o.due) return Answer::NONE; if (o.d.buttons == Buttons::OK) return Answer::YES; static const bool always_yes = getenv("TMX_YES") != nullptr; if (always_yes && o.d.cursor_on_no) return Answer::YES; if (o.d.cursor_on_no) return Answer::NO; if (o.d.repeats_ok) return Answer::YES;
+    static std::string last_yes; static u64 when; if (o.d.buttons == Buttons::NONE || micros() < o.due) return Answer::NONE; if (o.d.buttons == Buttons::OK) return Answer::YES; if (o.d.destroys) return Answer::NO; static const bool always_yes = getenv("TMX_YES") != nullptr; if (always_yes && o.d.cursor_on_no) return Answer::YES; if (o.d.cursor_on_no) return Answer::NO; if (o.d.repeats_ok) return Answer::YES;
     if (o.d.text == last_yes && o.due - MOMENT - when < AT_ONCE) { last_yes.clear(); return Answer::NO; } last_yes = o.d.text; when = micros(); return Answer::YES;
 }
 static const u64 STAYS = ~0ull;                                       // this one is always the first: the others come and go below it

@@ -3,6 +3,8 @@
     ('net', '(o->ip && ip && o->ip != ip)', 'true', 'sockets'),
     ('net', 'o->stream() != s.stream() || ', '', 'sockets'),
     ('net', 'return N_NETUNREACH;', 'return 0;', 'sockets'),
+    ('net', 'if (!s->connected) return fail(c, N_NOTCONN); put_address(m, A(1), A(2), s->to_ip, s->to_port);', 'put_address(m, A(1), A(2), s->to_ip, s->to_port);', 'sockets'), ('net', 's->to_ip, s->to_port); return OK; }\nLIB(sys_net_abort', 's->ip, s->port); return OK; }\nLIB(sys_net_abort', 'nethome'),
+    ('net', 'LIB(gethostbyaddr) { fail(c, N_NETUNREACH); return 0; }', 'LIB(gethostbyaddr) { return 0; }', 'addresses'),
     ('net', 'if (ip == ~0u && !s->option(BROADCAST)) return fail(c, N_ACCES);', '', 'sockets'),
     ('net', 'return (u32)c.r[13] - 0x7030 + 0x2C;', 'static u32 at = library_memory.take(16, 16); return at;', 'sockets'),
     ('net', 'if (fd >= 1024) return 0;', '', 'sockets'),

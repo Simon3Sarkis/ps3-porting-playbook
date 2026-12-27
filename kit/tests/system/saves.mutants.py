@@ -1,4 +1,9 @@
 [  # planted mistakes for saves.cpp, trophies.cpp and dialogs.cpp
+    ('saves', 'if (q.away && p == "*|") p = game_file().title_id + "|";', 'if (p == "*|") { p = "|"; for (auto& n : names()) p += n + "|"; }', 'savedelete'), ('saves', 'd.cursor_on_no = d.can_cancel = d.destroys = true;\n', 'd.can_cancel = d.destroys = true;\n', 'savedelete'), ('saves', 'd.cursor_on_no = d.can_cancel = d.destroys = true;\n', 'd.cursor_on_no = d.can_cancel = true;\n', 'savedelete'),
+    ('saves', 'if (a == Answer::YES) { q.dir = s.name; return OK; } if (a != Answer::NO) break;', 'if (a != Answer::CANCEL) { q.dir = s.name; return OK; } break;', 'savedelete'), ('saves', 'if (string_at(of + 48 * i, 32) == s.name) { w', 'if (true) { w', 'savedelete'), ('saves', 'mark == 3 ? w[i]->written > w[first]->written', 'mark == 3 ? w[i]->written < w[first]->written', 'savedelete'),
+    ('saves', 'ok = ok && !there(dir + rest);', ';', 'savedelete'), ('saves', '!rename(dir, gone)', '!drop(dir)', 'savedelete'), ('saves', 'if (!drop(gone) && !there(gone + L"/PARAM.SFO")) rename(gone, dir);', 'drop(gone);', 'savedelete'),
+    ('saves', 'd.error = true; dialog_ask(d); return false; }', 'd.error = true; return false; }', 'savedelete'), ('saves', 'n.resize(n.size() - 4); if (good_name(n, 32)) v.insert(n);', 'n.resize(n.size() - 4); if (n.ends_with("~gone")) n.resize(n.size() - 5); if (good_name(n, 32)) v.insert(n);', 'savedelete'), ('saves', ' drop(dir + L"~gone", heir);', '', 'savedelete'),
+    ('saves', 'st32(g + get_.at + 36, size);', '', 'savedelete'), ('saves', 'if (x < INVALID || x > LAST_QUIET) r = E_PARAM; else if', 'if', 'savedelete'), ('saves', 'else if (x < 0) r = E_CBRESULT;', '', 'savedelete'), ('saves', 'if (a == Answer::YES && delete_save(n)) r = OK;', 'if (a == Answer::YES) { drop(s.dir); r = OK; }', 'savedelete'), ('saves', 'if (q.away) st32(g + out.at, 1);', '', 'savedelete'), ('dialogs', 'if (o.d.destroys) return Answer::NO; ', '', 'noyes'),
     ('saves', 'if (FindClose(s); save_is_link(self.dwFileAttributes, self.dwReserved0))', 'if (FindClose(s); false)', 'savecrash'),
     ('saves', 'attributes & FILE_ATTRIBUTE_REPARSE_POINT && IsReparseTagNameSurrogate(tag)', '(attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0', 'savecrash'),
     ('saves', 'bool fresh = there(dir + L"~new");', 'bool fresh = false;', 'savecrash'),
@@ -16,7 +21,7 @@
     ('saves', 'if (again > 1) { s.sfo.clear(); s.files.clear();', 'if (again > 1) { s.sfo.clear();', 'saveparts'),
     ('saves', 'dirs = q.automatic ? 0 : ', 'dirs = ', 'savegame'),
     ('saves', 'const Save &x = up ? a : b, &y = up ? b : a;', 'const Save &x = a, &y = b;', 'savefixed'),
-    ('saves', 'd.cursor_on_no = d.can_cancel = true;', 'd.can_cancel = true;', 'savefixed'),
+    ('saves', 'd.cursor_on_no = d.can_cancel = d.destroys = true; d.text = "Delete', 'd.can_cancel = true; d.text = "Delete', 'savefixed'),
     ('saves', 'dialog = 0; u64 r = talk(c, q, result, dialog);', 'dialog = 0; working = false; u64 r = talk(c, q, result, dialog);', 'savebusy'),
     ('saves', 'if (q.errors == 2 && t == last) return error;', '', 'savecases'),
     ('saves', 'if (A(1)) { memset(m + A(1), 0, 64);', 'if (A(1)) {', 'users'),

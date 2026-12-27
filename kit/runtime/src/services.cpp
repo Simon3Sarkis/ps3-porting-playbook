@@ -141,4 +141,8 @@ LIB(cellRtcGetDosTime) {  // (time*, DOS time*): years from 1980 on, seconds in 
 LIB(cellRtcTickAddMicroseconds) { st64(m + A(0), ld64(m + A(1)) + A64(2)); return OK; }
 LIB(cellRtcTickAddDays) { st64(m + A(0), ld64(m + A(1)) + (u64)((s64)(s32)A(2) * 86400000000ll)); return OK; }
 LIB(cellRtcConvertUtcToLocalTime) { TIME_ZONE_INFORMATION z; u32 k = GetTimeZoneInformation(&z); s64 bias = z.Bias + (k == TIME_ZONE_ID_DAYLIGHT ? z.DaylightBias : 0); st64(m + A(1), ld64(m + A(0)) - (u64)(bias * 60000000)); return OK; }
+// Pictures that the player takes with the console's own menu: there is no such menu here
+LIB(cellScreenShotEnable) { return OK; }
+LIB(cellScreenShotSetParameter) { return A(0) ? (u64)OK : 0xFFFFFFFF8002D102ull; }      // ({ title of the picture*, of the game*, comment*, 0 })
+LIB(sys_get_bd_media_id) { if (A(0)) memset(m + A(0), 0, 16); return OK; }              // (16 bytes*): the number of the single disc. The port does not know it
 }

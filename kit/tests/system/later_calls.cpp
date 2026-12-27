@@ -45,3 +45,10 @@ static void quiet_list(Ppu& c) {      // the game only wants to know which saved
     c.r[1] = at - 0x100; st64(g + at - 0x100 + 0x70, 0x11); st64(g + at - 0x100 + 0x78, 0x2233); CHECK(!L(cellSaveDataUserListAutoLoad, 0, 1, 0, list, b, back, 0, 0)); CHECK(!list_found && list_user == 0x2233); CHECK(!L(cellSaveDataListAutoLoad, 0, 0, list, b, back, 0, 0, 0)); CHECK(list_user == 0x11); c.r[1] = at;
 }
 static Test t6("quietlist", quiet_list);
+static void not_there(Ppu& c) {      // what this console does not have: a microphone, an encoder for the voice, a menu that takes pictures, the number of the disc
+    const u64 no_mic = 0xFFFFFFFF80140103ull, not_open = 0xFFFFFFFF80140107ull, failed = 0xFFFFFFFF80614001ull, argument = 0xFFFFFFFF80614003ull; const u32 a = mem(64); memset(g + a, 0xEE, 64); auto untouched = [&](u32 from) { for (u32 i = from; i < 64; i++) if (g[a + i] != 0xEE) return false; return true; };
+    const bool mine = !L(cellMicInit); CHECK(L(cellMicReadDsp, 0, a, 64) == not_open); CHECK(L(cellMicSetSignalAttr, 0, 1, a) == not_open); if (mine) { CHECK(!L(cellMicEnd)); CHECK(L(cellMicReadDsp, 0, a, 64) == no_mic); CHECK(L(cellMicSetSignalAttr, 0, 1, a) == no_mic); }
+    CHECK(L(cellCelpEncQueryAttr, a, a + 16) == failed); CHECK(L(cellCelpEncQueryAttr, 0, a) == argument); CHECK(L(cellCelpEncOpen, a, a + 16, a + 32) == failed); for (const char* n : { "cellCelpEncStart", "cellCelpEncEncodeFrame", "cellCelpEncWaitForOutput", "cellCelpEncGetAu", "cellCelpEncEnd", "cellCelpEncClose" }) CHECK(run(c, find_library(n), { a, a + 16, a + 32 }) == argument); CHECK(untouched(0));
+    CHECK(!L(cellScreenShotEnable)); CHECK(!L(cellScreenShotSetParameter, a)); CHECK(L(cellScreenShotSetParameter, 0) == 0xFFFFFFFF8002D102ull); CHECK(untouched(0)); CHECK(!L(sys_get_bd_media_id, a)); CHECK(!ld64(g + a) && !ld64(g + a + 8) && untouched(16)); CHECK(!L(sys_get_bd_media_id, 0));
+}
+static Test t7("notthere", not_there);

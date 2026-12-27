@@ -16,6 +16,8 @@ LIB(cellMicStart) { return closed_mic(); }
 LIB(cellMicStop) { return closed_mic(); }
 LIB(cellMicReset) { return closed_mic(); }
 LIB(cellMicRead) { return closed_mic(); }
+LIB(cellMicReadDsp) { return closed_mic(); }
+LIB(cellMicSetSignalAttr) { return closed_mic(); }                     // (device, what, value*)
 LIB(cellMicGetSignalState) { return closed_mic(); }
 LIB(cellMicGetType) { return !mic_on ? MIC_NOT_INIT : A(1) ? MIC_NO_DEVICE : MIC_PARAM; }
 }

@@ -3,6 +3,7 @@
     ('np', 'st32(m + A(0), ~0u); return OK)', 'st32(m + A(0), 0); return OK)', 'npsignedout'),
     ('np', '!A(1), return ENOENT_)', '!A(1), return NP_OFFLINE)', 'npsignedout'),
     ('np', 'MANAGER(sceNpManagerSubSignin, !A(1), return NP_OFFLINE)', 'MANAGER(sceNpManagerSubSignin, !A(1), return OK)', 'npsignedout'),
+    ('np', 'MANAGER(sceNpManagerGetSigninId, !A(0), return NP_OFFLINE)', 'MANAGER(sceNpManagerGetSigninId, !A(0), return OK)', 'npsignedout'), ('np', '!np_on ? FRIENDLIST_NOT_INITIALIZED :', '!np_on ? NP_NOT_INITIALIZED :', 'npsignedout'), ('np', '? FRIENDLIST_INVALID_ARGUMENT : NP_OFFLINE;', '? NP_INVALID_ARGUMENT : NP_OFFLINE;', 'npsignedout'), ('np', '? FRIENDLIST_INVALID_ARGUMENT : NP_OFFLINE;', '? (u64)FRIENDLIST_INVALID_ARGUMENT : OK;', 'npsignedout'),
     ('np', '!A(3), BASIC_NO_EVENT)', '!A(3), OK)', 'npsignedout'),
     ('np', 'np_on = basic_on = false; return OK;', 'np_on = false; return OK;', 'npsignedout'),
     ('np', 'return BASIC_NOT_REGISTERED; basic_on = false; return OK; }', 'return BASIC_NOT_REGISTERED; return OK; }', 'npsignedout'),

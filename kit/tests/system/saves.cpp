@@ -1,9 +1,11 @@
 // Saved games, users, trophies and system dialogs. The callbacks here do what the game's own do (saves: 183678, 183910, 1841F8, 183F44, 184528; trophies: 1AE748).
 #include "test.h"
 #include "dialogs.h"
+#include "game_file.h"
 #include "window.h"
 #include <filesystem>
 #include <fstream>
+#include <thread>
 namespace fs = std::filesystem;
 
 // ---- a user folder for this run only
@@ -109,6 +111,58 @@ static void t_savefixed(Ppu& c) {
     st32(g + list + 4, 1); CHECK(fixed(true, "TEST", 2, [] { G.option = 1; }) == 0 && G.dirs.starts_with("2:TEST-2,1 TEST-FIXED-")); CHECK(fixed(true, "TEST", 1, [] { G.pick = "../BAD"; }) == 0xFFFFFFFF8002B404ull); CHECK(fixed(true, "TEST", 1, [] { G.option = 5; }) == 0xFFFFFFFF8002B404ull);
     std::string sfo = slurp(h.save() / "PARAM.SFO"); u64 r = L(cellSaveDataDelete2, ~0u); CHECK(r == 1 && slurp(h.save() / "PARAM.SFO") == sfo && fs::exists(h.save("OTHER")) && fs::exists(h.save("TEST-2")));   // nobody is there to say yes: nothing is deleted
 }
+// A made-up player, who says one answer after the other and then cancels. Without answers nobody is there. Every question has to be one that loses something, with the cursor on no
+static u32 asked; static std::string error_shown; template <class F> static u64 player_says(std::vector<Answer> answers, F f) {
+    std::atomic<bool> over{ false }; asked = 0; error_shown.clear(); player_decides = !answers.empty();
+    std::thread player([&] { u32 last = 0; for (size_t i = 0; !over; Sleep(1)) { Dialog d; const u32 x = dialog_in_front(d); if (answers.empty() || !x || x == last || d.buttons == Buttons::NONE) continue; last = x; if (d.buttons == Buttons::OK) { if (d.error) error_shown = d.text; dialog_answer(x, Answer::YES); continue; } asked++; CHECK(d.cursor_on_no && d.destroys && d.can_cancel && d.text.find("load") == std::string::npos); dialog_answer(x, i < answers.size() ? answers[i++] : Answer::CANCEL); } });
+    const u64 r = f(); over = true; player.join(); player_decides = false; return r;
+}
+// The player picks one to delete. Only this game's own go, only the one that was said yes to, and nothing when nobody answers (run it with TMX_YES=1 too)
+static struct { u32 mark; const char* named; std::vector<const char*> of; s32 result; u32 seen, first; } P;
+static u64 list_back(Ppu& c, u8*) {
+    const u32 r = (u32)c.r[3], in = (u32)c.r[4], out = (u32)c.r[5]; P.first = rd(out); P.seen = rd(in); const u32 of = mem(48 * 8); memset(g + of, 0, 48 * 8); for (size_t i = 0; i < P.of.size(); i++) strcpy(text(g, of + 48 * (u32)i), P.of[i]);
+    st32(g + out, P.mark); st32(g + out + 4, P.named ? str(P.named) : 0); st32(g + out + 8, (u32)P.of.size()); st32(g + out + 12, P.of.empty() ? 0 : of); st32(g + r, (u32)P.result); return 0;
+}
+static u32 gone_calls, gone_user, gone_kb; static s32 gone_result; static std::string gone_name; static u64 gone_back(Ppu& c, u8*) { gone_calls++; gone_user = rd(A(0) + 16); gone_name = text(g, A(1) + 4); gone_kb = rd(A(1) + 36); CHECK(rd(A(1) + 40)); st32(g + A(0), (u32)gone_result); return 0; }
+static void t_savedelete(Ppu& c) {
+    Home h; const std::string id = game_file().title_id, one = id + "-A", two = id + "-B"; static u32 li = native_descriptor(list_back), back = native_descriptor(gone_back); u32 list = mem(16); memset(g + list, 0, 16);
+    auto make = [&](const std::string& n, int hours) { G.steps = { { 1, 0, "SYS-DATA", 0, 5, 5, "hello" } }; CHECK(with(c, true, [] {}, n.c_str()) == 0); fs::last_write_time(h.save(n.c_str()), fs::file_time_type::clock::now() - std::chrono::hours(hours)); }; make(one, 9); make(two, 6); make("OTHER-GAME", 3);
+    spill(h.dir / "dev_hdd0/home/00000001/KEEP.TXT", "mine"); spill(h.dir / "dev_hdd0/game/" / id / "USRDIR/KEEP.TXT", "mine");      // beside the saved games: nothing may reach it
+    auto there = [&] { return std::string(fs::exists(h.save(one.c_str())) ? "A" : "") + (fs::exists(h.save(two.c_str())) ? "B" : "") + (fs::exists(h.save("OTHER-GAME") / "SYS-DATA") ? "O" : "") + (slurp(h.dir / "dev_hdd0/home/00000001/KEEP.TXT") == "mine" && slurp(h.dir / "dev_hdd0/game/" / id / "USRDIR/KEEP.TXT") == "mine" ? "" : " MORE IS GONE"); };
+    auto ask = [&](const char* prefix, std::vector<const char*> of, u32 seen, std::vector<Answer> answers, s32 result = 0, u32 mark = 1, const char* named = nullptr) {
+        st32(g + list + 8, str(prefix)); P = { mark, named, of, result, 99, 0 }; gone_calls = 0; u32 b = set_buffer(8, 2, 48 * 8); const u64 r = player_says(answers, [&] { return L(cellSaveDataUserListDelete, 0, list, b, li, back, ~0u, 7); }); CHECK(P.seen == seen && P.first == 1); return r; };
+    const std::vector<const char*> all = { one.c_str(), two.c_str(), "OTHER-GAME" }; const Answer YES = Answer::YES, NO = Answer::NO; const u64 BAD = 0xFFFFFFFF8002B404ull;
+    CHECK(ask("*", all, 2, {}) == 1 && there() == "ABO" && !gone_calls);                                                                    // nobody is there: no yes is made up
+    CHECK(ask("*", all, 2, { NO, NO }) == 1 && there() == "ABO" && !gone_calls); CHECK(ask("*", all, 2, { Answer::CANCEL }) == 1 && there() == "ABO");
+    CHECK(ask("*", all, 2, {}, 1) == 0 && there() == "ABO"); CHECK(ask("*", all, 2, {}, -2) == 0xFFFFFFFF8002B401ull && there() == "ABO");      // the game leaves it at the list
+    // names that would lead out of the folder, or to more than was asked for, find nothing, whatever the player says
+    for (const char* p : { "", "..", ".", "../", "/", "**", "*|", "?", "|", "|*", "*.*", "..|../..", "\\" }) CHECK(ask(p, all, 0, { YES, YES, YES }) == 1 && there() == "ABO" && !gone_calls);
+    CHECK(ask("*", { "", ".", "..", "../savedata", "*", "../../game", "C:", (one + "/..").c_str() }, 2, { YES, YES, YES }) == 1 && there() == "ABO"); CHECK(ask("*", { "OTHER-GAME" }, 2, { YES }) == 1 && there() == "ABO");      // nor what the list function names itself
+    CHECK(ask("*", all, 2, { NO, NO }, 0, 0, "../..") == 1 && there() == "ABO"); CHECK(ask("*", all, 2, { YES }, 0, 0) == BAD && ask("*", all, 2, { YES }, 0, 9) == BAD && there() == "ABO"); CHECK(L(cellSaveDataUserListDelete, 0, list, 0, li, back, ~0u, 7) == BAD);
+    {   // a state left over from saving, which another program holds: nothing is deleted, or the old one would come back
+        const fs::path left = h.save((one + "~old").c_str()); spill(left / "SYS-DATA", "old"); fs::copy_file(h.save(one.c_str()) / "PARAM.SFO", left / "PARAM.SFO"); HANDLE f = CreateFileW((left / "SYS-DATA").c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr); CHECK(f != INVALID_HANDLE_VALUE);
+        CHECK(ask(one.c_str(), all, 1, { YES }) == 0xFFFFFFFF8002B402ull && there() == "ABO" && !gone_calls && error_shown.find("could not be deleted") != std::string::npos); CloseHandle(f); }
+    make(one, 9); auto old = [&](std::vector<Answer> a) { return player_says(a, [&] { return L(cellSaveDataDelete2, ~0u); }); }; auto hold = [&](const std::string& n) { HANDLE f = CreateFileW((h.save(n.c_str()) / "SYS-DATA").c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr); CHECK(f != INVALID_HANDLE_VALUE); return f; };
+    {   // a file of the saved game itself, held open by another program: the player hears of it, and nothing at all is lost
+        const std::string sfo = slurp(h.save(one.c_str()) / "PARAM.SFO"); auto whole = [&] { return there() == "ABO" && slurp(h.save(one.c_str()) / "PARAM.SFO") == sfo && slurp(h.save(one.c_str()) / "SYS-DATA") == "hello" && !fs::exists(h.save((one + "~gone").c_str())) && error_shown.find("could not be deleted") != std::string::npos; };
+        HANDLE f = hold(one); CHECK(ask(one.c_str(), all, 1, { YES }) == 0xFFFFFFFF8002B402ull && !gone_calls && whole()); CHECK(old({ YES, NO, NO }) == 1 && asked == 3 && whole()); CloseHandle(f); }
+    {   // what is left of a deletion that was stopped in the middle, held as well: no list shows it. It goes when the game saves under that name again
+        fs::rename(h.save(one.c_str()), h.save((one + "~gone").c_str())); HANDLE f = hold(one + "~gone"); CHECK(ask("*", all, 1, { NO }) == 1 && asked == 1); CHECK(old({ NO, NO }) == 1 && asked == 2 && there() == "BO"); CloseHandle(f); make(one, 9); CHECK(there() == "ABO" && !fs::exists(h.save((one + "~gone").c_str()))); }
+    // what the done function hears and says: every file in whole KB and 35 for the console's own, as when loading, without what the player put there
+    spill(h.save(one.c_str()) / "MORE.BIN", std::string(2049, 'm')); spill(h.save(one.c_str()) / "about this one.txt", kData); CHECK(ask(one.c_str(), all, 1, { YES }) == 0 && there() == "BO" && gone_kb == 1 + 3 + 35);
+    for (auto [says, back] : std::initializer_list<std::pair<s32, u64>>{ { 1, 0 }, { 2, 0 }, { -1, 0xFFFFFFFF8002B401ull }, { -5, 0xFFFFFFFF8002B401ull }, { 3, BAD }, { -6, BAD } }) { make(one, 9); gone_result = says; CHECK(ask(one.c_str(), all, 1, { YES }) == back && gone_calls == 1 && there() == "BO" && gone_kb == 36 && error_shown.empty() == !back); } gone_result = 0; make(one, 9);
+    spill(h.save(one.c_str()) / "backup/x.txt", "mine"); CHECK(ask("*", all, 2, { YES }, 0, 0, one.c_str()) == 0 && gone_calls == 1 && !fs::exists(h.save(one.c_str()) / "PARAM.SFO") && slurp(h.save(one.c_str()) / "backup/x.txt") == "mine" && !fs::exists(h.save((one + "~old").c_str())));      // the player's own folder stays, and the saved game counts as deleted
+    fs::remove_all(h.save(one.c_str())); make(one, 9);
+    CHECK(ask("*", all, 2, { NO, YES }) == 0 && there() == "BO" && gone_calls == 1 && gone_name == one && gone_user == 7); make(one, 9);      // the newest is asked about first
+    CHECK(ask("*", all, 2, { YES }, 0, 4) == 0 && there() == "BO" && gone_name == one); make(one, 9); CHECK(ask("*", all, 2, { YES }, 0, 2) == 0 && there() == "BO"); make(one, 9); CHECK(ask("*", all, 2, { YES }, 0, 3) == 0 && there() == "AO" && gone_name == two);      // the oldest, the last, the newest
+    CHECK(ask("*", all, 1, { YES }) == 0 && there() == "O"); CHECK(ask("*", all, 0, { YES }) == 1 && there() == "O" && !gone_calls); CHECK(ask("OTHER", all, 1, { YES }) == 0 && there().empty() && gone_name == "OTHER-GAME");      // another game's only when the game asks for it by name
+    // the older call with the console's own list
+    make(one, 9); make(two, 6); CHECK(old({}) == 1 && there() == "AB"); CHECK(old({ NO, YES }) == 0 && there() == "A"); CHECK(old({ Answer::CANCEL }) == 1 && there() == "A");
+}
+static void t_noyes(Ppu&) {   // a yes that loses something is never made up, wherever the cursor stands
+    Dialog d; d.buttons = Buttons::YES_NO; d.text = "Go on?"; CHECK(dialog_ask(d) == Answer::YES); d.destroys = true; for (bool no : { false, true }) for (bool repeats : { false, true }) { d.cursor_on_no = no; d.repeats_ok = repeats; d.text += "?"; CHECK(dialog_ask(d) == Answer::NO); }
+    CHECK(player_says({ Answer::YES }, [&] { d.can_cancel = d.cursor_on_no = true; return (u64)dialog_ask(d); }) == (u64)Answer::YES);
+}
 static void t_savebusy(Ppu& c) {
     Home h; G.steps = {}; again(); G.wait = 300; static u32 st = native_descriptor(stat_back), fi = native_descriptor(file_back); u32 b = set_buffer(0, 2, 112), dir = str("TEST-FIXED-"); std::atomic<int> fine{ 0 }, busy{ 0 }; (void)c;
     go(c, 2, [&](Ppu& x, int i) { Sleep(i * 100); u64 r = run(x, find_library("cellSaveDataAutoSave2"), { 0, dir, 0, b, st, fi, ~0u, 0 }); fine += r == 0; busy += r == 0xFFFFFFFF8002B408ull; }); CHECK(fine == 1 && busy == 1); CHECK(save_game(c) == 0);
@@ -208,4 +262,4 @@ static void t_gamma(Ppu& c) {
     u32 f = native_descriptor(on_button), k = mem(40); answers = 0; CHECK(L(cellWebBrowserInitialize, f, ~0u) == 0 && !answers); pump(c); CHECK(answers == 1 && button == 1); CHECK(L(cellWebBrowserShutdown) == 0); pump(c); CHECK(answers == 2 && button == 4); memset(g + k, 0xEE, 40);
     CHECK(L(cellWebBrowserConfigWithVer, k, 0x100) == 0 && L(cellWebBrowserConfigSetHeapSize, k, 5) == 0 && L(cellWebBrowserConfigSetFunction, k, 6) == 0 && L(cellWebBrowserConfigSetDisableTabs, k) == 0 && rd(k) == 0x100 && rd(k + 4) == 5 && rd(k + 16) == 6 && rd(k + 20) == 1 && rd(k + 36) == 0xEEEEEEEE && L(cellWebBrowserDestroy2) == 0);
 }
-static Test tests[] = { { "savegame", t_savegame }, { "savecases", t_savecases }, { "saveparts", t_saveparts }, { "savecrash", t_savecrash }, { "savefixed", t_savefixed }, { "savebusy", t_savebusy }, { "saveclose", t_saveclose }, { "saveheld", t_saveheld }, { "saveforeign", t_saveforeign }, { "users", t_users }, { "trophies", t_trophies }, { "messages", t_messages }, { "typing", t_typing }, { "gameerrors", t_gameerrors }, { "gamma", t_gamma } };
+static Test tests[] = { { "savegame", t_savegame }, { "savecases", t_savecases }, { "saveparts", t_saveparts }, { "savecrash", t_savecrash }, { "savefixed", t_savefixed }, { "savedelete", t_savedelete }, { "noyes", t_noyes }, { "savebusy", t_savebusy }, { "saveclose", t_saveclose }, { "saveheld", t_saveheld }, { "saveforeign", t_saveforeign }, { "users", t_users }, { "trophies", t_trophies }, { "messages", t_messages }, { "typing", t_typing }, { "gameerrors", t_gameerrors }, { "gamma", t_gamma } };

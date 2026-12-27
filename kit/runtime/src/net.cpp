@@ -62,6 +62,9 @@ LIB(socket) {
 LIB(socketclose) { SOCKET(s); sockets.erase(A(0)); close_socket(s); return OK; }
 LIB(bind) { u32 ip, port; SOCKET(s); if (u32 e = address(m, A(1), A(2), ip, port)) return fail(c, e); if (s->port) return fail(c, N_INVAL); if (ip && !own(ip)) return fail(c, N_ADDRNOTAVAIL); if (port && taken(*s, ip, port)) return fail(c, N_ADDRINUSE); s->ip = ip; s->port = port; name(*s); return OK; }
 LIB(getsockname) { SOCKET(s); if (!A(1) || !A(2)) return fail(c, N_FAULT); put_address(m, A(1), A(2), s->ip, s->port); return OK; }
+LIB(getpeername) { SOCKET(s); if (!A(1) || !A(2)) return fail(c, N_FAULT); if (!s->connected) return fail(c, N_NOTCONN); put_address(m, A(1), A(2), s->to_ip, s->to_port); return OK; }
+LIB(sys_net_abort_resolver) { return OK; }                              // (thread, flags): ends a question to a name server. None is ever asked, so no thread waits for one
+LIB(gethostbyaddr) { fail(c, N_NETUNREACH); return 0; }                 // (address*, size, family): no name server can be asked, so no name is known
 LIB(listen) { SOCKET(s); if (!s->stream()) return fail(c, N_OPNOTSUPP); if (s->connected) return fail(c, N_INVAL); name(*s); s->listening = true; s->backlog = std::clamp<s32>((s32)A(1), 1, 128); return OK; }
 LIB(connect) {
     u32 ip, port; SOCKET(s); if (u32 e = address(m, A(1), A(2), ip, port)) return fail(c, e); if (s->listening) return fail(c, N_OPNOTSUPP); if (s->stream() && s->connected) return fail(c, N_ISCONN);
