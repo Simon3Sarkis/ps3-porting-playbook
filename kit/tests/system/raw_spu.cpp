@@ -10,6 +10,7 @@ static u32 enter_first(Spu& c, u8* ls, u32) { begun++; first_body(c, ls); return
 static u32 enter_second(Spu& c, u8* ls, u32) { begun++; second_body(c, ls); return kSpuExit; }
 static SpuFn* const kFirst[(BYTES + 0x60 - 0x90) / 4] = { enter_first }; static SpuFn* const kSecond[0x400] = { enter_second }; static const u32 kRuns1[][2] = { { 0x90, 0x4800 }, { 0x4900, BYTES + 0x60 } }, kRuns2[][2] = { { 0x90, 0x1090 } };
 extern SpuProgram raw_first, raw_second; SpuProgram raw_first{ "rawpart", 0, 0x90, BYTES + 0x60, 0x90, false, IMAGE, BYTES, kFirst, 0x30, 2, kRuns1 }, raw_second{ "rawother", 0, 0x90, 0x1090, 0x90, false, OTHER, 0x1030, kSecond, 0x30, 1, kRuns2 };
+extern SpuProgram apart;                                               // spu.cpp: a program in two segments
 namespace tmx::rt { extern u32 raw_wait; void failures_start(); }
 void spu_images(); void run_group(Ppu& c, u32 n, std::function<void(Spu&, u8*, u32)> f, std::function<void()> meanwhile);      // spu.cpp
 static u32 in(Spu& c, u32 k) { c.at = 0x1230; return spu_read_channel(c, c.ls, k); }
@@ -60,6 +61,8 @@ static void raw_spu(Ppu& c) {
     u32 got[4]{}; second_body = [&](Spu& c, u8*) { for (u32& x : got) x = in(c, 29); CHECK(!spu_channel_count(c, c.ls, 29)); step = 20; in(c, 29); }; for (u32 i = 1; i < 6; i++) reg(c, 0, 0x4400C, i); start(c, 0); wait_for(step, 20); CHECK(got[0] == 1 && got[1] == 2 && got[2] == 3 && got[3] == 5); halt(c, 0);
     // code that a plain store has changed is no longer believed to be the program's, the rest is
     load(c, 0, IMAGE, BYTES); st32(g + RAW + 0x5058, 1); first_body = [&](Spu& c, u8*) { u32 k = 0; while (k < c.loaded_count && c.loaded[k].program != &raw_first) k++; CHECK(k < c.loaded_count && c.loaded[k].lo == 0x90 && c.loaded[k].hi == 0x5058); step = 30; }; start(c, 0); wait_for(step, 30); halt(c, 0);
+    // each segment of a program is compared with its own place in the file
+    second_body = [&](Spu& c, u8*) { u32 bytes = 0; for (u32 k = 0; k < c.loaded_count; k++) if (c.loaded[k].program == &apart) bytes += c.loaded[k].hi - c.loaded[k].lo; CHECK(bytes == 0x600); step = 40; }; piece(c, 0, 0x60, OTHER, 0x1030); for (u32 k = 0; k < 2; k++) piece(c, 0, apart.parts[k].at, apart.guest + apart.parts[k].file, apart.parts[k].bytes); start(c, 0); wait_for(step, 40); halt(c, 0);
     CHECK(!S(161, 0)); CHECK(!S(161, 1));
 }
 // Local store of a raw SPU is main memory: other SPUs, of a group and raw ones, copy into it and out of it; who watches a line there wakes

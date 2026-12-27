@@ -64,6 +64,15 @@ run('a module that says no length, with much behind it', [M, endless(), bytes(ra
 run('modules whose header makes no sense', [by_manager(at=0x3FFF0), by_manager(entry=0x1000), by_manager(entry=0x42), by_hand(text=0x91, entry=0x91), by_manager(mark=0xC0DEC0DF), M], [('policy', 5)], odd=[0, 1, 2, 3, 4], pointers=[0, 5])
 start = lambda n: sign(n) + W(lqa(1, 0xCC8), 0x1C080082, 0x40800005, 0x24000082, 0x24004085, *[0x40200000] * 8, RETURN); plain = sign(3) + W(lqa(1, 0xCC8), 0x1C080082, 0x40800005, 0x24000083, RETURN)
 run('policy modules by the way they begin', [start(1), M, start(2), plain], [('policy', 0), ('policy', 1), ('policy', 2)], odd=[3], pointers=[0, 1, 2, 3])
+# jobs of EA's job manager (mark 55011055): whole images for 80. Some have lists of functions that are only reached through pointers, others a name in the same place
+PAIRS = W(0x11111111, 0x280, 0x22222222, 0x290, 0xFFFFFFFF, 0x288, 0, 0); NAME = b'a made-up job\0\0\0' + W(0x22222222, 0x280, 0, 0)      # the second pair of the name would be a place in the image
+def managed(head=PAIRS, mark=0x55011055, n=0x300, empty=0x140, room=0, sort=0x80000080, off=0):
+    entry = 0x30 + len(head); b = bytearray(W(*[0x40200000] * (n // 4))); b[n - 0x40:n - 0x3C] = W(RETURN); b[n - 0x20:] = bytes(0x20); b[:entry] = sign(2) + W(entry + off, n + room, empty, sort, 0x80 + n - 0x20, 0x10, 0, mark) + head
+    b[0x200:0x21C] = W(0xE0, 0x110, 0x12345679, 0, 0x120, 0xE0, 0); return bytes(b)
+j, at = run("jobs of EA's job manager", [E, managed(), M, managed(b''), managed(NAME), managed(PAIRS[:16])], [('elf', 0), ('module', 1), ('policy', 2), ('module', 3), ('module', 4), ('module', 5)], pointers=[1, 2, 3, 4, 5]); a, b, c, e = ([p for p in j['programs'] if p['kind'] == 'module'] + [{}] * 4)[:4]
+say([p.get('entry') for p in (a, b, c, e)] == [0xD0, 0xB0, 0xD0, 0xC0] and a['size'] == 0x300 and a['loads'] == [dict(at=0x80, file=0, bytes=0x300, memory=0x440, code=True)] and a.get('anywhere') is False, '   entry, place and memory')
+say(a.get('entries') == e.get('entries') == [0xE0, 0x110, 0x120], '   the functions of its lists, which end with FFFFFFFF or at the entry'); say(b.get('entries') == c.get('entries') == [], '   none where there are no lists, and a name is not taken for one')
+run('   not without the mark or 80000080, longer than there is room, with more memory than there is, or with an entry between two instructions', [managed(mark=0x55011054), managed(room=0x8000), managed(empty=0x3FF00), managed(sort=0x80000000), managed(off=2), M], [('policy', 5)], odd=[0, 1, 2, 3, 4], pointers=[0, 1, 2, 3, 4, 5])
 with tempfile.TemporaryDirectory() as T:
     (Path(T) / 'x').write_bytes(b'SCE\0' + bytes(200)); r = subprocess.run([sys.executable, '-I', '-B', str(TOOL), str(Path(T) / 'x'), str(Path(T) / 'o')], capture_output=True, text=True); say(r.returncode != 0 and 'encrypted' in r.stderr and not (Path(T) / 'o').exists(), 'an encrypted file is refused')
 print('all right' if not bad else f'{bad} bad'); sys.exit(bad != 0)

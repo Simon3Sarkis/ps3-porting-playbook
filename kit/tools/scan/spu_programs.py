@@ -61,10 +61,24 @@ def until(o, starts): s = segment(o); return min([s[2] + s[5]] + [x for x in (*s
 # that at +18. The mark C0DEC0DE at +20: +10 and +14 count from the image, +28 is where the image goes (a module that a job manager on the SPU loads). DEADDEAD twice at +28: all of them are places in local store, and +1C is
 # that of the text at +30 (loaded by hand, for example into a raw SPU). The length: the word behind a pointer to the image, if it fits; else up to +14 or the next thing, without the zeros at the end
 # (A policy module is also known by its first words: lqa $1; ai $2,$1,32; il $5,0; stqd $2,0($1). Some small ones read only one of the two places below)
+# A third form, the jobs of EA's job manager: the mark 55011055 at +2C, 80000080 at +1C. Its SPU program copies every image whole to 80 and calls 80 + (+10); +14 is the length, +18 the empty memory behind it, +20 and +24
+# are place and size of the data that is read again when the same job runs twice. What stands between +30 and the entry differs from game to game. In one form it is pairs { hash of a name, place of a list of functions }, up to
+# the entry or to FFFFFFFF: these functions are only reached through pointers. In another it is a readable name, and there are no lists. So it counts as pairs only when every place in them lies in the image, behind the entry
+def job_of_a_manager(o, end, h):
+    at, stop = 0x80, h[1]; I = lambda a: W(o + a - at); lists = []; entries = set()
+    if not 0x30 <= h[0] < stop <= end - o or h[0] % 4 or at + stop + h[2] > 0x40000: return None
+    for a in range(0x30, h[0] - 7, 8):
+        if W(o + a) == 0xFFFFFFFF: break
+        lists.append(W(o + a + 4))
+    if all(a % 4 == 0 and at + h[0] <= a < at + stop for a in lists):
+        for a in lists:
+            while a + 4 <= at + stop and not I(a) % 4 and at + h[0] <= I(a) < at + stop: entries.add(I(a)); a += 4
+    return dict(kind='module', file=o, va=va(o), size=stop, entry=at + h[0], entries=sorted(entries), anywhere=False, loads=[dict(at=at, file=0, bytes=stop, memory=stop + h[2], code=True)])
 def module(o, end):
     h = [W(o + 16 + 4 * k) for k in range(8)] if o + 48 <= end else None
     if h and h[4] == 0xC0DEC0DE: at, entry, stop = h[6], h[6] + h[0], h[1]
     elif h and h[6] == h[7] == 0xDEADDEAD: at, entry, stop = h[3] - 0x30, h[0], h[1] - (h[3] - 0x30)
+    elif h and h[3] == 0x80000080 and h[7] == 0x55011055: return job_of_a_manager(o, end, h)
     else: return None
     room = end - o; size = next((s for a in address.get(va(o), []) if a + 8 <= len(d) for s in [W(a + 4)] if 0 <= room - s < 0x100 and s % 16 == 0 and s >= 48), 0)
     if not size and stop <= 48 and at + room > 0x40000: room = min([W(a) - va(o) for a in data if 48 < W(a) - va(o) < room] + [room])      # nothing says how long it is, and up to the next program is more than local store: up to the next thing that something points to

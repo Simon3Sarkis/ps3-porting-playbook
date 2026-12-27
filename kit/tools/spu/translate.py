@@ -79,7 +79,7 @@ class Program:
         s.closely = hashlib.sha1(b).hexdigest() in CLOSELY and os.environ.get('TMX_SPU_CLOSELY') != '0'
         s.whole = {a: h for (image, sha, a), h in FUNCTIONS.items() if image == p['image'] and hashlib.sha1(b).hexdigest() == sha}
         if s.kind == 0:
-            sh = section_ranges(b) if p['kind'] == 'elf' else None; s.entry = p['entry']; s.pic = p.get('anywhere', False) or p['kind'] == 'module' and p['loads'][0]['at'] < 0x200 and struct.unpack_from('>I', b, 24)[0] < 0x2000      # a module linked for the very beginning is a piece that other SPU code loads wherever it has room; with much empty memory (+18) it is a whole program for an SPU of its own
+            sh = section_ranges(b) if p['kind'] == 'elf' else None; s.entry = p['entry']; s.pic = p['anywhere'] if 'anywhere' in p else p['kind'] == 'module' and p['loads'][0]['at'] < 0x200 and struct.unpack_from('>I', b, 24)[0] < 0x2000      # a module linked for the very beginning is a piece that other SPU code loads wherever it has room; with much empty memory (+18) it is a whole program for an SPU of its own. Where the index says it (anywhere), that counts
             for l in p['loads']:
                 x = b[l['file']:l['file'] + l['bytes']]; data.append((l['at'], x))
                 for k in range(0, len(x) & ~3, 4):
@@ -1039,7 +1039,12 @@ def one_program(job):
     kept = [(f, m) for f, m in sorted(s.kept.items()) if m != ALL]
     if kept: t += 'static const SpuKept kept[] = { ' + ', '.join(f'{{0x{f:X}, {{0x{m & (1 << 64) - 1:X}, 0x{m >> 64:X}}}}}' for f, m in kept) + ' };\n'
     if s.repairs: t += 'static const SpuRepair repairs[] = { ' + ', '.join(f'{{0x{a:X}, 0x{x:08X}, 0x{y:08X}}}' for a, x, y in s.repairs) + ' };\n'
-    t += f'extern const SpuProgram k_{s.name} = {{ "{s.p["image"][:-4]}", {s.kind}, 0x{s.lo:X}, 0x{s.hi:X}, 0x{s.entry:X}, {str(s.pic).lower()}, 0x{s.p["va"]:X}, 0x{s.p["size"]:X}, table, 0x{file:X}, {len(runs)}, runs, {len(kept)}, {"kept" if kept else "nullptr"}{f', {len(s.repairs)}, repairs' if s.repairs else ''} }};\n'
+    # Segments with code that do not stand side by side in the file as in local store. One that another segment hides (overlays share a place, and only the last is translated) is left out: its code must not be taken for this
+    parts = [] if s.pic else [l for l in s.p.get('loads', []) if l['code'] and l['bytes'] and any(l['at'] <= a < l['at'] + l['bytes'] for a in s.code)]; old = {a: x for (image, _, a), (x, _) in REPAIRS.items() if image == s.p['image']}
+    if len({l['at'] - l['file'] for l in parts}) > 1: b = (d / s.p['image']).read_bytes(); parts = [l for l in parts if all(struct.unpack_from('>I', b, l['file'] + a - l['at'])[0] == old.get(a, s.mem[a]) for a in s.code if l['at'] <= a < l['at'] + l['bytes'])]
+    else: parts = []
+    if parts: t += 'static const SpuPart parts[] = { ' + ', '.join(f'{{0x{l["at"]:X}, 0x{l["file"]:X}, 0x{l["bytes"]:X}}}' for l in parts) + ' };\n'
+    t += f'extern const SpuProgram k_{s.name} = {{ "{s.p["image"][:-4]}", {s.kind}, 0x{s.lo:X}, 0x{s.hi:X}, 0x{s.entry:X}, {str(s.pic).lower()}, 0x{s.p["va"]:X}, 0x{s.p["size"]:X}, table, 0x{file:X}, {len(runs)}, runs, {len(kept)}, {"kept" if kept else "nullptr"}{f', {len(s.repairs)}, repairs' if s.repairs else ', 0, nullptr' if parts else ''}{f', {len(parts)}, parts' if parts else ''} }};\n'
     t += f'// a computed jump that stays in the program: whoever can be entered there takes over\nSPU_FN(spu_jump_{s.name}) {{ SpuFn* f = spu_find(k_{s.name}, {"c.bias" if s.pic else 0}, pc); if (!f) return pc; [[clang::musttail]] return f(c, ls, pc); }}\n}}\n'; put(f'{s.name}_table.cpp', t)
     big = max(n for n, _ in funcs); missed = sum(1 for a, w in s.mem.items() if w == 0x35000000 and a not in s.code)
     refused = [f'{s.ins[a].op} at {a:X}' for a in sorted(s.code) if s.ins[a].op in UNKNOWN]; away = [f'{a:X} -> {target(a, s.ins[a]):X}' for a in sorted(s.code) if s.ins[a].op in BRANCH and target(a, s.ins[a]) not in s.mem]

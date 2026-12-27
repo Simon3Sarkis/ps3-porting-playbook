@@ -20,6 +20,7 @@ constexpr u32 kSpuExit = 0xFFFFFFFF, kSpuDepth = 400;
 
 struct SpuKept { u32 pc; u64 r[2]; };                              // a function, and the registers that are right when it returns: bit n % 64 of r[n / 64]
 struct SpuRepair { u32 at, was, is; };                                       // a mistake of the game that the translation has put right: where in the image, the word there and the right one
+struct SpuPart { u32 at, file, bytes; };                                      // a segment: place in local store, place in the image, length
 struct SpuProgram {
     const char* name; u32 kind;                                             // 0 ELF, 1 job, 2 policy module
     u32 lo, hi, entry; bool relocatable;                                    // code range and entry as linked
@@ -28,6 +29,7 @@ struct SpuProgram {
     u32 file, run_count; const u32 (*runs)[2];                              // where `lo` stands in the image; the pieces that are code
     u32 kept_count; const SpuKept* kept;                            // job programs: functions that leave rubbish in registers nobody reads. The others leave every register as the SPU would
     u32 repair_count = 0; const SpuRepair* repairs = nullptr;
+    u32 part_count = 0; const SpuPart* parts = nullptr;                      // only of an ELF file with code in several segments: they stand closer together in the file than in local store, so `file` holds for one of them alone
 };
 struct SpuUntil { u32 pc; SpuUntil* outer; };                               // where the runs that are under way end; pc kNowhere: the code to go back to is gone
 constexpr u32 kNowhere = 0xFFFFFFFE, kUnwind = 0xFFFFFFFD, kSpuNested = 64;  // no addresses of the local store; runs inside runs before all of them are given up
