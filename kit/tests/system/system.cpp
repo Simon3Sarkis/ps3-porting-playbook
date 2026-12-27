@@ -1,5 +1,5 @@
 // The system layer under load: many threads on the same objects, with checks that notice a lost wake-up, a lock held twice, a wrong error number.
-//   system.exe [TEST ...]   without names: all
+//   PROGRAM.exe [TEST ...]   without names: all
 #include "test.h"
 std::atomic<int> bad; const char* running; static Test *first_, **last_ = &first_; Test::Test(const char* n, void (*fn)(Ppu&)) : name(n), f(fn) { *last_ = this; last_ = &next; }
 namespace tmx {

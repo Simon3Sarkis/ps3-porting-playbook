@@ -17,7 +17,7 @@ static void failures(Ppu&) {
     if (const char* how = getenv("TMX_FAILS"); how && *how) { fail(how); return; }
     char me[MAX_PATH]; GetModuleFileNameA(nullptr, me, MAX_PATH);
     auto child = [&](const char* how, int& code) {
-        _putenv((std::string("TMX_FAILS=") + how).c_str()); std::string t; u64 a = micros(); FILE* f = _popen(("\"" + std::string(me) + "\" failures").c_str(), "rb"); char b[4096];
+        _putenv((std::string("TMX_FAILS=") + how).c_str()); std::string t; u64 a = micros(); FILE* f = /* cmd takes the outer quotes away: the name of a game may hold & or () */ _popen(("\"\"" + std::string(me) + "\" failures\"").c_str(), "rb"); char b[4096];
         for (size_t n; f && (n = fread(b, 1, sizeof b, f)) > 0;) t.append(b, n); code = f ? _pclose(f) : -1; _putenv("TMX_FAILS="); CHECK(micros() - a < 15000000); return t; };
     struct { const char* how; int code; const char* words[4]; } all[] = {
         { "own", 3, { "the port itself failed: exception C0000005 at exe+", "write to address 10, thread ", "; came from exe+", " < exe+" } }, { "guest", 3, { "write to guest address 7FF00000, which has no memory (host code at exe+", "; came from exe+", " < exe+" } },

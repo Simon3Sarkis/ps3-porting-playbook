@@ -3,10 +3,11 @@ TMX_SRC, TMX_TESTS, TMX_TEST_OUT: other folders for the runtime's source, the te
 import os, re, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools')); import where; K = where.enter(); SRC = where.sources(K); TEST = where.Both(os.environ.get('TMX_TESTS', 'tests/system'), K / 'tests/system');      # the kit's tests and the game's
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools')); import game_file, where; K = where.enter(); SRC = where.sources(K); TEST = where.Both(os.environ.get('TMX_TESTS', 'tests/system'), K / 'tests/system');      # the kit's tests and the game's
 O = Path(os.environ.get('TMX_TEST_OUT', 'build/tests/system')); O.mkdir(parents=True, exist_ok=True); isinstance(where.SHADER_TOOLS, Path) and os.environ.setdefault('TMX_SHADERC', str(where.SHADER_TOOLS / 'libshaderc_shared.dll')); os.environ.update({k: '0' for k in ('SDL_JOYSTICK_HIDAPI', 'SDL_XINPUT_ENABLED', 'SDL_JOYSTICK_RAWINPUT', 'SDL_JOYSTICK_DIRECTINPUT', 'SDL_JOYSTICK_WGI', 'SDL_JOYSTICK_GAMEINPUT')}); os.environ['TMX_NULL_GPU'] = '1'   # nothing is drawn here: tests/gpu does that
 SDL = os.environ.get('TMX_SDL', f'{K.as_posix()}/launcher/third_party/sdl3')
 CL = where.CLANG_CL
+EXE = game_file.of().game.program + '.exe'                            # called like the game (program in game.txt). It was system.exe for every game, like a part of Windows, and Microsoft Defender took it for malware and deleted it
 FLAGS = '-nologo -std:c++20 -O2 -EHsc -arch:AVX2 -clang:-frounding-math -D_CRT_SECURE_NO_WARNINGS -Wno-unused-lambda-capture -Wno-c++11-narrowing -Wno-deprecated-volatile -Wno-unused-value'.split() + [f'-I{SDL}/include', f'-I{K}/runtime/include', f'-I{K}/third_party', f'-I{K}/third_party/fsr3/made', '-Ibuild/made', '-I.']
 OUT = (TEST / 'left_out.txt').read_text().split() if (TEST / 'left_out.txt').exists() else []      # sources of the game that the tests stand in for
 PARTS = [p.stem for p in SRC.glob('*.cpp') if p.stem not in ('main', 'modules', 'menu_book', 'menu_movie', 'menu_calibration', 'upscale_menu', *OUT)]; TESTS = [p.stem for p in sorted(TEST.glob('*.cpp'), key=lambda p: p.stem != 'system')]   # system first: its tests register first
@@ -22,7 +23,7 @@ def build():
     res = [done.get(o, (0, '')) for _, o in jobs]
     for (s, _), (code, out) in zip(jobs, res):
         if code: sys.exit(f'{s}\n{out[:3000]}')
-    code, out = link([o for _, o in jobs], O / 'system.exe')
+    code, out = link([o for _, o in jobs], O / EXE)
     if code: sys.exit(out[:3000])
 MUTANTS = [  # file, original, mistake, tests that should notice
     ('sync', 'if (!--x->count) mutex_pass_on(x); return OK;', 'if (!--x->count) { x->owner = nullptr; x->pop(); } return OK;', 'mutex'),
@@ -80,9 +81,9 @@ def mutant_header(k):                                                  # a mista
         if f'#include "{f}"' not in t: continue
         (d / f'{n}.cpp').write_text(t, encoding='utf8'); code, out = cc(d / f'{n}.cpp', d / f'{n}.obj'); swap[n] = d / f'{n}.obj'
         if code: return k, 'does not compile: ' + out[:300], False
-    code, out = link([swap.get(n, O / f'{n}.obj') for n in [f't_{t}' for t in TESTS] + PARTS] + [O / 'game_text.obj'], d / 'system.exe')
+    code, out = link([swap.get(n, O / f'{n}.obj') for n in [f't_{t}' for t in TESTS] + PARTS] + [O / 'game_text.obj'], d / EXE)
     if code: return k, 'does not link', False
-    try: r = subprocess.run([str((d / 'system.exe').resolve()), test], capture_output=True, text=True, timeout=12); return k, f'exit {r.returncode}', r.returncode != 0
+    try: r = subprocess.run([str((d / EXE).resolve()), test], capture_output=True, text=True, timeout=12); return k, f'exit {r.returncode}', r.returncode != 0
     except subprocess.TimeoutExpired: return k, 'stands still', True
 def mutant(k):
     if MUTANTS[k][0].endswith('.h'): return mutant_header(k)
@@ -90,9 +91,9 @@ def mutant(k):
     if s.count(a) != 1: return k, f'text found {s.count(a)} times', False
     d = O / f'm{k}'; d.mkdir(exist_ok=True); src = d / f'{f}.cpp'; src.write_text(s.replace(a, b), encoding='utf8'); code, out = cc(src, d / f'{f}.obj')
     if code: return k, 'does not compile: ' + out[:300], False
-    code, out = link([*(O / f't_{t}.obj' for t in TESTS), *(d / f'{p}.obj' if p == f else O / f'{p}.obj' for p in PARTS), O / 'game_text.obj'], d / 'system.exe')
+    code, out = link([*(O / f't_{t}.obj' for t in TESTS), *(d / f'{p}.obj' if p == f else O / f'{p}.obj' for p in PARTS), O / 'game_text.obj'], d / EXE)
     if code: return k, 'does not link', False
-    try: r = subprocess.run([str((d / 'system.exe').resolve()), test], capture_output=True, text=True, timeout=30, cwd=d if False else '.'); return k, f'exit {r.returncode}', r.returncode != 0
+    try: r = subprocess.run([str((d / EXE).resolve()), test], capture_output=True, text=True, timeout=30, cwd=d if False else '.'); return k, f'exit {r.returncode}', r.returncode != 0
     except subprocess.TimeoutExpired: return k, 'stands still', True
 if __name__ == '__main__':
     build()
@@ -104,7 +105,7 @@ if __name__ == '__main__':
         print(sum(ok for *_, ok in res), 'of', len(res), 'mistakes noticed')
     else:
         # until 26 December 2026 one test that ended the program hid all those behind it (in a game without files 131 of 151), and nobody saw it. Now it is named, and the others go on
-        exe = str(O / 'system.exe'); todo = sys.argv[1:] or subprocess.run([exe, '--list'], capture_output=True, text=True).stdout.split(); need = set((TEST / 'needs_a_game.txt').read_text('utf8').split()) if not sys.argv[1:] and re.search(r'(?m)^title_id = ABCD12345', Path('game.txt').read_text('utf8')) and (TEST / 'needs_a_game.txt').exists() else set(); assert need <= set(todo), 'needs_a_game.txt names a test that is not there'; todo = [n for n in todo if n not in need]; every = len(todo); done = {}; assert every, 'the program names no tests'
+        exe = str(O / EXE); todo = sys.argv[1:] or subprocess.run([exe, '--list'], capture_output=True, text=True).stdout.split(); need = set((TEST / 'needs_a_game.txt').read_text('utf8').split()) if not sys.argv[1:] and re.search(r'(?m)^title_id = ABCD12345', Path('game.txt').read_text('utf8')) and (TEST / 'needs_a_game.txt').exists() else set(); assert need <= set(todo), 'needs_a_game.txt names a test that is not there'; todo = [n for n in todo if n not in need]; every = len(todo); done = {}; assert every, 'the program names no tests'
         while todo:
             r = subprocess.run([exe, *todo], capture_output=True, text=True, errors='replace'); L = (r.stdout + r.stderr).splitlines(); now = {m[1]: m[2] for l in L if (m := re.match(r'(\S+) +(right|WRONG)  [\d.]+ s$', l))}; done |= now; left = [n for n in todo if n not in now]
             print('\n'.join(l for l in L if (left and l in L[-12:]) or not re.match(r' +\d+\.\d{6} ', l))[-6000:])

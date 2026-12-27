@@ -15,6 +15,7 @@ try:
     code, said = make(); say(code == 0 and (G / NAME).exists(), 'the program is made', said)
     if bad: sys.exit(1)
     say('without an icon' in said and 'not built yet' in said, 'a missing icon and a missing game are said', said)
+    r = subprocess.run([sys.executable, '-B', '-c', 'import run; print(run.EXE)'], env=clean | {'PYTHONPATH': str(K / 'tests/system')}, cwd=T, capture_output=True, text=True, encoding='utf8', errors='replace'); say(r.stdout.strip() == NAME and "'system.exe'" not in (K / 'tests/system/run.py').read_text('utf8'), 'the program of the system tests is called like the game', r.stdout + r.stderr[-400:])
     r, _ = start(G); say(r == 1, 'without the game it ends with an error', r)
     sys.path.insert(0, str(K / 'tools')); os.environ['PORT_GAME'] = str(G); import where
     e = clean | dict(l.split('=', 1) for l in subprocess.run(f'"{where.VCVARS}" >nul && set', shell=True, capture_output=True, text=True).stdout.splitlines() if '=' in l); (G / 'build/runtime').mkdir(parents=True)
