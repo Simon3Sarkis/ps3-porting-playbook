@@ -2,6 +2,9 @@
 
 ## 27 December 2026: an SPU that asks in vain rests
 - **An SPU that reads a line and writes it back unchanged, again and again, is waiting** and rests like one that only reads (`gave_back`, spu_threads.cpp). A scheduler without work does that: GETLLAR, "nothing to do", PUTLLC of the same bytes. Every such store used to count as work, so the SPU never rested and kept a processor busy. It counts as waiting only when the looks follow each other within 20 microseconds and r80 to r127 are the same too, so a job that asks between pieces of work is not held up. Such a store also wakes nobody: nothing has changed. Test: `spupolls`.
+- The same for two lines asked in turn (`asked[2]`): such an SPU only rests for 2 microseconds and never sleeps, because a sleeper hears of one line only.
+- **After every rest the line is read again.** With the version from before the rest the next conditional store could only fail, whenever another SPU had written the same line back meanwhile. If the line was written during the rest, the event "reservation lost" comes, also after a plain store of the PPU. The long sleep does not go past the end of a running decrementer, and it wants the next look within 4 microseconds: the registers are only as new as the last call, so they cannot prove that nothing went on. Tests: `spupolls`, `spulost`.
+- `read_line` looks at the content twice. Plain stores raise no version, so a flag at the end of a line could come with old data from its beginning. This has no test: the window is a few nanoseconds.
 - `TMX_SPU_COMMANDS=SECONDS` logs the next 200 commands of SPU0 from then on, with the time between them and the bytes they change: for finding such loops.
 
 ## 26 December 2026, late evening: buttons, triggers and menus, found by the person the port is for's hands

@@ -34,7 +34,8 @@ struct SpuThread {
     SpuMfc mfc;
 #endif
     u32 stall_news; std::deque<Command> behind[32];          // commands of a tag that wait for the program to acknowledge a stall
-    bool reserved; u32 line, version, same; bool gave_back; u64 looked; V regs[48]; alignas(32) u8 kept[128];      // gave_back: the last command wrote the line back as it was read. looked: when the last look at a line ended. regs: r80 to r127 at that look
+    bool reserved; u32 line, version, same; alignas(32) u8 kept[128];
+    struct Asked { u32 line; bool gave_back; u64 looked; V regs[48]; alignas(32) u8 kept[128]; } asked[2];      // the last two lines it looked at. gave_back: it wrote the line back as it was read, and has done nothing else since. looked: when that look ended. regs: r80 to r127 at that look
     u32 mask, latched, windows; u64 dec_from; u32 dec_value; bool dec_armed;
     SRWLOCK lock; std::deque<u32> in; u32 out, sig[2]; bool out_full, sig_full[2]; u32 sig_or; u32 ports[64];   // lock: what other threads change
     volatile LONG poke; volatile bool sleeps; volatile u64 poked_at; std::atomic<u32> sleeps_on; std::atomic<bool> dying; Doing doing; u64 moved, commands;
@@ -91,7 +92,7 @@ void lines_looked_at() {
 // Who sleeps on a line says so first and looks at the line once more then; who writes must have written before looking for sleepers. The fence for that stands here, 10 ns for a transfer. At the sleeper FlushProcessWriteBuffers, which interrupts every core of the PC each time, stays until the fences alone have been reviewed: TMX_FLUSH=0 leaves it out (no difference in speed was measured)
 TM_INLINE void changed(u32 ea, u32 size) { if (!flush_way) _mm_mfence(); if (line_sleepers.load(std::memory_order_relaxed)) line_changed(ea, size); }
 TM_INLINE void copy_line(u8* to, const u8* from) { for (u32 i = 0; i < 128; i += 16) _mm_store_si128((V*)(to + i), _mm_load_si128((const V*)(from + i))); }
-static u32 read_line(u32 ea, u8* to) { for (;;) { u32 v = line_read(ea); copy_line(to, g + ea); _ReadWriteBarrier(); if (*(volatile u32*)&line_version(ea) == v) return v; } }
+static u32 read_line(u32 ea, u8* to) { for (;;) { u32 v = line_read(ea); copy_line(to, g + ea); _ReadWriteBarrier(); if (*(volatile u32*)&line_version(ea) == v && same_line(g + ea, to)) return v; } }      // plain stores raise no version, so the content is looked at twice: or a flag at the end could come with old data from the beginning
 static bool line_lost(SpuThread& t) { return *(volatile u32*)&line_version(t.line) != t.version || !same_line(g + t.line, t.kept); }
 static bool put_conditional(SpuThread& t, u32 ea, const u8* from) {
     if (!t.reserved || t.line != ea) return false; volatile LONG* line = (volatile LONG*)&line_version(ea); u32 v = t.version;
@@ -187,7 +188,7 @@ static void watched(SpuThread& t, const char* what, u32 ea, u32 n) {
 // ---- transfers
 [[noreturn]] static void leave() { ExitThread(0); }                   // the host stack below holds translated code only
 static void end_thread(SpuThread& t);
-void spu_sleep(SpuThread& t, LONG seen, bool on_line, u64 us);
+void spu_sleep(SpuThread& t, LONG seen, bool on_line, u64 us); static u32 decrementer(SpuThread& t);
 static void die_if_told(SpuThread& t) { if (t.dying.load(std::memory_order_relaxed)) { end_thread(t); leave(); } }
 static void copy(u8* to, const u8* from, u32 n) {                     // ascending, whole elements: who waits for the last word finds the rest there
     switch (n) { case 1: *(volatile u8*)to = *from; return; case 2: *(volatile u16*)to = *(const u16*)from; return; case 4: *(volatile u32*)to = *(const u32*)from; return; case 8: *(volatile u64*)to = *(const u64*)from; return; }
@@ -243,19 +244,25 @@ static void show_command(SpuThread& t, u32 op, const Command& k) {
 static void command(SpuThread& t, u32 op) {
     op &= 0xFF; Command k{ op, t.mfc.lsa, t.mfc.eah, t.mfc.eal, t.mfc.size }; u32 tag = t.mfc.tag & 31; t.commands++; u32 ea = k.eal & ~127u; if (commands_from) [[unlikely]] show_command(t, op, k);
     // A conditional store that writes back exactly what was read is no work: a scheduler that asks the kernel for something to do, again and again, does that each time it hears "nothing"
-    const bool nothing = op == 0xB4 && t.reserved && t.line == ea && same_line(t.ls + (k.lsa & (LS - 128)), t.kept); if (op != 0xD0 && !nothing) { t.gave_back = false; t.same = 0; works(t); t.sent[t.sent_count++ & 255] = { t.c.at, spu::w0(t.c, 0), op, k.lsa, k.eal, k.size, tag, (u32)(__rdtsc() >> 12) }; }
+    const bool nothing = op == 0xB4 && t.reserved && t.line == ea && same_line(t.ls + (k.lsa & (LS - 128)), t.kept); if (op != 0xD0 && !nothing) { t.asked[0].gave_back = t.asked[1].gave_back = false; t.same = 0; works(t); t.sent[t.sent_count++ & 255] = { t.c.at, spu::w0(t.c, 0), op, k.lsa, k.eal, k.size, tag, (u32)(__rdtsc() >> 12) }; }
     switch (op) {
     case 0xD0: {
-        if (k.eah || ea >= 0xF0000000) stop("%s: reservation at %X_%08X", t.name, k.eah, ea); alignas(32) u8 now[128]; const u8* there = g + ea; u32 v = read_line(ea, now); const bool was = t.reserved, at_line = was && t.line == ea, as_it_was = at_line && t.version == v && same_line(now, t.kept);
+        if (k.eah || ea >= 0xF0000000) stop("%s: reservation at %X_%08X", t.name, k.eah, ea); alignas(32) u8 now[128]; const u8* there = g + ea; const LONG seen = t.poke; u32 v = read_line(ea, now); const bool was = t.reserved, at_line = was && t.line == ea, as_it_was = at_line && t.version == v && same_line(now, t.kept);
         // The same after such a store; only when the looks follow each other at once and r80 to r127, which a function hands back as it found them, are the same too:
+        // (a scheduler with two lines asks them in turn, so both are remembered; it only rests then and does not sleep, because a sleeper hears of one line)
+        // (the registers are only as new as the last call, so they cannot prove that nothing went on: the long sleep also wants the next look within 4 us of the last)
         // a job that asks now and then whether it should make room, and computes in between, has got on with something and must not be put to rest
-        const bool gave_back = std::exchange(t.gave_back, false) && t.line == ea, round = gave_back && (double)(__rdtsc() - t.looked) < 20 * ticks_per_micro && same_line(now, t.kept) && !memcmp(t.regs, &t.c.r[80], sizeof t.regs); if (gave_back && !round) memcpy(t.regs, &t.c.r[80], sizeof t.regs);
-        if (as_it_was || round) { if (++t.same == 3) idles(t); if (t.same > 32) { rest_arm(there); if (same_line(there, now)) rest((u64)(2 * ticks_per_micro)); } if (t.same > 300) { LONG seen = t.poke; die_if_told(t); t.version = v; spu_sleep(t, seen, true, 1000); v = read_line(ea, now); } } else { t.same = 0; works(t); }
-        if (was && !(t.latched & EV_LOST) && !(at_line ? as_it_was : !line_lost(t))) t.latched |= EV_LOST;      // the reservation before this one was lost already, only nobody had looked yet
+        auto& mine = t.asked[t.asked[0].line == ea ? 0 : t.asked[1].line == ea ? 1 : t.asked[0].looked > t.asked[1].looked]; auto& other = t.asked[&mine == t.asked]; if (mine.line != ea) mine.line = ea, mine.gave_back = false;
+        const bool gave_back = std::exchange(mine.gave_back, false), round = gave_back && (double)(__rdtsc() - mine.looked) < 20 * ticks_per_micro && same_line(now, mine.kept) && !memcmp(mine.regs, &t.c.r[80], sizeof mine.regs), in_turn = other.looked > mine.looked || (double)(__rdtsc() - other.looked) < 200 * ticks_per_micro, at_once = !round || (double)(__rdtsc() - mine.looked) < 4 * ticks_per_micro; bool held = as_it_was; if (gave_back && !round) memcpy(mine.regs, &t.c.r[80], sizeof mine.regs);
+        if (as_it_was || round) { if (++t.same == 3) idles(t); if (t.same > 32) { rest_arm(there); if (same_line(there, now)) rest((u64)(2 * ticks_per_micro)); } if (const s32 left = t.dec_armed ? (s32)decrementer(t) : 0; t.same > 300 && !in_turn && at_once && (left <= 0 || left > 1600)) { die_if_told(t); t.version = v; spu_sleep(t, seen, true, left > 0 ? std::min<u64>(1000, (u64)left * 10 / 798) : 1000); }      // not past the end of its timer
+            if (t.same > 32) { alignas(32) u8 before[128]; memcpy(before, now, 128); const u32 old = v; v = read_line(ea, now); const bool still = same_line(now, before); held &= v == old && still; if (!still) t.same = 0, works(t); } }      // what counts is what lies there after the rest: with an old version the next conditional store could only fail
+         else { t.same = 0; works(t); }
+        if (was && !(t.latched & EV_LOST) && !(at_line ? held : !line_lost(t))) t.latched |= EV_LOST;      // the reservation before this one was lost already, only nobody had looked yet
         if (!as_it_was) WATCH(t, "reserves", ea, 128);
-        t.reserved = true; t.line = ea; t.version = v; memcpy(t.kept, now, 128); memcpy(t.ls + (k.lsa & (LS - 128)), now, 128); t.mfc.atomic_value = 4; t.mfc.atomic_ready = true; t.looked = __rdtsc(); return;
+        t.reserved = true; t.line = ea; t.version = v; memcpy(t.kept, now, 128); memcpy(t.ls + (k.lsa & (LS - 128)), now, 128); t.mfc.atomic_value = 4; t.mfc.atomic_ready = true; memcpy(mine.kept, now, 128); mine.looked = __rdtsc(); return;
     }
-    case 0xB4: { t.gave_back = nothing; const bool mine = t.reserved && t.line == ea; bool ok = put_conditional(t, ea, t.ls + (k.lsa & (LS - 128))); if (!ok && mine) t.latched |= EV_LOST; t.reserved = false;      // it fails because somebody was quicker, and that is what the event says: programs go to wait for it at once
+    case 0xB4: { if (nothing) for (auto& a : t.asked) a.gave_back |= a.line == ea; const bool mine = t.reserved && t.line == ea; bool ok = put_conditional(t, ea, t.ls + (k.lsa & (LS - 128))); if (!ok && mine) t.latched |= EV_LOST; t.reserved = false;      // it fails because somebody was quicker, and that is what the event says: programs go to wait for it at once
+        // (writing back what was there wakes nobody who sleeps on the line: whoever waits for the event finds the new version within its 1 ms)
         t.mfc.atomic_value = !ok; t.mfc.atomic_ready = true; WATCH(t, ok ? "changes" : "could not change", ea, 128); if (ok && !nothing) changed(ea, 128); return; }
     case 0xB0: case 0xB8: put_always(ea, t.ls + (k.lsa & (LS - 128))); if (t.reserved && t.line == ea) t.reserved = false; if (op == 0xB0) { t.mfc.atomic_value = 2; t.mfc.atomic_ready = true; } WATCH(t, "replaces", ea, 128); changed(ea, 128); return;
     case 0xC0: case 0xC8: case 0xCC: _mm_mfence(); return;

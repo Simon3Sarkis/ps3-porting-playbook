@@ -1,5 +1,10 @@
 [
-    ('spu_threads', 'if (op != 0xD0 && !nothing) {', 'if (op != 0xD0) {', 'spupolls'), ('spu_threads', ' && !memcmp(t.regs, &t.c.r[80], sizeof t.regs);', ';', 'spupolls'), ('spu_threads', 'die_if_told(t); t.version = v; spu_sleep', 'die_if_told(t); spu_sleep', 'spupolls'),
+    ('spu_threads', 'held &= v == old && still;', 'held &= v == old;', 'spulost'), ('spu_threads', 'held &= v == old && still;', 'held &= still;', 'spulost'),
+    ('spu_threads', ' && !in_turn && at_once &&', ' && at_once &&', 'spupolls'), ('spu_threads', ' && !in_turn && at_once &&', ' && !in_turn &&', 'spupolls'),
+    ('spu_threads', 'other.looked > mine.looked || (double)(__rdtsc() - other.looked) < 200 * ticks_per_micro', 'round && other.looked > mine.looked', 'spupolls'),
+    ('spu_threads', 'const u32 old = v; v = read_line(ea, now);', 'const u32 old = v;', 'spupolls'),
+    ('spu_threads', 't.asked[0].line == ea ? 0 : t.asked[1].line == ea ? 1 : t.asked[0].looked > t.asked[1].looked', '0', 'spupolls'),
+    ('spu_threads', 'if (op != 0xD0 && !nothing) {', 'if (op != 0xD0) {', 'spupolls'), ('spu_threads', ' && !memcmp(mine.regs, &t.c.r[80], sizeof mine.regs), in_turn', ', in_turn', 'spupolls'), ('spu_threads', 'die_if_told(t); t.version = v; spu_sleep', 'die_if_told(t); spu_sleep', 'spupolls'),
     ('spu_threads', 'if (!std::exchange(c.opened, false)) {', 'if (false) {', 'spucomputes'), ('spu_threads', 'if (!std::exchange(c.opened, false)) {', 'if (!c.opened) {', 'spucomputes'),
     ('spu_threads', 'if (!std::exchange(c.opened, false)) { t.windows = 0; die_if_told(t); return false; }', 'if (!std::exchange(c.opened, false)) { t.windows = 0; return false; }', 'spucomputes'),
     ('spu_threads', 'if (++t.windows > 300) { die_if_told(t); Idle rests(t);', 'if (++t.windows > 3000000) { die_if_told(t); Idle rests(t);', 'spucomputes'),
@@ -41,5 +46,5 @@
     ('spu_threads', '&& fwrite(registers, 16, 128, o) == 128', '', 'spukeeps'),
     ('spu_threads', 'fopen(path, "wb"); if (!o) return false;', 'fopen(path, "ab"); if (!o) return false;', 'spukeeps'),
     ('spu_threads', 'fopen(path, "wb"); if (!o) return false;', 'fopen(path, "wb"); if (!o) return true;', 'spukeeps'),
-    ('spu_threads', 'if (!ok && mine) t.latched |= EV_LOST;', 'if (false) t.latched |= EV_LOST;', 'spulost'), ('spu_threads', 'if (!ok && mine) t.latched |= EV_LOST;', 'if (!ok) t.latched |= EV_LOST;', 'spulost'), ('spu_threads', 'if (was && !(t.latched & EV_LOST) && !(at_line ? as_it_was : !line_lost(t)))', 'if (was && !(t.latched & EV_LOST) && at_line && !as_it_was)', 'spulost'), ('spu_threads', '!(at_line ? as_it_was : !line_lost(t))', '!at_line && line_lost(t)', 'spulost'),
+    ('spu_threads', 'if (!ok && mine) t.latched |= EV_LOST;', 'if (false) t.latched |= EV_LOST;', 'spulost'), ('spu_threads', 'if (!ok && mine) t.latched |= EV_LOST;', 'if (!ok) t.latched |= EV_LOST;', 'spulost'), ('spu_threads', 'if (was && !(t.latched & EV_LOST) && !(at_line ? held : !line_lost(t)))', 'if (was && !(t.latched & EV_LOST) && at_line && !held)', 'spulost'), ('spu_threads', '!(at_line ? held : !line_lost(t))', '!at_line && line_lost(t)', 'spulost'),
 ]
