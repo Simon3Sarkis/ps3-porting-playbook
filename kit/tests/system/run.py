@@ -52,7 +52,7 @@ MUTANTS = [  # file, original, mistake, tests that should notice
     ('files', 'if (v.empty()) return false; v.pop_back(); continue;', 'v.push_back(p); continue;', 'files'),
     ('files', 'f->at += n; ReleaseSRWLockExclusive', 'ReleaseSRWLockExclusive', 'files'),
     ('services', '(mo > 2 ? -3 : 9)', '(mo > 3 ? -3 : 9)', 'clock'),
-    ('gcm', 'if (get - from >= segment) break;', 'break;', 'queue'),
+    ('gcm', 'for (u32 i = 0; inside(); i++) wait_a_little', 'for (u32 i = 0; false; i++) wait_a_little', 'queue'),
     ('gcm', 'if (flip_mode == 2 && rate_now() == 30) { u64 since', 'if (flip_mode == 1 && rate_now() == 30) { u64 since', 'queue'), ('gcm', 'st32(g + labels + 0x10 + i, 0);', ';', 'queue'), ('gcm', 'wait_a_little(rounds++, at, ready);', 'wait_a_little(0, at, ready);', 'queue'), ('gcm', '& 7) ^ 7) * 0x40);', '& 7)) * 0x40);', 'queue'),
     ('services', 'if (creating) write_sfo(content);', '', 'gamedata'), ('services', '{ 102, "PARENTAL_LEVEL" }', '{ 101, "PARENTAL_LEVEL" }', 'gamedata'),
     ('files', 'cut && write ? CREATE_ALWAYS', 'cut && write && create ? CREATE_ALWAYS', 'files'),
