@@ -1,5 +1,10 @@
 # What changed in the kit
 
+## 27 December 2026: MPEG-2 films, and each picture named once
+- **`mpeg2.cpp`**: a decoder for MPEG-2 video (main profile, 4:2:0) behind `cellVdec`, written from ISO/IEC 13818-2. Windows has one, but refuses it without a licence (C004F011). Whole pictures are compared with another decoder on real films; field pictures and interlaced ones are written, but no film with them was there to test.
+- **`cellVdecGetPicItem`** describes each picture once, fetched or not, and then answers EMPTY; the descriptions of up to 60 pictures stay side by side. Before, a player that asks until EMPTY when a film is skipped stood still for ever.
+- Test `mademovie` writes a film of three pictures (I, P, B) itself and needs no disc. Test `oldmovies` takes the `.pam` films of a game that has them.
+
 ## 26 December 2026, late evening: buttons, triggers and menus, found by the person the port is for's hands
 - **`pc::key_name` knows the buttons of a controller.** The page "Controller buttons" asks it for the name of what was pressed; it had names for keys only, so every button was "none was pressed". For every game whose menu passes `pc::key_name` on. Test: `menu_book_test`, with the real table. A game's `capture(false)` should call `pads_let_go()`, or the button that was the answer works in the menu too.
 - **`TMX_PLUG="26:start,40:r2/0.3"`**: a pretended DualSense that is plugged in. `TMX_PRESS` puts its presses in behind the input layer; this one goes the whole way: SDL, the player's own buttons, the question for a new one. What comes back to the triggers stands in the log. `r2=35/2` pulls the trigger 35 % of its way, `p2=` is a second controller.

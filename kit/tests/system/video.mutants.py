@@ -4,7 +4,7 @@
     ('video', 'v->waiting--; v->close(); tell(AUDONE, ok ? (u64)OK : VDEC_DAMAGED);', 'v->close(); tell(AUDONE, ok ? (u64)OK : VDEC_DAMAGED); v->open(); v->waiting--; v->close();', 'moviestates'),
     ('video', 'v->state = Decoder::DORMANT; v->close(); tell(SEQDONE, OK);', 'v->close(); tell(SEQDONE, OK); v->open(); v->state = Decoder::DORMANT; v->close();', 'moviestates'),
     ('video', 'bool wanted = !v->closing && v->sequence == o.sequence;', 'bool wanted = !v->closing;', 'moviestates'),
-    ('video', 'coder.flush(); width = height = 0;', 'width = height = 0;', 'moviestates'),
+    ('video', 'if (old) mpeg2.flush(); else avc.flush(); width = height = 0;', 'width = height = 0;', 'moviestates'),
     ('video', 'v->pictures.pop_front(); WakeAllConditionVariable', 'WakeAllConditionVariable', 'moviestates'),
     ('video', 'while (!v->gone) v->sleep("the movie decoder\'s end");', '', 'moviestates'),
     ('video', 'std::vector<u8> d(m + u.at, m + u.at + u.size);', 'std::vector<u8> d(m + u.at, m + u.at + u.size - 9);', 'movies'),
@@ -16,4 +16,6 @@
     ('video', 'u.type = slice == 0', 'u.type = slice == 2', 'movies'),
     ('video', 'st32(m + i + 72, a);', 'st32(m + i + 72, a); st32(m + i + 68, 1);', 'movies'),
     ('video', 'return p.width != width || p.height != height; });', 'return false; });', 'resized'),
+    ('video', 'next->described = true; ', '', 'movies'),
+    ('video', 'v->item + v->described++ % READY_PICTURES * (ITEM + MPEG2_INFO)', 'v->item', 'movies'),
 ]

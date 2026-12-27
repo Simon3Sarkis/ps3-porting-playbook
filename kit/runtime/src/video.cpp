@@ -1,6 +1,7 @@
-// libvdec: H.264 for the movies, decoded by Windows' own decoder (Media Foundation), in software.
+// libvdec: H.264 for the movies, decoded by Windows' own decoder (Media Foundation), in software; MPEG-2 by mpeg2.cpp.
 // Every decoder has one thread. It decodes and calls the game back: for each access unit AUDONE when its place in the queue is free again, then PICOUT for each picture that came
 // out; at the end of a sequence the pictures still inside, then SEQDONE. The game fetches the picture inside PICOUT and may wait there for room, which holds the decoder back.
+#include "mpeg2.h"
 #include "rt.h"
 #include <algorithm>
 #ifdef _WIN32
@@ -19,11 +20,11 @@ namespace tmx::rt {
 using Microsoft::WRL::ComPtr;
 #endif
 static const u64 VDEC_BAD = 0xFFFFFFFF80610101ull, VDEC_SEQUENCE = 0xFFFFFFFF80610102ull, VDEC_BUSY = 0xFFFFFFFF80610103ull, VDEC_EMPTY = 0xFFFFFFFF80610104ull, VDEC_DAMAGED = 0xFFFFFFFF80610105ull;
-enum Message : u32 { AUDONE, PICOUT, SEQDONE }; enum : u32 { AVC = 1, QUEUE = 4, READY_PICTURES = 60, NEEDED_MEMORY = 0x10000, ITEM = 80, AVC_INFO = 0x130 };   // QUEUE: access units in flight. The game's memory for the decoder is not used
+enum Message : u32 { AUDONE, PICOUT, SEQDONE }; enum : u32 { MPEG2 = 0, AVC = 1, QUEUE = 4, READY_PICTURES = 60, NEEDED_MEMORY = 0x10000, ITEM = 80, AVC_INFO = 0x130, MPEG2_INFO = 0x160 };   // QUEUE: access units in flight. The game's memory for the decoder is not used
 
 namespace {                                                           // names of this file only
 struct Unit { u32 at, size; u64 pts, dts, user; u8 type; bool idr; };  // what is known about an access unit; type: 0 = I, 1 = P, 2 = B
-struct Picture { Unit unit; u32 width, height; bool full_range; std::vector<u8> luma, chroma; };   // chroma: U and V side by side, half size both ways
+struct Picture { Unit unit; u32 width, height; bool full_range; std::vector<u8> luma, chroma; mpeg2::Info mpeg2{}; bool described = false; };   // chroma: U and V side by side, half size both ways
 }
 
 #ifdef _WIN32
@@ -75,6 +76,23 @@ struct Coder {
 #else
 #include "../linux/movie_decoder.inl"
 #endif
+namespace {
+struct Mpeg2Coder {                                                    // the same for MPEG-2
+    mpeg2::Decoder d; s64 count = 0; std::map<s64, Unit> inside; u32 width = 0, height = 0;
+    void take(std::vector<std::shared_ptr<mpeg2::Frame>>& frames, std::vector<Picture>& to) {
+        for (auto& f : frames) {
+            auto u = inside.find(f->tag); if (u == inside.end()) continue; const u32 w = f->info.width, h = f->info.height, half = (w + 1) / 2, rows = (h + 1) / 2; Picture p{ u->second, w, h, false, {}, {}, f->info }; inside.erase(u); if (w != width || h != height) { width = w; height = h; log("movie: MPEG-2, %u x %u", w, h); }
+            p.luma.resize((size_t)w * h); p.chroma.resize((size_t)half * 2 * rows); for (u32 y = 0; y < h; y++) memcpy(&p.luma[(size_t)y * w], &f->plane[0][(size_t)y * f->stride[0]], w);
+            for (u32 y = 0; y < rows; y++) { u8* o = &p.chroma[(size_t)y * half * 2]; const u8 *a = &f->plane[1][(size_t)y * f->stride[1]], *b = &f->plane[2][(size_t)y * f->stride[2]]; for (u32 x = 0; x < half; x++) { o[x * 2] = a[x]; o[x * 2 + 1] = b[x]; } }
+            to.push_back(std::move(p));
+        } frames.clear();
+    }
+    bool feed(const std::vector<u8>& data, const Unit& unit, std::vector<Picture>& to) { std::vector<std::shared_ptr<mpeg2::Frame>> f; inside[count] = unit; inside.erase(count - 100); const bool ok = d.feed(data.data(), data.size(), count++, f); take(f, to); return ok; }
+    void drain(std::vector<Picture>& to) { std::vector<std::shared_ptr<mpeg2::Frame>> f; d.drain(f); take(f, to); inside.clear(); }
+    void flush() { d.reset(); inside.clear(); }
+};
+}
+static void look_at_mpeg2(const std::vector<u8>& d, Unit& u) { for (size_t i = 0; i + 5 < d.size(); i++) if (!d[i] && !d[i + 1] && d[i + 2] == 1 && !d[i + 3]) { const u32 k = d[i + 5] >> 3 & 7; u.type = k ? (u8)(k - 1) : 0; u.idr = k == 1; return; } }
 static void look_at(const std::vector<u8>& d, Unit& u) {              // kind of picture, from the first slice: a start code, the unit's type, then two exp-Golomb numbers
     for (size_t i = 0; i + 4 < d.size(); i++) if (!d[i] && !d[i + 1] && d[i + 2] == 1) {
         u32 kind = d[i + 3] & 31; if (kind != 1 && kind != 5) { i += 2; continue; } u.idr = kind == 5; size_t at = (i + 4) * 8; auto bit = [&] { size_t k = at++; return k / 8 < d.size() ? d[k / 8] >> (7 - k % 8) & 1u : 1u; };
@@ -86,18 +104,18 @@ static void look_at(const std::vector<u8>& d, Unit& u) {              // kind of
 namespace {
 struct Order { enum { UNIT, END, START } kind; u32 sequence; Unit unit; std::vector<u8> data; };
 struct Decoder : Object {
-    enum { DORMANT, READY, ENDING } state = DORMANT; Thread* worker = nullptr; u32 sequence = 0, waiting = 0, callback = 0, user = 0, item = 0; bool closing = false, gone = false; std::deque<Order> orders; std::deque<Picture> pictures; CONDITION_VARIABLE news = CONDITION_VARIABLE_INIT;
+    enum { DORMANT, READY, ENDING } state = DORMANT; Thread* worker = nullptr; u32 format = AVC, sequence = 0, waiting = 0, callback = 0, user = 0, item = 0, described = 0; bool closing = false, gone = false; std::deque<Order> orders; std::deque<Picture> pictures; CONDITION_VARIABLE news = CONDITION_VARIABLE_INIT;
     void sleep(const char* what) { Thread* t = current(); t->doing = what; t->on = id; SleepConditionVariableSRW(&news, &lock, INFINITE, 0); t->doing = nullptr; }
 };
 }
 static Pool<Decoder, 0x56000000, 64> decoders;
 static void work(Thread& t, Decoder* v) {
     const u32 id = v->id; CoInitializeEx(nullptr, COINIT_MULTITHREADED); {
-        Coder coder; coder.open(); u32 width = 0, height = 0; auto tell = [&](Message what, u64 result) { v->open(); bool on = !v->closing; v->close(); if (on) guest_call(t.cpu, v->callback, { id, what, result, v->user }); };
+        Coder avc; Mpeg2Coder mpeg2; const bool old = v->format == MPEG2; if (!old) avc.open(); u32 width = 0, height = 0; auto tell = [&](Message what, u64 result) { v->open(); bool on = !v->closing; v->close(); if (on) guest_call(t.cpu, v->callback, { id, what, result, v->user }); };
         for (;;) {
             v->open(); while (v->orders.empty() && !v->closing) v->sleep("movie data"); if (v->closing) { v->close(); break; } Order o = std::move(v->orders.front()); v->orders.pop_front(); bool stale = o.sequence != v->sequence; v->close(); std::vector<Picture> made;
-            if (o.kind == Order::START) { coder.flush(); width = height = 0; v->open(); v->pictures.clear(); v->close(); continue; }
-            if (o.kind == Order::END) coder.drain(made); else { bool ok = stale || coder.feed(o.data, o.unit, made);
+            if (o.kind == Order::START) { if (old) mpeg2.flush(); else avc.flush(); width = height = 0; v->open(); v->pictures.clear(); v->close(); continue; }
+            if (o.kind == Order::END) { if (old) mpeg2.drain(made); else avc.drain(made); } else { bool ok = stale || (old ? mpeg2.feed(o.data, o.unit, made) : avc.feed(o.data, o.unit, made));
                 for (auto& p : made) { if (!width && p.width <= 1920 && p.height <= 1088) { width = p.width; height = p.height; } if (p.width != width || p.height != height) ok = false; } std::erase_if(made, [&](auto& p) { return p.width != width || p.height != height; });   // the game made its buffer for the first size
                 if (!ok) log("movie: an access unit of %u bytes is damaged", o.unit.size); v->open(); v->waiting--; v->close(); tell(AUDONE, ok ? (u64)OK : VDEC_DAMAGED); }
             for (auto& p : made) { v->open(); while (v->pictures.size() >= READY_PICTURES && !v->closing && v->sequence == o.sequence) v->sleep("room for a picture"); bool wanted = !v->closing && v->sequence == o.sequence; if (wanted) v->pictures.push_back(std::move(p)); v->close(); if (wanted) tell(PICOUT, OK); }
@@ -107,15 +125,15 @@ static void work(Thread& t, Decoder* v) {
     CoUninitialize(); v->open(); v->gone = true; WakeAllConditionVariable(&v->news); v->close();
 }
 static u64 order(Decoder* v, Order&& o) { o.sequence = v->sequence; v->orders.push_back(std::move(o)); WakeAllConditionVariable(&v->news); return OK; }   // lock held
-static void only_avc(u32 type) { if (type != AVC) stop("a movie in format %u (0 MPEG-2, 3 MPEG-4, 5 DivX): only H.264 is written, all of the game's movies are H.264", type); }
+static void known(u32 type) { if (type != AVC && type != MPEG2) stop("a movie in format %u (3 MPEG-4, 5 DivX): only H.264 and MPEG-2 are written", type); }
 
 LIB(cellVdecQueryAttrEx) {  // ({ format, level, details }, { memory, queue, version, version })
-    if (!A(0) || !A(1)) return VDEC_BAD; only_avc((u32)ld32(m + A(0))); u32 a = A(1); memset(m + a, 0, 16); st32(m + a, NEEDED_MEMORY); m[a + 4] = QUEUE; return OK;
+    if (!A(0) || !A(1)) return VDEC_BAD; known((u32)ld32(m + A(0))); u32 a = A(1); memset(m + a, 0, 16); st32(m + a, NEEDED_MEMORY); m[a + 4] = QUEUE; return OK;
 }
 LIB(cellVdecOpenEx) {  // (format, { memory, size, priority, stack, SPU priority, SPUs, SPURS }, { function, user }, handle*)
-    if (!A(0) || !A(1) || !A(2) || !A(3)) return VDEC_BAD; only_avc((u32)ld32(m + A(0))); u32 r = A(1), f = (u32)ld32(m + A(2)); s32 priority = (s32)ld32(m + r + 8); if (!f || !ld32(m + r) || ld32(m + r + 4) < NEEDED_MEMORY || priority < 0 || priority > 3071 || ld32(m + r + 12) < 0x1000) return VDEC_BAD;
-    Decoder* v = decoders.create(); if (!v) stop("more than 64 movie decoders at once"); v->state = Decoder::DORMANT; v->sequence = v->waiting = 0; v->closing = v->gone = false; v->callback = f; v->user = (u32)ld32(m + A(2) + 4); if (!v->item) v->item = library_memory.take(ITEM + AVC_INFO, 16); st32(m + A(3), v->id);
-    Thread* t = thread_create("movie decoder", 0, 0, priority, (u32)ld32(m + r + 12), false, [v](Thread& me) { work(me, v); }); if (!t || !v->item) stop("no memory for the movie decoder"); v->worker = t; log("movie decoder %X, level %u", v->id, (u32)ld32(m + A(0) + 4)); v->close(); thread_start(t); return OK;
+    if (!A(0) || !A(1) || !A(2) || !A(3)) return VDEC_BAD; known((u32)ld32(m + A(0))); u32 r = A(1), f = (u32)ld32(m + A(2)); s32 priority = (s32)ld32(m + r + 8); if (!f || !ld32(m + r) || ld32(m + r + 4) < NEEDED_MEMORY || priority < 0 || priority > 3071 || ld32(m + r + 12) < 0x1000) return VDEC_BAD;
+    Decoder* v = decoders.create(); if (!v) stop("more than 64 movie decoders at once"); v->format = (u32)ld32(m + A(0)); v->state = Decoder::DORMANT; v->sequence = v->waiting = 0; v->closing = v->gone = false; v->callback = f; v->user = (u32)ld32(m + A(2) + 4); if (!v->item) v->item = library_memory.take((ITEM + MPEG2_INFO) * READY_PICTURES, 16); st32(m + A(3), v->id);
+    Thread* t = thread_create("movie decoder", 0, 0, priority, (u32)ld32(m + r + 12), false, [v](Thread& me) { work(me, v); }); if (!t || !v->item) stop("no memory for the movie decoder"); v->worker = t; log("movie decoder %X, %s, level %u", v->id, v->format == MPEG2 ? "MPEG-2" : "H.264", (u32)ld32(m + A(0) + 4)); v->close(); thread_start(t); return OK;
 }
 LIB(cellVdecQueryAttr) { return lib_cellVdecQueryAttrEx(c, m); }          // the older forms: { format, level } without details, { memory, size, priority, stack, SPU priority, SPUs } without SPURS
 LIB(cellVdecOpen) { return lib_cellVdecOpenEx(c, m); }
@@ -130,11 +148,16 @@ LIB(cellVdecEndSeq) { Decoder* v = decoders.find(A(0)); if (!v) return VDEC_BAD;
 LIB(cellVdecDecodeAu) {  // (handle, mode, { address, size, PTS, DTS, user, - })
     Decoder* v = decoders.find(A(0)); if (!v) return VDEC_BAD; Held h(v); u32 i = A(2); if (!i || !ld32(m + i) || !ld32(m + i + 4) || A(1) > 2) return VDEC_BAD; if (v->state != Decoder::READY) return VDEC_SEQUENCE;
     if (A(1)) stop("cellVdecDecodeAu: skipping pictures (mode %u) is not written", A(1)); if (v->waiting >= QUEUE) return VDEC_BUSY; v->waiting++;
-    Unit u{ (u32)ld32(m + i), (u32)ld32(m + i + 4), ld64(m + i + 8), ld64(m + i + 16), ld64(m + i + 24), 0, false }; std::vector<u8> d(m + u.at, m + u.at + u.size); look_at(d, u); return order(v, { Order::UNIT, 0, u, std::move(d) });
+    Unit u{ (u32)ld32(m + i), (u32)ld32(m + i + 4), ld64(m + i + 8), ld64(m + i + 16), ld64(m + i + 24), 0, false }; std::vector<u8> d(m + u.at, m + u.at + u.size); (v->format == MPEG2 ? look_at_mpeg2 : look_at)(d, u); return order(v, { Order::UNIT, 0, u, std::move(d) });
 }
-LIB(cellVdecGetPicItem) {  // (handle, item**): the oldest picture; its description stays until the next call
-    Decoder* v = decoders.find(A(0)); if (!v) return VDEC_BAD; Held h(v); if (!A(1)) return VDEC_BAD; if (v->pictures.empty()) return VDEC_EMPTY; const Picture& p = v->pictures.front(); const Unit& u = p.unit; u32 i = v->item, a = i + ITEM; memset(m + i, 0, ITEM + AVC_INFO);
-    st32(m + i, AVC); st32(m + i + 4, u.at); st32(m + i + 8, u.size); m[i + 12] = 1; st64(m + i + 16, u.pts); st64(m + i + 24, ~0ull); st64(m + i + 32, u.dts); st64(m + i + 40, ~0ull); st64(m + i + 48, u.user); st32(m + i + 72, a);   // one access unit per picture; no second time
+LIB(cellVdecGetPicItem) {  // (handle, item**): the oldest picture not described yet. Each is described once, fetched or not: a game that clears up asks until there is none. A description stays as long as its picture can wait
+    Decoder* v = decoders.find(A(0)); if (!v) return VDEC_BAD; Held h(v); if (!A(1)) return VDEC_BAD; auto next = std::find_if(v->pictures.begin(), v->pictures.end(), [](const Picture& x) { return !x.described; }); if (next == v->pictures.end()) return VDEC_EMPTY; next->described = true; const Picture& p = *next; const Unit& u = p.unit; u32 i = v->item + v->described++ % READY_PICTURES * (ITEM + MPEG2_INFO), a = i + ITEM; memset(m + i, 0, ITEM + MPEG2_INFO);
+    st32(m + i, v->format); st32(m + i + 4, u.at); st32(m + i + 8, u.size); m[i + 12] = 1; st64(m + i + 16, u.pts); st64(m + i + 24, ~0ull); st64(m + i + 32, u.dts); st64(m + i + 40, ~0ull); st64(m + i + 48, u.user); st32(m + i + 72, a);   // one access unit per picture; no second time
+    if (v->format == MPEG2) {
+        const mpeg2::Info& q = p.mpeg2; st16(m + a, p.width); st16(m + a + 2, p.height); const u8 b[] = { q.aspect, q.rate, q.progressive_sequence, q.low_delay, q.video_format, q.colours, q.primaries, q.transfer, q.matrix }; memcpy(m + a + 4, b, sizeof b); st16(m + a + 14, q.time_reference);
+        const bool pair = q.structure != 3; m[a + 18] = q.type; m[a + 20] = q.structure; if (pair) { st16(m + a + 16, q.time_reference); m[a + 19] = q.type; m[a + 21] = 3 - q.structure; } m[a + 22] = q.top_first; m[a + 23] = q.repeat_first; m[a + 24] = q.progressive;
+        st32(m + a + 28, q.time_code); m[a + 32] = q.closed; m[a + 33] = q.broken; st16(m + a + 34, q.vbv_delay); st16(m + a + 38, p.width); st16(m + a + 40, p.height); st32(m + A(1), i); return OK;      // no centre offsets, no captions; which headers were there (at 68 and 72) is not told
+    }
     st16(m + a, p.width); st16(m + a + 2, p.height); m[a + 4] = u.type; m[a + 6] = u.idr; st32(m + A(1), i); return OK;   // of the H.264 details only size and kind: the game reads none
 }
 
