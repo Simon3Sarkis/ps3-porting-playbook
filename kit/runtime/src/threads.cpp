@@ -1,4 +1,5 @@
 // Threads: every console thread is a host thread with its own guest stack. Also time, and the system calls that go with them.
+#include "tape.h"
 #include "game_file.h"
 #include "rt.h"
 #include "game.h"
@@ -52,7 +53,7 @@ void clock_init() {  // waits exact to 1 ms; Windows 11 ignores that for program
 SYS(141, timer_usleep) { sleep_micros(A64(0)); return OK; }
 SYS(142, timer_sleep) { sleep_micros((u64)A(0) * 1000000); return OK; }
 SYS(144, time_get_timezone) { TIME_ZONE_INFORMATION z; bool summer = GetTimeZoneInformation(&z) == TIME_ZONE_ID_DAYLIGHT; st32(m + A(0), (u32)-z.Bias); st32(m + A(1), summer ? (u32)-z.DaylightBias : 0); return OK; }
-SYS(145, time_get_current_time) { FILETIME f; GetSystemTimePreciseAsFileTime(&f); u64 t = ((u64)f.dwHighDateTime << 32 | f.dwLowDateTime) - 116444736000000000ull; if (A(0)) st64(m + A(0), t / 10000000); if (A(1)) st64(m + A(1), t % 10000000 * 100); return OK; }      // an early game asks for the seconds only and gives no place for the rest. Whether the console then says "bad address" is not known; it does not look at the answer
+SYS(145, time_get_current_time) { u64 t = (tape_clock() - 504911232000000000ull / 10) * 10 - 116444736000000000ull; if (A(0)) st64(m + A(0), t / 10000000); if (A(1)) st64(m + A(1), t % 10000000 * 100); return OK; }      // an early game asks for the seconds only and gives no place for the rest. Whether the console then says "bad address" is not known; it does not look at the answer
 SYS(147, time_get_timebase_frequency) { return 79800000; }
 LIB(sys_time_get_system_time) { return micros(); }
 

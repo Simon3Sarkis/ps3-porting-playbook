@@ -1,12 +1,15 @@
 // sys_io: the console's controllers, filled by the input layer (input.h) with whatever is plugged in, and a console keyboard that is never connected.
 #include "game.h"
 #include "pads.h"
+#include "tape.h"
 #include "input.h"
 #include "button_pictures.h"
 #include "menu_texts.h"
 #include "pause_self.h"
 #include <algorithm>
 #include <cstring>
+#include <format>
+#include <thread>
 
 namespace tmx::rt {
 void notice(const std::string& text, u32 colour); void notice_stays(const std::string& text);      // dialogs.cpp
@@ -49,6 +52,19 @@ static void read_presses() {
     static bool first = true; static u64 next; static long seen; if (!press_text) return; if (*press_text != '@') { if (first) add_presses(press_text, 0); first = false; return; } u64 now = micros(); static const u64 every = [] { const char* t = getenv("TMX_PRESS_MS"); int k = t ? atoi(t) : 0; return (u64)(k > 0 ? k : 100) * 1000; }(); if (now < next) return; next = now + every;
     if (FILE* f = fopen(press_text + 1, "rb")) { std::string s; fseek(f, 0, SEEK_END); long n = ftell(f); if (n > seen) { s.resize(n - seen); fseek(f, seen, SEEK_SET); s.resize(fread(s.data(), 1, s.size(), f)); size_t end = s.rfind('\n'); s.resize(end == s.npos ? 0 : end + 1); seen += (long)s.size(); } fclose(f); add_presses(s, seconds()); }   // whole lines only
 }
+// A pretended DualSense that is plugged into this PC, for automatic runs: TMX_PLUG="26:start,40:r2/0.3" (as TMX_PRESS; "40:r2=35/2" pulls the trigger 35 % of its way). Its presses go the whole way of a real one: through SDL, the player's own buttons, and the page that asks for a new button.
+// What the game sends back to its triggers stands in the log. The window counts as in front.
+static const char* const plug_text = getenv("TMX_PLUG");
+static void plug(u32 port) {
+    static const int kCode[16] = { 4, 7, 8, 6, 11, 14, 12, 13, -1, -2, 9, 10, 3, 1, 0, 2 }; SetThreadDescription(GetCurrentThread(), L"pretended controller"); const u32 id = input::pretend(input::DUALSENSE); if (!id) { log("TMX_PLUG: no pretended controller"); return; }
+    std::vector<Press> own; { Lock l; std::swap(own, presses); add_presses(plug_text, 0); std::swap(own, presses); } std::erase_if(own, [&](const Press& x) { return x.port != port; }); u32 was = 0; u8 gave[16]{}; u32 effects = 0; std::string told;
+    for (;; Sleep(4)) {
+        const double now = seconds(); u32 is = 0; u8 give[16]{}; for (auto& x : own) if (now >= x.from && now < x.to) { is |= 1u << x.input; if (x.input < 16) give[x.input] = (u8)(x.percent * 255 / 100); }
+        for (u32 i = 0; i < 16; i++) if (give[i] != gave[i]) input::pretend_button(id, kCode[i] < 0 ? input::PAD_L2 + (kCode[i] == -2) : input::PAD_CODE + kCode[i], gave[i] = give[i]);
+        for (u32 a = 0; a < 4; a++) if ((is ^ was) >> (16 + 2 * a) & 3) input::pretend_stick(id, (int)a, is >> (16 + 2 * a) & 1 ? -32768 : is >> (17 + 2 * a) & 1 ? 32767 : 0); was = is;
+        if (const input::Feedback f = input::pretend_feedback(id); f.effects != effects && f.effect.size() >= 32) { effects = f.effects; std::string t; for (int k = 0; k < 2; k++) { t += k ? " | R2" : "L2"; for (int i = 0; i < 11; i++) t += std::format(" {:02X}", f.effect[(k ? 10u : 21u) + i]); } if (t != told) log("TMX_PLUG: %sthe triggers feel %s", port ? "player 2: " : "", (told = t).c_str()); }
+    }
+}
 static struct { u32 port; PadInput input; u64 from; } tap{ ~0u, PAD_START, 0 }; static int tapped(u32 port) { if (tap.port != port) return 0; u64 t = micros() - tap.from; if (t > 300000) tap.port = ~0u; return t < 120000 ? 2 : t <= 300000 ? 1 : 0; }      // 2: down, 1: let go, which the game has to be told too
 void pads_tap(PadInput i, u32 port) { Lock l; tap = { port, i, micros() }; if (port < PORTS) ports[port].resend = true; }
 static void look() {                                                  // what is connected now
@@ -62,7 +78,7 @@ bool pads_busy() { Lock l; return taken || letting_go; }
 static bool anything_held();
 static bool intercepted() {
     if (letting_go && (!anything_held() || micros() - let_go_since > 2000000)) { letting_go = false; input::forget(); }
-    if (!taken && !letting_go) { if (press_text || input::works_behind()) return false; bool front = pad_host.in_front(); if (front) was_in_front = true; if (front || !was_in_front) return false; }
+    if (!taken && !letting_go) { if (press_text || plug_text || input::works_behind()) return false; bool front = pad_host.in_front(); if (front) was_in_front = true; if (front || !was_in_front) return false; }
     hush(); input::forget(); for (auto& p : ports) p.resend = true; return true;
 }
 static u32 held_now(bool keys) {                                      // lock held
@@ -70,7 +86,7 @@ static u32 held_now(bool keys) {                                      // lock he
     if (press_text) { read_presses(); double now = seconds(); for (auto& x : presses) if (!x.port && now >= x.from && now < x.to) r |= 1u << x.input; } return r;
 }
 bool pads_mouse(u32 port, float& right, float& down) {
-    input::take_mouse(port, right, down); if (press_text && !port) { Lock l; read_presses(); double now = seconds(); std::erase_if(moves, [&](const Move& x) { if (now < x.at) return false; right += x.right; down += x.down; return true; }); } return right || down;
+    input::take_mouse(port, right, down); if (press_text && !port) { Lock l; read_presses(); double now = seconds(); std::erase_if(moves, [&](const Move& x) { if (now < x.at) return false; right += x.right; down += x.down; return true; }); } tape_mouse(port, right, down); return right || down;
 }
 void (*pads_photo)() = nullptr;
 void pads_hands(input::Hands& o) {                                     // input::hands and what TMX_PRESS holds
@@ -95,6 +111,7 @@ static void read_port(u32 port, u32 setting, u16* b) {  // the console's order: 
     memset(b, 0, VALUES * 2); for (u32 i = 0; i < 16; i++) if (press[i]) b[2 + (i >> 3)] |= (u16)(1 << (i & 7)); for (u32 i = 0; i < 4; i++) b[4 + i] = (u16)axis[i];
     if (setting & PRESS_ON) for (u32 i = 0; i < 12; i++) b[8 + i] = (u16)press[kPressure[i]];
     if (setting & SENSOR_ON) for (u32 i = 0; i < 4; i++) b[20 + i] = x.motion[i];
+    tape_port(port, b);
 }
 
 static_assert((int)ButtonSet::XBOX == input::XBOX && (int)ButtonSet::SWITCH == input::NINTENDO && (int)ButtonSet::KEYBOARD == input::KEYBOARD);
@@ -110,7 +127,7 @@ static void controller_lost(uint32_t, bool gone) {                    // the thr
 }
 LIB(cellPadInit) {
     Lock l; if (most) return PAD_ALREADY; if (!A(0) || A(0) > MOST_PADS) return PAD_BAD;
-    input::host = { [] { return pad_host.in_front(); }, where_is, scheme_of, first_port, [](const char* s) { log("%s", s); }, input::host.menu, controller_lost, [] { static const std::string f = paths.user + "/controllers.txt"; return f.c_str(); }, input::host.leads, players_of, triggers_of, happens_of }; if (!input::start()) log("controllers and keys do not work: no thread");
+    input::host = { [] { return plug_text || pad_host.in_front(); }, where_is, scheme_of, first_port, [](const char* s) { log("%s", s); }, input::host.menu, controller_lost, [] { static const std::string f = paths.user + "/controllers.txt"; return f.c_str(); }, input::host.leads, players_of, triggers_of, happens_of }; if (!input::start()) log("controllers and keys do not work: no thread"); if (plug_text) { std::thread(plug, 0).detach(); if (strstr(plug_text, "p2=")) std::thread([] { Sleep(1500); plug(1); }).detach(); }
     most = A(0); for (auto& p : ports) p = Port{}; return OK;
 }
 LIB(cellPadEnd) { Lock l; if (!most) return PAD_NOT_STARTED; most = 0; hush(); return OK; }

@@ -66,6 +66,8 @@ void light(uint32_t port, uint32_t rgb);                              // a colou
 // ---- pictures and names
 Pictures pictures(); Pictures pictures(uint32_t port);                // the set to show now: option "pictures", or the device used last. The first is for menus
 uint32_t pictures_changed();                                          // a number that grows when pictures(), a key or the meaning of a key has changed: draw again
+Input stands_on(Input);                                               // the button of the console's controller at whose place the player presses now for this one: R1 put on the right trigger = R2; INPUTS: at a place that the console's controller does not have (touchpad, paddles), pad_code says which. For signs in hints
+int pad_code(Input);                                                  // the player's button for it, PAD_CODE and on; 0: none
 const char* label(Pictures, Input);                                   // "Cross", "A", "B" ... (not KEYBOARD)
 std::string prompt(Input, uint32_t port = 0);                         // the name for a picture on the screen now: like label, or the key that does the job of this button here and in this scheme; empty = no key does it
 int prompt_key(Input, uint32_t port = 0); int prompt_key(Input, Where, Scheme);                             // the code of that key, 0 = none

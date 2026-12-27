@@ -38,6 +38,7 @@ struct FlipStatus {
     operator u32() { if (is && micros() - since > 100000) sleep_micros(1000); return is; }
 }; static FlipStatus flip_status;
 static std::atomic<u32> vblank_handler{ 0 }, user_handler{ 0 }, flip_mode{ 2 }, flips{ 0 }, vblanks{ 0 }; struct Screen { u32 offset, pitch, width, height; }; static Screen screens[8];
+u32 pictures_so_far() { return flips; }
 static HANDLE vblank_event;
 // A flip is done for the game only when the reader has read on behind it. The console's chip queues a flip and reads on at once, so when the game sees it done, the rest of that picture's commands (a label, the jump to
 // the next buffer) was read long ago, and the game writes the next picture over them. Here the flip is done on the spot and that label can take longer than the game needs: the reader then met zeros or half a command.
@@ -100,7 +101,7 @@ static u32 semaphore_place(u32 dma, u32 offset) { return (dma == 0x56616660 || d
 static u64 spent[4];                                                  // ticks of the thread: draws, before labels (sending, waiting for the chip, giving memory back), flips, looking at memory after waits
 static void write_report(u32 a, u64 samples) { st32(g + a + 8, (u32)samples); st32(g + a + 12, 0); _ReadWriteBarrier(); st64(g + a, micros() * 1000); if (game.reported) game.reported(a, samples); }
 static void answer_reports() { if (drawing) gpu::chip_answers(chip, write_report); }
-static void before_label() { gpu::Ticks t{ spent[1] }; answer_reports(); gpu::chip_before_label(chip); }
+static void before_label(bool counts = false) { gpu::Ticks t{ spent[1] }; answer_reports(); gpu::chip_before_label(chip, counts); }
 static u64 idled;
 #ifdef __linux__
 static u64 own_time() { timespec t; clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t); return t.tv_sec * 10000000ull + t.tv_nsec / 100; }
@@ -134,7 +135,7 @@ static void statistics(u32 n) {
 }
 static std::atomic<bool> match_seen; static void look_for_match() { if (!match_seen && somebody_in_match()) { match_seen = true; log("the first match begins to load: somebody has a vehicle"); } }      // tests and the scripts that play look for these words
 static void spot_flip() { static const u32 spot = [] { const char* e = getenv("TMX_SPOT"); return e ? (u32)strtoul(e, nullptr, 16) : 0; }(); if (!spot) return; static u64 was[2]; u64 now[2]; memcpy(now, g + kLocal + spot, 16); if (memcmp(now, was, 16)) { log("SPOT at flip %u: %016llX %016llX, before %016llX", flips + 1, _byteswap_uint64(now[0]), _byteswap_uint64(now[1]), _byteswap_uint64(was[0])); memcpy(was, now, 16); } }
-static void flip(u32 id) { spot_flip(); look_for_match(); say_flipped(); static const bool counted = getenv("TMX_STATS") != nullptr; { const u64 since = counted ? own_time() : 0; rate_wait(); if (counted) idled += own_time() - since; } if (flip_mode == 2 && rate_now() == 30) { u64 since = micros(); ResetEvent(vblank_event); WaitForSingleObject(vblank_event, 100); waited[ON_SCREEN] += micros() - since; } u32 n = ++flips; if (n <= 3 || !(n % 300)) log("flip %u, screen %u (%ux%u)", n, id, screens[id].width, screens[id].height); statistics(n); for (u32 i = 0; i < 16; i += 4) st32(g + labels + 0x10 + i, 0); st32(g + device + 0x10, 0); flip_unsaid = true; }   // the library's own wait for a flip is label 1
+static void flip(u32 id) { timeline_picture(); spot_flip(); look_for_match(); say_flipped(); static const bool counted = getenv("TMX_STATS") != nullptr; { const u64 since = counted ? own_time() : 0; rate_wait(); if (counted) idled += own_time() - since; } if (flip_mode == 2 && rate_now() == 30) { u64 since = micros(); ResetEvent(vblank_event); WaitForSingleObject(vblank_event, 100); waited[ON_SCREEN] += micros() - since; } u32 n = ++flips; if (n <= 3 || !(n % 300)) log("flip %u, screen %u (%ux%u)", n, id, screens[id].width, screens[id].height); statistics(n); for (u32 i = 0; i < 16; i += 4) st32(g + labels + 0x10 + i, 0); st32(g + device + 0x10, 0); flip_unsaid = true; }   // the library's own wait for a flip is label 1
 // Recording of whole frames, as test material for the renderer: TMX_CAPTURE=folder, TMX_CAPTURE_AT=flip,flip,... Everything as the chip sees it, in the host's byte order,
 // memory in the console's. "TMXF", version, number of commands; registers, vertex program, constants at the frame's start; { method, value }...; screens; { address space, offset, size }, bytes... until space = ~0; then the vertex program from 512 on
 static struct Capture { bool on; const char* folder = getenv("TMX_CAPTURE"); std::vector<u32> at, commands; std::unique_ptr<gpu::State> start; } capture;
@@ -177,7 +178,7 @@ static void method(Thread& t, u32 at, u32 x) {
     case 0x0068: { u32 a = semaphore_place(chip(0x60), chip(0x64)); t.on = a; Passed& p = passed[passed_count++ & 63]; p = { a, x, (u32)(__rdtsc() >> 12), 0, 0 }; Waiting w{ ON_LABEL }; for (u32 i = 0; rd(a) != x; i++, p.looks++) { if (i == 1) t.doing = "label"; w.a_little(a, [&] { return rd(a) == x; }); } p.went = (u32)(__rdtsc() >> 12); t.doing = nullptr; if (drawing) { gpu::Ticks k{ spent[3] }; gpu::chip_waited(chip); } break; }
     case 0x0104: before_label(); if ((chip(0x180) & ~7u) == 0x66604208) { u32 a = io_address(0x0F100000 + ((chip(0x180) & 7) ^ 7) * 0x40); if (!a) { log("a notification, but its place is not mapped"); break; } st64(g + a, micros() * 1000); _ReadWriteBarrier(); st64(g + a + 8, 0); } break;   // { time, 0 = done }
     case 0x006C: before_label(); st32(g + semaphore_place(chip(0x60), chip(0x64)), x); break;
-    case 0x1D70: before_label(); st32(g + semaphore_place(0, chip(0x1D6C)), (x & 0xFF00FF00) | (x & 0xFF) << 16 | (x >> 16 & 0xFF)); break;
+    case 0x1D70: before_label(gpu::counting_label && chip(0x1D6C) == gpu::counting_label); st32(g + semaphore_place(0, chip(0x1D6C)), (x & 0xFF00FF00) | (x & 0xFF) << 16 | (x >> 16 & 0xFF)); break;
     case 0x1D74: before_label(); st32(g + semaphore_place(0, chip(0x1D6C)), x); break;
     case 0x1800: { const u32 to = chip(0x1A8), o = x & 0xFFFFFF, a = to == 0xBAD68000 ? io_address(0x0E000000 + o) : to == 0xFEED0001 ? io_address(o) : to == 0xFEED0000 ? kLocal + o : reports + (o & 0x7FFF); if (!a) { log("report to %X, which is not mapped", x); break; }      // where to: a window for reports in main memory, main memory itself (an early game waits 0.2 s for each that does not come), graphics memory, the library's own place
         if (drawing && (to == 0xFEED0001 || to == 0xFEED0000)) { if (game.asked) game.asked(a); gpu::chip_ask(x, a); break; } before_label(); u64 samples = 0; gpu::chip_report(chip, x >> 24, samples); write_report(a, samples); break; }

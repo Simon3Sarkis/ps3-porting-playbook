@@ -7,7 +7,7 @@ typedef unsigned __int64 QWORD;                                         // NEXTR
 
 namespace tmx::input {
 static HANDLE thread, wake, ready, silent; static std::atomic<bool> quit, silence, over, closing; static bool sdl, front; static DWORD own_thread;      // over: quiet() was called, nothing goes to a controller any more. front: a window of ours is in front
-struct Open { SDL_Gamepad* pad; SDL_JoystickID id; double sent_at, battery_at, flick_at, feel_at, packet_at; Feels feel; uint8_t packet[2 * FEEL_BYTES]; bool touched; uint16_t low, high; uint32_t rgb_sent; int port_sent; bool moving, fresh; uint8_t was[PAD_CODES]; bool far_out[4]; int16_t lies[4]{}; double lies_since[4]{}; bool lies_told[4]{}, pushed = false; double came_at; bool centred[4]{}, muted = false, let_go[PAD_CODES]{}; float z_was; double z_at; int way; double haptic_at; bool tones, refused; Feeling feeling; };   // of this thread only, beside slots[]
+struct Open { SDL_Gamepad* pad; SDL_JoystickID id; double sent_at, battery_at, flick_at, feel_at, packet_at; Feels feel; uint8_t packet[2 * FEEL_BYTES]; bool touched; uint8_t press_at[2]{}, let_at[2]{}; bool pressed[2]{}; uint16_t low, high; uint32_t rgb_sent; int port_sent; bool moving, fresh; uint8_t was[PAD_CODES]; bool far_out[4]; int16_t lies[4]{}; double lies_since[4]{}; bool lies_told[4]{}, pushed = false; double came_at; bool centred[4]{}, muted = false, let_go[PAD_CODES]{}; float z_was; double z_at; int way; double haptic_at; bool tones, refused; Feeling feeling; };   // of this thread only, beside slots[]
 static Open open_pads[SLOTS]; static Doubles doubles;                 // doubles: one controller that is seen twice (input_double.h)
 
 static Kind kind_of(SDL_Gamepad* p) {
@@ -74,7 +74,7 @@ static void watch(Open& o, const Device& info, const int16_t* a, double t) {
 static void take(int k, double t) {  // what the controller does now
     Open& o = open_pads[k]; uint8_t v[PAD_CODES]{}; int16_t a[4]; float acc[3]{}, gyr[3]{}; bool motion = false; int zone, port; bool labels; Device info; { Lock l; info = slots[k].info; zone = config.trigger_zone; labels = config.nintendo_labels; port = info.port; } (void)port;
     for (int i = 0; i < SDL_GAMEPAD_BUTTON_COUNT && i < 32; i++) v[i] = SDL_GetGamepadButton(o.pad, (SDL_GamepadButton)i) ? 255 : 0;
-    for (int i = 0; i < 2; i++) { int x = SDL_GetGamepadAxis(o.pad, i ? SDL_GAMEPAD_AXIS_RIGHT_TRIGGER : SDL_GAMEPAD_AXIS_LEFT_TRIGGER) * 255 / 32767; v[32 + i] = (uint8_t)(x * 100 > zone * 255 ? std::min(x, 255) : 0); }
+    for (int i = 0; i < 2; i++) { int x = SDL_GetGamepadAxis(o.pad, i ? SDL_GAMEPAD_AXIS_RIGHT_TRIGGER : SDL_GAMEPAD_AXIS_LEFT_TRIGGER) * 255 / 32767; const int at = std::max<int>(zone, o.pressed[i] ? o.let_at[i] : o.press_at[i]); o.pressed[i] = x * 100 > at * 255; v[32 + i] = (uint8_t)(o.pressed[i] ? std::min(x, 255) : 0); }
     if (info.pressure) { static const uint8_t kOrder[10] = { 0, 1, 2, 3, 9, 10, 11, 12, 13, 14 }; SDL_Joystick* j = SDL_GetGamepadJoystick(o.pad); for (int i = 0; i < 10; i++) if (v[kOrder[i]]) v[kOrder[i]] = (uint8_t)std::max(1, (SDL_GetJoystickAxis(j, 6 + i) + 32768) >> 8); }   // SDL adds the pressures of a DualShock 3 behind the six axes
     if (labels && info.pictures == NINTENDO) { std::swap(v[0], v[1]); std::swap(v[2], v[3]); }
     for (int i = 0; i < 4; i++) a[i] = SDL_GetGamepadAxis(o.pad, (SDL_GamepadAxis)i);
@@ -115,10 +115,10 @@ static void give(int k, double t) {  // motors, light
 }
 
 static void feel(int k, double t) {                                   // the triggers of a DualSense (input_triggers.h). Sent when something changes, and not too often: by radio every packet takes its time
-    Open& o = open_pads[k]; Device info; int strength; Input job[2] = { INPUTS, INPUTS }; { Lock l; const Slot& s = slots[k]; if (!s.there || !s.info.adaptive_triggers) return; info = s.info; strength = !front || s.info.port < 0 || s.info.twin || paused_by_us || lesson.on ? 0 : config.adaptive;
-        for (int side = 0; side < 2; side++) for (Input i : { L2, R2 }) for (int c : config.pad[i]) if (c == PAD_L2 + side) job[side] = i; }      // the player may have given the triggers other jobs: then nothing of L2 or R2 is felt there
-    if (!strength && !o.touched) return; if (!strength || !host.triggers) o.feel = {}; else if (t - o.feel_at >= 0.01) { o.feel_at = t; o.feel = {}; host.triggers((uint32_t)info.port, o.feel); }
-    uint8_t b[2 * FEEL_BYTES]; for (int side = 0; side < 2; side++) feel_bytes(job[side] == L2 ? o.feel.left : job[side] == R2 ? o.feel.right : Feel{}, strength, b + side * FEEL_BYTES);
+    Open& o = open_pads[k]; Device info; int strength; uint32_t job[2] = {}; { Lock l; const Slot& s = slots[k]; if (!s.there || !s.info.adaptive_triggers) return; info = s.info; strength = !front || s.info.port < 0 || s.info.twin || paused_by_us || lesson.on ? 0 : config.adaptive;
+        for (int side = 0; side < 2; side++) for (int i = 0; i < 16; i++) for (int c : config.pad[i]) if (c == PAD_L2 + side) job[side] |= 1u << i; }      // the player may have given the triggers other jobs: then those are felt there, and nothing of L2 or R2
+    if (!strength && !o.touched) { memset(o.press_at, 0, 2); memset(o.let_at, 0, 2); return; } if (!strength || !host.triggers) o.feel = {}; else if (t - o.feel_at >= 0.01) { o.feel_at = t; o.feel = {}; host.triggers((uint32_t)info.port, o.feel); }
+    uint8_t b[2 * FEEL_BYTES]; for (int side = 0; side < 2; side++) { Feel f; for (int i = 0; i < 16 && f.kind == Feel::LOOSE; i++) if (job[side] >> i & 1) f = i == L2 ? o.feel.left : i == R2 ? o.feel.right : o.feel.other[i]; feel_bytes(f, strength, b + side * FEEL_BYTES); const bool waits = f.counts && strength && f.kind != Feel::LOOSE; o.press_at[side] = (uint8_t)(waits ? (f.kind == Feel::SHOT ? std::min<int>(f.to, 8) : std::min<int>(f.from, 8)) * 10 : 0); o.let_at[side] = (uint8_t)(waits ? std::max(0, std::min<int>(f.from, 8) * 10 - 5) : 0); }
     if (o.touched ? !memcmp(b, o.packet, sizeof b) : b[0] == 0x05 && b[FEEL_BYTES] == 0x05) return; if (t - o.packet_at < (info.wireless ? 0.04 : 0.025)) return;      // a trigger that was never touched stays untouched
     Uint8 e[PACKET]; trigger_packet(b, b + FEEL_BYTES, o.low, o.high, SDL_GetGamepadFirmwareVersion(o.pad), e); if (over) return; o.packet_at = t; if (SDL_SendGamepadEffect(o.pad, e, sizeof e)) { memcpy(o.packet, b, sizeof b); o.touched = true; }
 }
@@ -134,7 +134,14 @@ static void last_word(bool close) {
 }
 
 // ---- keyboard and mouse. Only while a window of ours is in front; otherwise they are not even registered
-static LRESULT CALLBACK window(HWND w, UINT m, WPARAM a, LPARAM b) { return DefWindowProcW(w, m, a, b); }
+static void raw(const RAWINPUT& r);
+// What arrives between raw_read() and the loop that takes the window's messages comes here. Until 26 December 2026 it was thrown away: 1 of 200 presses and releases, and a key whose release was lost stayed down
+static LRESULT CALLBACK window(HWND w, UINT m, WPARAM a, LPARAM b) {
+#ifdef _WIN32
+    if (m == WM_INPUT) { alignas(8) BYTE x[1024]; UINT n = sizeof x; if (GetRawInputData((HRAWINPUT)b, RID_INPUT, x, &n, sizeof(RAWINPUTHEADER)) != (UINT)-1) raw(*(const RAWINPUT*)x); }
+#endif
+    return DefWindowProcW(w, m, a, b);
+}
 static void raw(const RAWINPUT& r) {
     if (r.header.dwType == RIM_TYPEKEYBOARD) {
         const RAWKEYBOARD& k = r.data.keyboard; int v = k.VKey; bool e0 = k.Flags & RI_KEY_E0, up = k.Flags & RI_KEY_BREAK; if (v == 0 || v >= 255) return;   // 255: half of a longer code

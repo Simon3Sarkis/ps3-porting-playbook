@@ -103,5 +103,11 @@ if __name__ == '__main__':
             if not ok: print('NOT NOTICED', k, MUTANTS[k][0], MUTANTS[k][1][:70], '|', why)
         print(sum(ok for *_, ok in res), 'of', len(res), 'mistakes noticed')
     else:
-        r = subprocess.run([str(O / 'system.exe'), *sys.argv[1:]], capture_output=True, text=True); L = (r.stdout + r.stderr).splitlines()
-        print('\n'.join(l for l in L if r.returncode > 1 or not re.match(r' +\d+\.\d{6} ', l))[-6000:]); sys.exit(r.returncode)
+        # until 26 December 2026 one test that ended the program hid all those behind it (in a game without files 131 of 151), and nobody saw it. Now it is named, and the others go on
+        exe = str(O / 'system.exe'); todo = sys.argv[1:] or subprocess.run([exe, '--list'], capture_output=True, text=True).stdout.split(); need = set((TEST / 'needs_a_game.txt').read_text('utf8').split()) if not sys.argv[1:] and re.search(r'(?m)^title_id = ABCD12345', Path('game.txt').read_text('utf8')) and (TEST / 'needs_a_game.txt').exists() else set(); assert need <= set(todo), 'needs_a_game.txt names a test that is not there'; todo = [n for n in todo if n not in need]; every = len(todo); done = {}; assert every, 'the program names no tests'
+        while todo:
+            r = subprocess.run([exe, *todo], capture_output=True, text=True, errors='replace'); L = (r.stdout + r.stderr).splitlines(); now = {m[1]: m[2] for l in L if (m := re.match(r'(\S+) +(right|WRONG)  [\d.]+ s$', l))}; done |= now; left = [n for n in todo if n not in now]
+            print('\n'.join(l for l in L if (left and l in L[-12:]) or not re.match(r' +\d+\.\d{6} ', l))[-6000:])
+            if left: done[left[0]] = 'ENDED'; print(f'{left[0]:14s} ENDED THE PROGRAM, code {r.returncode & 0xFFFFFFFF:X}'); left = left[1:]
+            todo = left
+        good = sum(v == 'right' for v in done.values()); bad = [f'{k} ({v})' for k, v in done.items() if v != 'right']; print(f'{good} of {every} right' + (': not ' + ', '.join(bad) if bad else '') + (f'; {len(need)} not tried: they need films, trophies or files of a real game' if need else '')); sys.exit(bool(bad))

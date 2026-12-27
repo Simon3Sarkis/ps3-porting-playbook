@@ -1,4 +1,5 @@
 // Small system libraries: modules, game data and PARAM.SFO, system settings and events, the clock library.
+#include "tape.h"
 #include "game.h"
 #include "rt.h"
 #include <algorithm>
@@ -120,10 +121,10 @@ LIB(cellSysCacheClear) {  // the files in the game's cache on the hard disk go, 
 }
 
 // ---- cellRtc: ticks are microseconds since the year 1
-static u64 now_tick() { FILETIME f; GetSystemTimePreciseAsFileTime(&f); return ((u64)f.dwHighDateTime << 32 | f.dwLowDateTime) / 10 + 504911232000000000ull / 10; }  // 1601 after 1
+static u64 now_tick() { return tape_clock(); }                         // a tape that is played brings the clock of its day
 LIB(cellRtcGetCurrentTick) { st64(m + A(0), now_tick()); return OK; }
 static s64 days(s64 y, s64 mo, s64 d) { y -= mo <= 2; s64 e = y / 400, n = y - e * 400, k = (153 * (mo + (mo > 2 ? -3 : 9)) + 2) / 5 + d - 1; return e * 146097 + n * 365 + n / 4 - n / 100 + k - 306; }  // since 1 January of year 1
-LIB(cellRtcGetCurrentClockLocalTime) { FILETIME f, l; GetSystemTimePreciseAsFileTime(&f); SYSTEMTIME u, x; FileTimeToSystemTime(&f, &u); SystemTimeToTzSpecificLocalTime(nullptr, &u, &x); l = f; const u16 v[6] = { x.wYear, x.wMonth, x.wDay, x.wHour, x.wMinute, x.wSecond }; for (u32 i = 0; i < 6; i++) st16(m + A(0) + i * 2, v[i]); st32(m + A(0) + 12, (l.dwLowDateTime / 10) % 1000000 ); return OK; }
+LIB(cellRtcGetCurrentClockLocalTime) { FILETIME f, l; const u64 now = (tape_clock() - 504911232000000000ull / 10) * 10; f.dwHighDateTime = (DWORD)(now >> 32); f.dwLowDateTime = (DWORD)now; SYSTEMTIME u, x; FileTimeToSystemTime(&f, &u); SystemTimeToTzSpecificLocalTime(nullptr, &u, &x); l = f; const u16 v[6] = { x.wYear, x.wMonth, x.wDay, x.wHour, x.wMinute, x.wSecond }; for (u32 i = 0; i < 6; i++) st16(m + A(0) + i * 2, v[i]); st32(m + A(0) + 12, (l.dwLowDateTime / 10) % 1000000 ); return OK; }
 LIB(cellRtcGetDayOfWeek) { SYSTEMTIME x{}; x.wYear = (WORD)A(0); x.wMonth = (WORD)A(1); x.wDay = (WORD)A(2); FILETIME f; if (!SystemTimeToFileTime(&x, &f) || !FileTimeToSystemTime(&f, &x)) return 0xFFFFFFFF80010621ull; return x.wDayOfWeek; }      // (year, month, day): 0 = Sunday
 LIB(cellRtcGetTick) { u32 p = A(0); s64 d = days((s64)ld16(m + p), (s64)ld16(m + p + 2), (s64)ld16(m + p + 4)); st64(m + A(1), (u64)((d * 86400 + (s64)ld16(m + p + 6) * 3600 + (s64)ld16(m + p + 8) * 60 + (s64)ld16(m + p + 10)) * 1000000 + (s64)ld32(m + p + 12))); return OK; }
 LIB(cellRtcSetTick) {

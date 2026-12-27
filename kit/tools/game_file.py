@@ -193,12 +193,14 @@ def recipe(g, template):
                 for n in ('hooks', 'patches'): l = l.replace('{--' + n + '}', f' --{n} tools/game/{Path(x[n]).name}' if x[n] else '').replace('{' + n + '}', f' tools/game/{Path(x[n]).name}' if x[n] else '')
         for n in ('sizes', 'natives', 'repairs'): v = g.spu[n]; l = l.replace('{--' + n + '}', f' --{n} tools/game/{Path(v).name}' if v else '').replace('{' + n + '}', f' tools/game/{Path(v).name}' if v else '')
         s = f'{Path(g.libraries[0].file).parent.as_posix()}/spu' if g.libraries else ''; l = l.replace('{library spu}', s).replace('{ library spu}', ' ' + s if s else '')
+        d = 'exe/spu_files' if g.data else ''; l = l.replace('{data spu}', d).replace('{ data spu}', ' ' + d if d else '').replace('{all data: file}', ' '.join(x.file for x in g.data))
         return l.replace('{all programs: spu}', ' '.join(x.spu for x in g.programs)).replace('{all libraries: elf}', ' '.join(x.file[:-4] + '.elf' for x in g.libraries)).replace('{all libraries: place}', ' '.join(f'{x.name}={x.place:X}' for x in g.libraries)).replace('{--programs}', f' --programs {len(g.programs)}' if len(g.programs) > 1 else '')
     o = []
     for l in template.splitlines():
         if l.startswith('for program | '): o += [fill(l[14:], x, k) for k, x in enumerate(g.programs)]
         elif l.startswith('for library | '): o += [fill(l[14:], x) for x in g.libraries]
         elif l.startswith('if libraries | '): o += [fill(l[15:])] if g.libraries else []
+        elif l.startswith('if data | '): o += [fill(l[10:])] if g.data else []
         else: o.append(l if l.startswith(';') else fill(l))
     return '\n'.join(o) + '\n'
 def names_h(g):                                                        # for launcher.rc: whole texts, the resource compiler does not join pieces

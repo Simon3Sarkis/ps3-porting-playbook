@@ -3,6 +3,7 @@
 // Both get the calling thread's registers `c` and guest memory `m`; A(i) is argument i as 32 bits, A64(i) all of it; the result goes to r3.
 // Anything the game asks for that is not here stops the program with its name: nothing is answered silently.
 #pragma once
+#include "timeline.h"
 #include <tmx/ppu.h>
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -59,7 +60,7 @@ struct Waiter { Waiter* next; Thread* thread; bool done; u32 mode; u64 result, d
 struct Thread {
     Ppu cpu{}; u32 id = 0; char name[32]{}; u32 entry = 0; u64 arg = 0; u32 stack = 0, stack_size = 0, tls = 0; s32 priority = 1000;
     bool joinable = true, finished = false; u64 exit_value = 0; HANDLE host = nullptr; Waiter wait{}; std::function<void(Thread&)> native; Waiter* joiner = nullptr;
-    const char* volatile doing = nullptr; volatile u32 on = 0;        // what it waits for, for the report
+    Doing doing{}; volatile u32 on = 0;                               // what it waits for, for the report (timeline.h: and for the live timeline)
     std::map<u32, void*> jumps;
 };
 inline Thread& self(Ppu& c) { return *(Thread*)c.thread; }

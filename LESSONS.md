@@ -222,3 +222,7 @@ For the second game we wrote a program that plays by itself: it finds the way, a
 **10.2 "It reaches 144 without the edge smoothing" was wrong.** Leaving that work out had also left out the glow. **Rule:** when you switch something off to see what it costs, look at the picture and name everything that is gone.
 
 **10.3 Rules of an unknown effect show in made-up pictures.** We put steps, bumps and discs in the place of the scene and let the game's own SPU program smooth them. That showed in an hour what recorded scenes had hidden. And compare first: two games carried two different versions of the same well-known program.
+
+**10.4 We measured what we had thought of.** Clock, driving, jumping and shots were right at every frame rate; the fog and the stairs were not. **Rule:** let a tool compare everything in memory at two frame rates (`kit/tools/rate_scan.py`), then measure whole movements by hand.
+
+**10.5 A test program that ends in the middle looks right.** In a game without films, our system tests stopped at the 21st of 151. The lines before it said "right", so nobody noticed. **Rule:** the runner knows how many tests there are before it begins, names the one that ended the program, and goes on with the next.

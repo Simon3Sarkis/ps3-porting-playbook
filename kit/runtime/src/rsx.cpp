@@ -431,6 +431,7 @@ static bool draw(Chip& c, State& s, bool again) {
     if (moves_on && scene_draw(c, s) && s(0xA74) & 1 && s(0xA70) & 1 && !c.vs->info.textures && c.inline_data.empty())      // the scene: a target with two samples a pixel
     { if (!c.vs->place.known) vertex_place(s, c.vs->place); if (!c.vs->way_asked) moves_seen_first(c.vs); scene_depth = c.bound.depth; for (u32 i = 0; i < 4; i++) { scene_view[i] = c.vblock.clip_scale[i]; scene_view[i + 4] = c.vblock.clip_offset[i]; } scene_view[4] -= shifted(c, 0); scene_view[5] -= shifted(c, 1);
         moves_note(s, c.vs->place, c.vertex_now, c.vs->info.attributes, c.indexed, c.parts, { c.vs, r.buffer, c.sent_index_buffer, c.offsets[0], (u32)c.geo.topology, c.sent.cull, c.sent.front, c.geo.count, (u32)((c.geo.ready ? c.geo.got.at : index_at) / (c.geo.as_shorts ? 2 : 4)), c.geo.as_shorts ? -(s32)c.geo.lowest : 0, (u8)c.geo.as_shorts, c.geo.indexed, c.geo.restart }, c.vblock); if (std::abs(scene_view[0]) < 0.99f || std::abs(scene_view[1]) < 0.99f) scene_halves = true; }
+    else if (moves_on && scene_waits() && c.bound.width == 1280 && c.bound.height == 720 && s(0xA74) & 1 && s(0xA70) & 1 && (std::abs(c.vblock.clip_scale[0]) < 0.99f || std::abs(c.vblock.clip_scale[1]) < 0.99f)) scene_halves = true;      // two players: the next picture is not drawn small either
     if (c.condition == Chip::ASK) c.end_condition(b);
     if (again) return true; if (scene_two_samples && !light_target) scene_light_too(c, s, used); after_drawing(c, c.what, c.sent.scissor); if (chip_watch) chip_watch(0, c.bound); if (hdr::active) light_too(c, s, used); return true;
 }
@@ -616,8 +617,8 @@ void chip_method(State& s, u32 method, u32 value) {
 }
 void chip_tell(u32 method) { kind_of[method >> 2] |= TOLD; }
 void chip_waited(State&) { if (!chip) return; memory_may_have_changed(); changed_outside(*chip); }
-void chip_before_label(State& s) {
-    if (!chip) return; Chip& c = *chip; if (!c.words.empty()) inline_pixels(c, s); if (c.to_cpu.empty()) { reads_done(); return; } end_query(c); render_end();
+void chip_before_label(State& s, bool counts) {
+    if (!chip) return; Chip& c = *chip; if (!c.words.empty()) inline_pixels(c, s); if (c.to_cpu.empty() || counts) { reads_done(); return; } end_query(c); render_end();
     for (auto r : c.to_cpu) { write_back(MAIN, r.offset, r.bytes); chip_stats.written_back += r.bytes; changed_by_cpu(MAIN, r.offset, r.bytes); } reads_done(); c.to_cpu.clear(); chip_stats.syncs++; changed_outside(c);   // from here on that memory belongs to the CPU
 }
 static u64 pixels_of(const Report& r) { float a = r.pixels; return r.value && a > 0 ? std::max<u64>(1, (u64)(r.value / a)) : 0; }

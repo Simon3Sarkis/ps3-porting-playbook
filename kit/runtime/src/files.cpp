@@ -4,6 +4,7 @@
 //   /app_home                       the folder of the program that runs: on the disc, or in the update if that brings the program
 //   everything the game writes      user/dev_hdd0/..., user/dev_hdd1/...
 // A file in user/ hides the one with the same name in game/, so the originals are never changed.
+#include "tape.h"
 #include "rt.h"
 #include "game.h"
 #include <algorithm>
@@ -30,9 +31,17 @@ static bool attributes(const std::wstring& w, WIN32_FILE_ATTRIBUTE_DATA& a) {   
     u64 n = 0; WIN32_FILE_ATTRIBUTE_DATA x = a; for (u32 k = 0;;) { n += (u64)x.nFileSizeHigh << 32 | x.nFileSizeLow; if (!GetFileAttributesExW(piece(w, ++k).c_str(), GetFileExInfoStandard, &x)) break; } a.nFileSizeHigh = (DWORD)(n >> 32); a.nFileSizeLow = (DWORD)n; return true;
 }
 struct Places { std::string own, original; };                         // where it may be: written by the game, and in the copy of the disc or update
+// TMX_CACHE=FOLDER, for tests: the console's temporary drive (/dev_hdd1) lies there instead of in the player's folder, so that hundreds of runs do not write the same 700 MB again. Runs beside each other never share one: each takes the first of 1, 2, 3 .. that is free and holds it by an open file until it ends
+static const std::string& temporary_drive() {
+#ifdef _WIN32
+    static const std::string place = [] { const char* e = getenv("TMX_CACHE"); if (e && *e) for (int i = 1; i <= 8; i++) { const std::string p = std::string(e) + "/" + std::to_string(i); CreateDirectoryA(e, nullptr); CreateDirectoryA(p.c_str(), nullptr); if (CreateFileA((p + "/in use").c_str(), GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS, FILE_FLAG_DELETE_ON_CLOSE, nullptr) != INVALID_HANDLE_VALUE) { log("the temporary drive of the console: %s", p.c_str()); return p; } } return paths.user; }(); return place;
+#else
+    return paths.user;                                                 // not on Linux yet
+#endif
+}
 static bool places(const std::string& guest, Places& p) {
     std::string s; if (!clean(guest, s)) return false; p = {};
-    if (starts(s, "/dev_bdvd")) p.original = paths.disc + s.substr(9); else if (starts(s, "/dev_hdd0") || starts(s, "/dev_hdd1")) { p.own = paths.user + s; if (game_file().has_update && starts(s, game_folder())) p.original = paths.update + s.substr(game_folder().size()); }
+    if (starts(s, "/dev_bdvd")) p.original = paths.disc + s.substr(9); else if (starts(s, "/dev_hdd0") || starts(s, "/dev_hdd1")) { p.own = (starts(s, "/dev_hdd1") ? temporary_drive() : paths.user) + s; if (game_file().has_update && starts(s, game_folder())) p.original = paths.update + s.substr(game_folder().size()); }
     else if (starts(s, "/dev_flash") && s.size() > 11) { for (auto& d : game_file().data) if (d.place_of == "system" && s.substr(11) == d.from) { p.original = d.file; return true; } return false; }      // of the console's system software only what game.txt names as [data]
     else return false; return true;
 }
@@ -72,7 +81,7 @@ static u64 open_file(const std::string& name, u32 flags, u32& fd) {
     if (h == INVALID_HANDLE_VALUE) { DWORD e = GetLastError(); static std::set<std::string> told; static SRWLOCK l = SRWLOCK_INIT; AcquireSRWLockExclusive(&l); if (told.insert(name).second) log("open %s: not there (%lu)", name.c_str(), e); ReleaseSRWLockExclusive(&l); return from_windows(e); }
     auto f = std::make_shared<File>(); f->h = h; f->more = std::move(more); f->append = flags & 02000; f->write = write; f->disc = p.own.empty(); f->path = name;
     if (!write) for (auto& d : std::span(game.damage, game.damage_count)) if (name == d.file) { u8 b[16]; u64 n; if (transfer(*f, false, b, 16, d.at, n) == OK && n == 16 && !memcmp(b, d.wrong, 16)) { f->damage = &d; log("%s: 16 bytes at %llX are damaged in this copy of the disc, the right ones are known and used", name.c_str(), d.at); } }
-    fd = add(f); log("open %s as %u%s", name.c_str(), fd, write ? " for writing" : ""); return OK;
+    fd = add(f); if (!write) tape_file(name.c_str()); log("open %s as %u%s", name.c_str(), fd, write ? " for writing" : ""); return OK;
 }
 static u64 transfer(File& f, bool write, u8* data, u64 size, u64 at, u64& done) {
     done = 0; while (done < size) {

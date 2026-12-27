@@ -192,6 +192,20 @@ A one-minute tour of each level is a good start but proves little. In the second
 
 **Done when:** a list of all levels and modes, each with "played, pictures looked at" or "not reached".
 
+**Three tests that every game can use** (the game brings only its way to a place, and the text in its log that says it is there):
+- `kit/tests/rows/rows.py` changes every row of the settings in the running game and asks: was it taken, is it saved, does it show in the picture, its sharpness, its size or the frame rate? Stand in the running game for it. Behind our pause menu, which shows a still picture, 21 rows seemed to do nothing.
+- `kit/tests/trips/trips.py` makes the same change of place 20 times, at several frame rates and also with few processor cores, and says "M of N". Film to level, level to film, menu to level.
+- `kit/tools/rate_scan.py`: see step 11.
+
+- `kit/tests/pictures.py`: fixed places of the game, photographed for every version. It learns from three good pictures what moves by itself, and shows what no longer looks as it did.
+- `kit/tools/memory_check.py -- TEST`: any test of the kit with AddressSanitizer.
+
+**When a fault comes in, this order saves time**
+1. `kit/tools/read_report.py REPORT.zip`: which PC, what stopped, who waited for whom, seen before or not, when it was slow. It found in a second that two freezes of a player were the same fault.
+2. `kit/tools/replay.py`: every start keeps a small tape of what the game got from the controllers (7 KB for one match). The tape waits at films and levels, so it works on a faster or slower PC. Menus, films and level changes come back. A long fight doesn't, because threads never run the same way twice, and neither does what the game picks at random.
+3. `kit/tools/which_change.py`: which recorded change broke it? It halves the list of versions, builds and tests by itself.
+4. `kit/tools/timeline.py` with [Tracy](https://github.com/wolfpld/tracy): every wait of every thread, in words or as a picture. For stutter and standstills.
+
 ## 8. Map of one frame, then three decisions
 
 Record a few frames of a heavy scene with all threads. Work out which stage waits for which. Check it by making one stage twice as slow and seeing what the frame loses.
@@ -272,6 +286,14 @@ Goal: any rate and a changing rate, real frames, the right game speed.
 5. A second reader judges every cure. Of 553 changed lines, 8 were wrong.
 
 **Done when:** all measured values lie within limits you set beforehand, for every character and vehicle, at every rate.
+
+**Let a tool look, not only your list.** All of the lists above need somebody who thinks of the place. In our second game nobody had thought of the fog and the stairs, and a player with a 240 Hz display found both. `kit/tools/rate_scan.py` reads the whole memory of the running game from outside, at the same place at 30 and at 120 FPS, and names every value whose steady change grows with the frame rate:
+
+    python kit/tools/rate_scan.py sample PID slow.npz          (the game limited to 30, nothing pressed)
+    python kit/tools/rate_scan.py sample PID fast.npz          (the same place at 120)
+    python kit/tools/rate_scan.py compare slow.npz 30 fast.npz 120
+
+In our first game it read 1.49 million changing values: 774 went steadily by time, 287 only count frames, and none was left to look at. It doesn't see what moves only while something happens, so take samples during the same automatic play as well.
 
 **Look here first:** opponents that look for targets once per frame, damage by touch, fire rates, and SPU jobs that receive a time step. Still open in our first game: at 144 FPS the player probably takes about 30 % more damage a minute than at 30 (measured +30 ± 16 %, cause not known).
 

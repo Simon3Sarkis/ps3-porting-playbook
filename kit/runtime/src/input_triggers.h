@@ -7,10 +7,11 @@
 namespace tmx::input {
 struct Feel {
     enum Kind : uint8_t { LOOSE, PEDAL, SHOT, BUZZ } kind = LOOSE;    // nothing; pushes back, more the further it goes; a wall that gives way with a click; shakes as long as it is pulled past `from`
-    uint8_t from = 0, to = 0, force = 0, rate = 0;                    // from, to: places 0 to 9 (to: only SHOT, where the wall ends; from 2 to 7 there). force 1 to 8. rate: shakes a second (BUZZ)
+    uint8_t from = 0, to = 0, force = 0, rate = 0; bool counts = false;                    // from, to: places 0 to 9 (to: only SHOT, where the wall ends; from 2 to 7 there). force 1 to 8. rate: shakes a second (BUZZ)
+    // counts: the trigger counts as pressed only where this is felt (behind the wall, or where the shaking begins), and as let go in front of it. Without it a slow pull fires first and clicks afterwards
     bool operator==(const Feel&) const = default;
 };
-struct Feels { Feel left, right; };                                   // for L2 and R2 of the console, whatever button of the player's controller does their job
+struct Feels { Feel left, right, other[16]; };                        // for L2 and R2 of the console, whatever button of the player's controller does their job. other: for the other buttons (by Input), for a game that fires with R1: felt when the player has put that job on a trigger
 constexpr int FEEL_BYTES = 11;
 inline void feel_bytes(const Feel& f, int strength, uint8_t* out) {   // strength: 1 light, 2 medium, 3 strong; 0: nothing
     memset(out, 0, FEEL_BYTES); if (strength <= 0 || f.kind == Feel::LOOSE || !f.force) { out[0] = 0x05; return; }

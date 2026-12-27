@@ -37,7 +37,7 @@ struct SpuThread {
     bool reserved; u32 line, version, same; alignas(32) u8 kept[128];
     u32 mask, latched, windows; u64 dec_from; u32 dec_value; bool dec_armed;
     SRWLOCK lock; std::deque<u32> in; u32 out, sig[2]; bool out_full, sig_full[2]; u32 sig_or; u32 ports[64];   // lock: what other threads change
-    volatile LONG poke; volatile bool sleeps; volatile u64 poked_at; std::atomic<u32> sleeps_on; std::atomic<bool> dying; const char* volatile doing; u64 moved, commands;
+    volatile LONG poke; volatile bool sleeps; volatile u64 poked_at; std::atomic<u32> sleeps_on; std::atomic<bool> dying; Doing doing; u64 moved, commands;
     volatile u64 idle, idle_from;                                     // for TMX_STATS: ticks in which the program only waited, and since when it does now (0: it works)
     struct Sent { u32 pc, link, op, lsa, ea, size, tag, when; } sent[256]; u32 sent_count;     // the last transfers, for looking into a stop. when: the processor's own counter in steps of 4096 (to ask Windows or Linux for the time cost 4 % of an SPU's work); milliseconds in the file
     u64 code_map[4];                                                  // a bit for every KB of local store in which code of a loaded program lies

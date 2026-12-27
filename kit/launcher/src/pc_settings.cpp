@@ -117,7 +117,10 @@ bool keep(std::string_view key, const std::string& v) { return set_value(key, v)
 bool restart_needed(std::string_view key) { std::lock_guard l(m); const Option* o = find(key); if (!o || o->live) return false; auto i = at_start.find(o->key); return i != at_start.end() && low(i->second) != low(model().value(*o)); }
 bool restart_needed() { for (auto& o : ui::options()) if (restart_needed(o.key)) return true; return false; }
 // ---- keys
-std::string key_name(int vk) { return ui::key_from_vk(vk); }
+std::string key_name(int vk) {                                        // a button of a controller too (input.h: PAD_CODE and on; its two triggers stand behind 32 buttons): the page that asks for a new button takes the name from here
+    if (vk >= 0x200) { const auto& v = ui::pad_names(); const size_t i = (size_t)(vk - 0x200), n = i >= 32 ? v.size() - 2 + (i - 32) : i; return n < v.size() && (i < 32 ? n < v.size() - 2 : i < 34) ? v[n] : ""; }
+    return ui::key_from_vk(vk);
+}
 std::vector<std::string> key_used_by(const std::string& name, std::string_view except) {
     std::vector<std::string> r; std::lock_guard l(m); for (auto& o : ui::options()) if (o.is_key && (o.ready || ui::show_unready) && o.key != except) { std::string v = low(model().value(o)) + ","; for (size_t a = 0, b; (b = v.find(',', a)) != v.npos; a = b + 1) { size_t i = v.find_first_not_of(' ', a), j = v.find_last_not_of(' ', b - 1); if (i < b && v.substr(i, j - i + 1) == low(name)) { r.push_back(o.label); break; } } } return r;
 }

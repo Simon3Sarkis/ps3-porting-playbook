@@ -119,6 +119,7 @@ static bool message(HWND h, UINT m, WPARAM a, LPARAM b, LRESULT& out) {
 namespace look { constexpr u32 PAPER = 0x16181C, INK = 0xF2F2F0, DIM = 0xA8ABB0, MARK = 0xC8281C, ON_MARK = INK, KEY = 0x33373E; constexpr wchar_t FACE[] = L"Anton"; }      // a game may bring its own (launcher/overlay/style.h). ON_MARK: letters on MARK. FACE: the name in title.ttf
 #endif
 static std::atomic<const tmx::look::FromGame*> from_game;                // pictures and letters of the game's own menus from the player's copy, for a look that wants them (launcher/overlay/look_pictures.h); null: drawn by us
+std::string game_lettering() { const auto* g = from_game.load(); return g ? g->font : std::string(); }      // for the counter of pictures (launcher/overlay): empty while they are being read, or when there are none
 static bool has_letters(const std::wstring& t) {                      // can the game's lettering write this?
     const auto* g = from_game.load(); if (!g || g->face.empty()) return false; static HDC dc; static bool seen[0x3000], good[0x3000]; if (!dc) { dc = CreateCompatibleDC(nullptr); SelectObject(dc, CreateFontW(-32, 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, std::wstring(g->face.begin(), g->face.end()).c_str())); }
     for (wchar_t c : t) { if (c < 32) continue; if (c >= 0x3000) return false; if (!seen[c]) { WORD i = 0xFFFF; good[c] = GetGlyphIndicesW(dc, &c, 1, &i, GGI_MARK_NONEXISTING_GLYPHS) == 1 && i != 0xFFFF; seen[c] = true; } if (!good[c]) return false; } return true;

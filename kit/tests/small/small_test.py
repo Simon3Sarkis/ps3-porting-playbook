@@ -4,7 +4,7 @@ are looked for in all programs. small.cpp stands in for the rest of the runtime.
 import ctypes, os, re, struct, subprocess, sys, tempfile
 from pathlib import Path
 H = Path(__file__).resolve().parent; K = H.parents[1]; sys.path.insert(0, str(K / 'tools')); import game_file, where; good = (K / 'tests/game_file/good.txt').read_text('utf8')
-F = ['-nologo', '-std:c++20', '-O1', '-EHsc', '-arch:AVX2', '-D_CRT_SECURE_NO_WARNINGS', '-w']; FILES = ['files', 'services', 'modules', 'brings', 'programs', 'game_file', 'handover']; checks = failed = 0; quiet = False
+F = ['-nologo', '-std:c++20', '-O1', '-EHsc', '-arch:AVX2', '-D_CRT_SECURE_NO_WARNINGS', '-w']; FILES = ['files', 'services', 'tape', 'modules', 'brings', 'programs', 'game_file', 'handover']; checks = failed = 0; quiet = False
 def cc(src, obj, *more):
     r = subprocess.run([str(where.CLANG_CL), *F, *(f'-I{x}' for x in (*more, K / 'runtime/src', K / 'runtime/include', K / 'third_party')), '-c', str(src), f'-Fo{obj}'], capture_output=True, text=True, errors='replace')
     if r.returncode: sys.exit(f'{src}: ' + (r.stdout + r.stderr)[:2000])

@@ -33,7 +33,7 @@ It is your list now. Change this file to fit your project, and the checklist fol
 1. **No launcher.** The game starts at once, and no settings window of yours opens over the running game.
 2. **A small "GAME Configuration" program** beside the game, with its name and icon: all PC settings, SAVE, a question when something isn't saved, RESTORE DEFAULTS. It never writes while the game runs, and it uses the game's own table of settings, never a second list.
 3. **The same settings in the game's own options menu,** from the main menu and from the pause menu, in its own look and in every language the game has. If a game's menu really can't take pages, show why before you give up. A window over the game is not a way out.
-4. **At once.** A change is seen in the running game. What truly can't change while playing says so in its row, and the game offers to restart itself.
+4. **At once.** A change is seen in the running game. What truly can't change while playing says so in its row, and the game offers to restart itself. **Each row is changed in the running game, from the pause menu of a level too, and must change a value or the picture.** Each choice is saved, read again and compared by a script.
 5. **APPLY** keeps the changes. It lies on a button that means nothing else there and asks: save the changes, yes or no? No puts everything back. Leaving with unsaved changes asks the same.
 6. **Grey with a reason.** What this PC can't use, or what another setting has taken over, is grey and says why. It comes back as it was.
 7. A setting that could leave the player without a picture goes back by itself after some seconds. Defaults for a page and for everything.
@@ -41,6 +41,10 @@ It is your list now. Change this file to fit your project, and the checklist fol
 9. Always there: prepare the shaders again (with progress, can be stopped), save a report (the player sees what is in it), performance display, version.
 10. **Every game has its own look, in every part the player sees.** Background, panels, colours and lettering of the settings program and the setup, the question whether to save, **the mouse pointer**, messages over the game, the progress screen, the guide. The toolkit brings a look of its own, so a new game shows another game's until it has one, and nobody who works on it notices. `python kit/tools/own_look.py GAME_FOLDER` says what is still borrowed, and `build.py` refuses a release until nothing is. A part that isn't made yet is plain, never borrowed. Draw it yourself, or read the pictures from the player's own copy on their PC; never put them into your download.
 11. **"Exit to desktop" in the game's own menu.** A console game has no way to the desktop. It asks first, with "no" chosen and with what is lost, and it lets a save that is being written be finished.
+12. **Updates from inside the game**. A row "Check for updates" in PC SETTINGS and in the Configuration program: it shows the new version and what has changed, downloads it only on the player's yes, compares it with the checksum of the release and installs it as the setup does; saves and settings stay, and it can be stopped at any moment without harm.
+   - "Check at the start" is a row of its own, off by default (6.6). Nothing about the player or the PC is sent. Without internet, or started by a launcher that brings updates itself, it says so and does nothing.
+   - Versions from a private repository: the row opens its page in the browser. No key and no login is ever built into the program.
+   - Shown by a real update from the version before to the new one through the row, a download that breaks off, a wrong checksum and a full drive.
 
 ## 4. Mouse, keyboard, controllers
 1. **The device used last leads.** Moving the mouse shows the pointer until a controller is used. A shaking table or a drifting stick switches nothing. **In a menu the pointer points:** only the line under it is lit, and that one is what a click takes. Beside the lines none is lit.
@@ -51,11 +55,11 @@ It is your list now. Change this file to fit your project, and the checklist fol
 6. The game pauses when the controller goes or the window loses focus (can be switched off).
 7. **Real haptics:** Off, Vibration, Full, beside the adaptive triggers. For the voice coils of the DualSense and the HD Rumble of Switch controllers: first the game's own vibration made into finer pulses, then a feeling of its own for what happens in the game. (Not built by us yet.) Only a person's hands can judge it.
 8. **The signs always belong to the device in the player's hands.** With keyboard and mouse the name of the key that is set **now**; Xbox, Nintendo and PlayStation each their own; PlayStation signs only with a PlayStation controller. Everywhere the game names a button: its menus, hints while playing, lessons, loading pictures, the page that explains the controls. Search the game's texts, letters, textures and Flash files, and keep a list of all places found.
-9. **Every input answers at once and for as long as it is held.** Hold walking, turning, shooting and aiming for ten seconds each: from a stand, after a pause, after a film, after a change of device, at 30 and at the highest frame rate. The way made has no gap.
+9. **Every input answers at once and for as long as it is held.** Hold walking, turning, shooting and aiming for ten seconds each: from a stand, after a pause, after a film, after a change of device, at 30 and at the highest frame rate. The way made has no gap. **No press is lost:** input tests go the whole way that a real key, mouse button or controller goes; of 6,000 short presses none is missing and none stays down (`tests/input/lost_keys.cpp`).
 
 ## 5. Picture, speed, sound
-1. The first start chooses what fits the PC: resolution and shape of its display, frame rate, effects.
-2. Any window size, wide screens (the scene, the signs and the menus), any frame rate with the right speed of the game: the original one, fixed steps, the display's own, and unlocked.
+1. The first start chooses what fits the PC: resolution and shape of its display, frame rate, effects. **Tried for five kinds of PC** by a script with made-up cards: a strong card, a laptop with 8 GB, built-in Intel, built-in AMD, the Steam Deck. None gives work to the processor that a weak one cannot do.
+2. Any window size, wide screens (the scene, the signs and the menus), any frame rate with the right speed of the game: the original one, fixed steps, the display's own, and unlocked. **Everything that moves goes by time, not by pictures:** also fog, particles, stairs, animations, cameras and the story's scripts. The same way is recorded at 30, 120 and 240 and compared. `kit/tools/rate_scan.py` finds what goes by pictures without knowing where to look: at five places of the game, 30 against 120 or more.
 3. Internal resolution from 25 to 200 %; upscaling as in section 7.
 4. Sound without breaks in the hardest fights, a choice of the output device, a night mode.
 5. **Real HDR:** highlights brighter than white with a tone curve of its own, not a stretched picture. A calibration window at the edge with the picture visible beside it. SDR stays as it was, bit for bit.
@@ -68,21 +72,25 @@ It is your list now. Change this file to fit your project, and the checklist fol
    - A row "Speakers": Automatic (what the PC's output is set to), Stereo, 5.1, 7.1. A game that asks only at its start says that the change needs a restart. With stereo speakers or headphones nothing is lost: centre and rears are folded in at the usual strength. Films and music files with more channels: the same.
    - Another output, plugged in or chosen while playing, gets the right number too. On Linux and the Steam Deck as well (HDMI, dock).
    - Shown by a recording of all eight channels out of a real match: for each channel how often and how loud, the rears not a copy of the front, a sound that goes round the player goes round the speakers, and the stereo sound the same as before, bit for bit. And by the ears of somebody who has such speakers.
+12. **The field of view and wide pictures change everything together:** world, weapon, hands, sights and marks, in the campaign and in multiplayer. Each camera of a picture is logged at 100 and at 130 %; one that does not change stands on a list with its reason.
 
 ## 6. Tests and release
-1. The number 1.0.0 is for the finished, public version only. Everything before it is "test 1", "test 2" and so on.
+1. The number 1.0.0 is for the finished, public version only. Everything before it is "test 1", "test 2" and so on. **A number is given once:** a changed file gets the next number. The program shows its number in the menu and in every report, and a tester's message is answered with the newest number first.
 2. Real play by an automatic player, not only timed button presses. Sound is judged by what really goes out.
 3. Controllers are listed honestly: tried with a real one, with a pretended one, or only known from a list.
 4. Somebody who didn't build it reviews it and tries to prove it wrong. Then a person plays it. Nothing is published without their word.
 5. **Nothing personal and no game data** in anything that goes out: program, papers, pictures, file properties, reports. A script checks it, and a planted name proves the script.
 6. The game goes online only when the player asks for a download.
-7. **A release is refused** as long as `standard.py release GAME_FOLDER` doesn't say "ready".
+7. **A release is refused** as long as `standard.py release GAME_FOLDER` doesn't say "ready". **Each test version too:** `standard.py handover GAME_FOLDER` has to say "may be handed over"; the packing script asks it by itself.
 8. **The public page says only what is true:** what was tried on which hardware, and what isn't there.
 9. The drive stays clean: test installations and old builds go after every release. Sources, notes, recordings and evidence of unsolved faults stay.
 10. Questions to the person the port is for come once and together, at the start.
 11. **Compare with a real console before anybody else sees it:** main menu, films and one place of every level beside a recording that names the console. Look at water, fire, smoke, glass, shadows, sky, faces and signs one by one.
 12. **What was found in one game is looked for in all others.** Go through [FAULTS_TO_LOOK_FOR.md](FAULTS_TO_LOOK_FOR.md) before every test version, and add what your players find.
 13. **The first file on the release page is the game.** GitHub sorts files by name. People took our list of checksums for the game, because it stood on top. Call it something like `verify-downloads-SHA256.txt`, never `SHA256SUMS.txt`.
+14. **Every version is tried as the player gets it:** from the packed file, installed, started the way a player starts it, from the menu into a level. Test scripts use the same start switches as the player's start. The proof names the checksum of the packed file.
+15. **Every change of place is made at least 20 times:** film to level, level to film, menu to level, level to level, with the film seen to its end and skipped, at 30 and at the highest rate, with all cores and with four. The report says "M of N".
+16. **A player's report is enough to find the fault.** It holds the logs, what every thread waited for at a standstill, the settings, and the tape: what the game got from the controllers and the mouse in the last minutes, nothing that somebody typed. Tried once for each game: a stop made on purpose, the report read with `kit/tools/read_report.py`, the tape played again with `kit/tools/replay.py` up to the same place.
 
 ## 7. Upscaling
 1. One row: **Off, FSR 3, FSR 4, DLSS, XeSS**, each in its newest version. No FSR 1 or 2, not even for the time being. All four need the movement of every pixel, the depth and the picture without signs; a game that can't give these yet has no upscaling row. FSR 3 is built in, so every card has one. The others are fetched inside the game on the player's click, from the maker's own address, checked by checksum, with the maker's licence shown first. Details: [UPSCALING.md](UPSCALING.md).

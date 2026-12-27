@@ -14,6 +14,7 @@ namespace tmx { const Part& part(u32) { return made_part; } u32 part_count() { r
 namespace tmx::rt {
 u8* g = memory; std::atomic<bool> tell_player; bool trace; u32 sdk_version;
 static void say(const char* f, va_list a) { vprintf(f, a); puts(""); fflush(stdout); }
+double seconds() { static double t; return t += .001; }                     // tape.cpp asks for it
 void log(const char* f, ...) { va_list a; va_start(a, f); printf("log: "); say(f, a); va_end(a); }
 void stop(const char* f, ...) { va_list a; va_start(a, f); printf("STOPPED: "); say(f, a); va_end(a); TerminateProcess(GetCurrentProcess(), 3); for (;;) {} }
 void finish(int code, const char* why) { printf("END: %s\n", why); fflush(stdout); TerminateProcess(GetCurrentProcess(), (UINT)code); for (;;) {} } u64 micros() { return GetTickCount64() * 1000; }

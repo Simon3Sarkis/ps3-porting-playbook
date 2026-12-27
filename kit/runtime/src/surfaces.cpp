@@ -548,7 +548,7 @@ static void put_away(Surface& s) {
 static bool take_again(Surface& s, u32 w, u32 h, VkFormat format, VkImageUsageFlags usage) {      // its layout and last use come along, so the next barrier is right
     for (size_t i = spares.size(); i-- > 0;) if (Spare& x = spares[i]; x.w == w && x.h == h && x.format == format && x.usage == usage) { (Image&)s = x.image; s.kept = std::move(x.kept); spares.erase(spares.begin() + i); statistics.images_again++; return true; } return false;
 }
-static void light_gone(const Surface* s); static bool light_begin(Surface& a, bool anew); static void light_flush(); static bool light_here(); static Surface* light_side(Surface* s); static Surface* light_own(Surface* s);      // light_scene.inc
+static void light_gone(const Surface* s); static bool light_begin(Surface& a, bool anew); static void light_flush(); static Surface* light_seen(); static bool light_here(); static Surface* light_side(Surface* s); static Surface* light_own(Surface* s);      // light_scene.inc
 static void remove(Surface* s) { surfaces_made++; hdr_gone(s); light_gone(s); put_away(*s); surfaces.erase(std::find(surfaces.begin(), surfaces.end(), s)); delete s; stamp++; }
 static Surface* make(const Place& p, const Form& f, bool temporary, Scale z) {
     if (!temporary) take_interest(p.space, p.offset, last(p));         // from its first moment on: what was written there before is no news for it, and what comes later is
@@ -661,7 +661,7 @@ void scene_over(bool by_card) { in_scene = false; scene_least = by_card ? 0 : 72
 static bool in_scene_or_depth(const Bound& b) { return b.width == 1280 && b.height == 704 && (in_scene || !b.colours); }
 // A game whose scene is what goes into a target with two samples a pixel, 1280x720 (scene_two_samples). The first draw after it into a plain 1280x720 makes one of the two: the finished scene, still small. What is drawn there later, glow and signs, asks for the same
 // place at full size, and rescale() brings it up on the way, through the upscaler (up_scene.inc). scene_step: 0 not yet in this picture, 1 the scene, 2 the draw that finishes it, 3 behind it
-static u32 scene_step; static bool scene_comes; bool scene_open() { return scene_step == 1; } Image* scene_depth; float scene_view[8];
+static u32 scene_step; static bool scene_comes; bool scene_open() { return scene_step == 1; } bool scene_waits() { return scene_marked && !scene_step; } Image* scene_depth; float scene_view[8];
 static Scale scale_of_targets(const State& st, u32 w, u32 h, u32 colours) {
     if (const bool large = upscale::ratio_now() > 0; scene_two_samples && (large || photo::hooks.load(std::memory_order_relaxed))) {      // the photo mode wants to know when the scene is complete, too
         const bool twice = st(0x208) >> 12 & 15, whole_size = w == 1280 && h == 720; if (twice && whole_size) scene_step = 1; else if (scene_step == 1 && whole_size && colours) scene_step = 2; else if (!(scene_step == 2 && whole_size)) { if (scene_step) scene_step = 3; }
@@ -801,6 +801,7 @@ bool bind_texture(const State& st, u32 unit, bool vertex, const TextureInfo& inf
             }
         }
         if (s->old_stencil) { const VkComponentSwizzle from[4] = { info.swizzle.r, info.swizzle.g, info.swizzle.b, info.swizzle.a }; for (u32 k = 0; k < 4; k++) if (components >> k & 1 && (from[k] == VK_COMPONENT_SWIZZLE_B || (from[k] == VK_COMPONENT_SWIZZLE_IDENTITY && k == 2))) { with_stencil(*s); break; } }
+        if (scene_marked && scene_step == 1 && light_here()) if (Surface* o = light_own(nullptr); o && (s == o || from == o) && p.offset == o->offset && p.w == o->w && p.h == o->h) if (Surface* l = light_seen()) { out.sampler = sampler_for(known, reg, st, unit, vertex, info, l->format); out.imageView = look_at(*l, l->kept, info.swizzle, VK_IMAGE_VIEW_TYPE_2D, l->format); out.imageLayout = l->layout; return true; }      // a filter of the game over its own scene (a tint): it sees the light above white and passes it on
         if (light_here() && (s == light_own(nullptr) || from == light_own(nullptr))) light_flush(); fetch(*s, whole(*s)); for_shaders(*s); out.sampler = sampler_for(known, reg, st, unit, vertex, info, s->format); out.imageView = look_at(*s, s->kept, hdr::active ? hdr_swizzle(*s, info.swizzle) : info.swizzle, VK_IMAGE_VIEW_TYPE_2D, s->form.depth || s->format != plain(info.format) ? s->format : info.format); out.imageLayout = s->layout; return true;
     }
     Surface* blocks = nullptr; Rect there[3]; if (stores.size() == 1 && info.chip_format >= 0x86 && info.chip_format <= 0x88 && info.type == VK_IMAGE_TYPE_2D && info.levels <= 1 && info.faces <= 1 && info.width % 4 == 0 && info.height % 4 == 0) {      // compressed blocks, as memory holds them, in one row of one picture

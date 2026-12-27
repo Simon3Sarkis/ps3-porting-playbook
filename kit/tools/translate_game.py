@@ -22,13 +22,13 @@ def given(what, option, name):                                         # a list 
     print(f'{what}: {option[2:]} from {name}' + (f', {n} lines' if n else '' if Path(name).suffix != '.txt' else ', which is empty'), flush=True); return [option, name]
 elf = lambda x: x.file.removesuffix('.prx') + '.elf'; system = sorted({str(Path(x.file).parent.as_posix()) for x in G.libraries})
 if len(system) > 1: sys.exit(f'the libraries have to lie in one folder, not in {" and ".join(system)}')
-PIECES = 'exe/spu_files'; pieces = [x.file for x in G.data if Path(x.file).exists() and (lambda h: h[:7] == b'\x7fELF\1\2\1' and h[19] == 23)(open(x.file, 'rb').read(20))]      # programs for SPUs in files of their own, which the game loads to any place
+PIECES = 'exe/spu_files'; pieces = [x.file for x in G.data if Path(x.file).exists()]      # programs for SPUs in files of their own, which the game loads to any place. The player's recipe does the same (launcher/code/prepare.txt)
 if 'libraries' in want:
     for x in G.libraries: py(K / 'tools/ppu/link_prx.py', x.file, f'0x{x.place:08X}', elf(x))
 if 'images' in want:
     if system: py(K / 'tools/scan/spu_library.py', f'{system[0]}/spu', *(f'{Path(elf(x)).stem}={x.place:X}' for x in G.libraries))
     for x in G.programs: py(K / 'tools/scan/spu_programs.py', x.file, x.spu)
-    if pieces: py(K / 'tools/scan/spu_files.py', PIECES, *pieces)
+    if pieces: py(K / 'tools/scan/spu_files.py', *pieces, PIECES)
 if 'ppu' in want:
     for k, x in enumerate(G.programs): ppu(x.file, x.code, *(['--program', game_file.space_of(x)] if k else []), *given(f'program {x.name}', '--hooks', x.hooks), *given(f'program {x.name}', '--patches', x.patches))
     for x in G.libraries: ppu('--module', x.name, x.imports_from, elf(x), f'generated/{x.name}')

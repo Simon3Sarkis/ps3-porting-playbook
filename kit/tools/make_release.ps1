@@ -16,6 +16,7 @@ param(
   [string]$LLVM = '',                                                # LLVM's own release for Windows; default: what where.py says
   [string]$Python = (Join-Path $env:LOCALAPPDATA 'Programs\Python\Python312'),
   [switch]$NoZip,
+  [switch]$Trial,                                                      # only for our own tests, never handed to anybody: the list of the player standard is not asked for
   [switch]$OwnerTest                                                  # not for the public: NVIDIA's library may be linked into the program, and the guide may still be missing (both are said)
 )
 $ErrorActionPreference = 'Stop'
@@ -32,6 +33,12 @@ function Get-Value([string]$what) { $v = & (Join-Path $Python 'python.exe') -B $
 $Name_ = Get-Value 'game.program'; $Short = Get-Value 'game.short_name'; if (-not $Version) { $Version = Get-Value 'game.version' }
 $Program = Join-Path $Built "$Name_.exe"; $Include = Join-Path $RuntimeSource 'include'
 $name = "$Short-$($Version -replace ' ', '-')-windows-x64"
+# Rule 6.7: no version without its list. STANDARD.txt lies beside the game's folder. A line without a word, a proof without its test, a fault of another game that nobody looked for: it stops here
+if ($Trial) { Write-Host 'TRIAL: the player standard was not asked. This package is not for anybody else' } else {
+  $list = @($Project, (Split-Path $Project -Parent)) | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'STANDARD.txt') } | Select-Object -First 1
+  if (-not $list) { throw 'STANDARD.txt is missing: python kit\tools\standard.py new GAME_FOLDER' }
+  & (Join-Path $Python 'python.exe') -B (Join-Path $PSScriptRoot 'standard.py') handover $list; if ($LASTEXITCODE) { throw 'standard.py handover: this version may not be handed over yet (see above). For our own tests: -Trial' }
+}
 if (-not $Out) { $Out = Join-Path $Project "dist\$name" }
 if (Test-Path -LiteralPath $Out) { throw "$Out is there already. Remove it first (this script deletes nothing)." }
 function Add-Folder([string]$path) { New-Item -ItemType Directory -Force $path | Out-Null; $path }
@@ -68,7 +75,7 @@ Set-Content -Path (Join-Path $Out 'bin\VERSION') -Value $Version -NoNewline
 # The translators, and what the translated code is compiled with
 $t = Join-Path $Out 'bin\tools'
 Copy-One $ppu (Join-Path $t 'ppu\ppu.exe')
-foreach ($f in 'ppu\link_prx.py', 'scan\prx.py', 'scan\spu_library.py', 'scan\spu_programs.py') { Copy-One (Join-Path $Tools $f) (Join-Path $t $f) }
+foreach ($f in 'ppu\link_prx.py', 'scan\prx.py', 'scan\spu_library.py', 'scan\spu_programs.py', 'scan\spu_files.py') { Copy-One (Join-Path $Tools $f) (Join-Path $t $f) }
 # What the game adds to the translators
 foreach ($f in Get-Value 'lists') { Copy-One (Join-Path $Project $f) (Join-Path $t "game\$(Split-Path $f -Leaf)") }
 # The translator of the SPU programs: all its scripts and tables, so that a new one cannot be forgotten. Left out: what only counts and measures for us
