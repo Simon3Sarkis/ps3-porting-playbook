@@ -1,5 +1,9 @@
 # What changed in the kit
 
+## 27 December 2026: an SPU that asks in vain rests
+- **An SPU that reads a line and writes it back unchanged, again and again, is waiting** and rests like one that only reads (`gave_back`, spu_threads.cpp). A scheduler without work does that: GETLLAR, "nothing to do", PUTLLC of the same bytes. Every such store used to count as work, so the SPU never rested and kept a processor busy. It counts as waiting only when the looks follow each other within 20 microseconds and r80 to r127 are the same too, so a job that asks between pieces of work is not held up. Such a store also wakes nobody: nothing has changed. Test: `spupolls`.
+- `TMX_SPU_COMMANDS=SECONDS` logs the next 200 commands of SPU0 from then on, with the time between them and the bytes they change: for finding such loops.
+
 ## 26 December 2026, late evening: buttons, triggers and menus, found by the person the port is for's hands
 - **`pc::key_name` knows the buttons of a controller.** The page "Controller buttons" asks it for the name of what was pressed; it had names for keys only, so every button was "none was pressed". For every game whose menu passes `pc::key_name` on. Test: `menu_book_test`, with the real table. A game's `capture(false)` should call `pads_let_go()`, or the button that was the answer works in the menu too.
 - **`TMX_PLUG="26:start,40:r2/0.3"`**: a pretended DualSense that is plugged in. `TMX_PRESS` puts its presses in behind the input layer; this one goes the whole way: SDL, the player's own buttons, the question for a new one. What comes back to the triggers stands in the log. `r2=35/2` pulls the trigger 35 % of its way, `p2=` is a second controller.

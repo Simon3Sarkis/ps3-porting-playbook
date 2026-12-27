@@ -34,7 +34,7 @@ struct SpuThread {
     SpuMfc mfc;
 #endif
     u32 stall_news; std::deque<Command> behind[32];          // commands of a tag that wait for the program to acknowledge a stall
-    bool reserved; u32 line, version, same; alignas(32) u8 kept[128];
+    bool reserved; u32 line, version, same; bool gave_back; u64 looked; V regs[48]; alignas(32) u8 kept[128];      // gave_back: the last command wrote the line back as it was read. looked: when the last look at a line ended. regs: r80 to r127 at that look
     u32 mask, latched, windows; u64 dec_from; u32 dec_value; bool dec_armed;
     SRWLOCK lock; std::deque<u32> in; u32 out, sig[2]; bool out_full, sig_full[2]; u32 sig_or; u32 ports[64];   // lock: what other threads change
     volatile LONG poke; volatile bool sleeps; volatile u64 poked_at; std::atomic<u32> sleeps_on; std::atomic<bool> dying; Doing doing; u64 moved, commands;
@@ -232,18 +232,31 @@ static bool run_list(SpuThread& t, u32 tag, Command& k) {             // false: 
     }
     return true;
 }
+// For a hunt for idle loops: TMX_SPU_COMMANDS=SECONDS logs the next 200 commands of the first SPU from then on, with the time between them
+static const double commands_from = [] { const char* s = getenv("TMX_SPU_COMMANDS"); return s ? atof(s) : 0.0; }();
+static void show_command(SpuThread& t, u32 op, const Command& k) {
+    static u32 told; static u64 began = micros(), last; if (t.name[3] != '0' || told >= 200 || micros() - began < (u64)(commands_from * 1e6)) return; const u64 now = __rdtsc(); told++;
+    std::string what; char b[40]; auto differ = [&](const u8* x, const u8* y) { u32 n = 0; for (u32 i = 0; i < 128; i++) if (x[i] != y[i]) { if (n++ < 8) snprintf(b, sizeof b, " +%02X %02X>%02X", i, x[i], y[i]), what += b; } if (!n) what += " nothing"; };
+    if (op == 0xB4) what = "; it changes", differ(t.kept, t.ls + (k.lsa & (LS - 128))); else if (op == 0xD0) what = "; new since the last look:", differ(t.kept, g + (k.eal & ~127u));
+    log("command %02X at %05X, link %05X: local %05X, memory %08X, %X bytes, tag %u; %.2f us after the one before; same %u%s", op, t.c.at, spu::w0(t.c, 0), k.lsa, k.eal, k.size, t.mfc.tag & 31, last ? (double)(now - last) / ticks_per_micro : 0.0, t.same, what.c_str()); last = now;
+}
 static void command(SpuThread& t, u32 op) {
-    op &= 0xFF; Command k{ op, t.mfc.lsa, t.mfc.eah, t.mfc.eal, t.mfc.size }; u32 tag = t.mfc.tag & 31; t.commands++; u32 ea = k.eal & ~127u; if (op != 0xD0) { t.same = 0; works(t); t.sent[t.sent_count++ & 255] = { t.c.at, spu::w0(t.c, 0), op, k.lsa, k.eal, k.size, tag, (u32)(__rdtsc() >> 12) }; }
+    op &= 0xFF; Command k{ op, t.mfc.lsa, t.mfc.eah, t.mfc.eal, t.mfc.size }; u32 tag = t.mfc.tag & 31; t.commands++; u32 ea = k.eal & ~127u; if (commands_from) [[unlikely]] show_command(t, op, k);
+    // A conditional store that writes back exactly what was read is no work: a scheduler that asks the kernel for something to do, again and again, does that each time it hears "nothing"
+    const bool nothing = op == 0xB4 && t.reserved && t.line == ea && same_line(t.ls + (k.lsa & (LS - 128)), t.kept); if (op != 0xD0 && !nothing) { t.gave_back = false; t.same = 0; works(t); t.sent[t.sent_count++ & 255] = { t.c.at, spu::w0(t.c, 0), op, k.lsa, k.eal, k.size, tag, (u32)(__rdtsc() >> 12) }; }
     switch (op) {
     case 0xD0: {
         if (k.eah || ea >= 0xF0000000) stop("%s: reservation at %X_%08X", t.name, k.eah, ea); alignas(32) u8 now[128]; const u8* there = g + ea; u32 v = read_line(ea, now); const bool was = t.reserved, at_line = was && t.line == ea, as_it_was = at_line && t.version == v && same_line(now, t.kept);
-        if (as_it_was) { if (++t.same == 3) idles(t); if (t.same > 32) { rest_arm(there); if (same_line(there, now)) rest((u64)(2 * ticks_per_micro)); } if (t.same > 300) { LONG seen = t.poke; die_if_told(t); spu_sleep(t, seen, true, 1000); v = read_line(ea, now); } } else { t.same = 0; works(t); }
+        // The same after such a store; only when the looks follow each other at once and r80 to r127, which a function hands back as it found them, are the same too:
+        // a job that asks now and then whether it should make room, and computes in between, has got on with something and must not be put to rest
+        const bool gave_back = std::exchange(t.gave_back, false) && t.line == ea, round = gave_back && (double)(__rdtsc() - t.looked) < 20 * ticks_per_micro && same_line(now, t.kept) && !memcmp(t.regs, &t.c.r[80], sizeof t.regs); if (gave_back && !round) memcpy(t.regs, &t.c.r[80], sizeof t.regs);
+        if (as_it_was || round) { if (++t.same == 3) idles(t); if (t.same > 32) { rest_arm(there); if (same_line(there, now)) rest((u64)(2 * ticks_per_micro)); } if (t.same > 300) { LONG seen = t.poke; die_if_told(t); t.version = v; spu_sleep(t, seen, true, 1000); v = read_line(ea, now); } } else { t.same = 0; works(t); }
         if (was && !(t.latched & EV_LOST) && !(at_line ? as_it_was : !line_lost(t))) t.latched |= EV_LOST;      // the reservation before this one was lost already, only nobody had looked yet
         if (!as_it_was) WATCH(t, "reserves", ea, 128);
-        t.reserved = true; t.line = ea; t.version = v; memcpy(t.kept, now, 128); memcpy(t.ls + (k.lsa & (LS - 128)), now, 128); t.mfc.atomic_value = 4; t.mfc.atomic_ready = true; return;
+        t.reserved = true; t.line = ea; t.version = v; memcpy(t.kept, now, 128); memcpy(t.ls + (k.lsa & (LS - 128)), now, 128); t.mfc.atomic_value = 4; t.mfc.atomic_ready = true; t.looked = __rdtsc(); return;
     }
-    case 0xB4: { const bool mine = t.reserved && t.line == ea; bool ok = put_conditional(t, ea, t.ls + (k.lsa & (LS - 128))); if (!ok && mine) t.latched |= EV_LOST; t.reserved = false;      // it fails because somebody was quicker, and that is what the event says: programs go to wait for it at once
-        t.mfc.atomic_value = !ok; t.mfc.atomic_ready = true; WATCH(t, ok ? "changes" : "could not change", ea, 128); if (ok) changed(ea, 128); return; }
+    case 0xB4: { t.gave_back = nothing; const bool mine = t.reserved && t.line == ea; bool ok = put_conditional(t, ea, t.ls + (k.lsa & (LS - 128))); if (!ok && mine) t.latched |= EV_LOST; t.reserved = false;      // it fails because somebody was quicker, and that is what the event says: programs go to wait for it at once
+        t.mfc.atomic_value = !ok; t.mfc.atomic_ready = true; WATCH(t, ok ? "changes" : "could not change", ea, 128); if (ok && !nothing) changed(ea, 128); return; }
     case 0xB0: case 0xB8: put_always(ea, t.ls + (k.lsa & (LS - 128))); if (t.reserved && t.line == ea) t.reserved = false; if (op == 0xB0) { t.mfc.atomic_value = 2; t.mfc.atomic_ready = true; } WATCH(t, "replaces", ea, 128); changed(ea, 128); return;
     case 0xC0: case 0xC8: case 0xCC: _mm_mfence(); return;
     case 0xA0: case 0xA1: case 0xA2: transfer(t, true, k.lsa, k.eah, k.eal, 4); return;

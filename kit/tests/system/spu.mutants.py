@@ -1,4 +1,5 @@
 [
+    ('spu_threads', 'if (op != 0xD0 && !nothing) {', 'if (op != 0xD0) {', 'spupolls'), ('spu_threads', ' && !memcmp(t.regs, &t.c.r[80], sizeof t.regs);', ';', 'spupolls'), ('spu_threads', 'die_if_told(t); t.version = v; spu_sleep', 'die_if_told(t); spu_sleep', 'spupolls'),
     ('spu_threads', 'if (!std::exchange(c.opened, false)) {', 'if (false) {', 'spucomputes'), ('spu_threads', 'if (!std::exchange(c.opened, false)) {', 'if (!c.opened) {', 'spucomputes'),
     ('spu_threads', 'if (!std::exchange(c.opened, false)) { t.windows = 0; die_if_told(t); return false; }', 'if (!std::exchange(c.opened, false)) { t.windows = 0; return false; }', 'spucomputes'),
     ('spu_threads', 'if (++t.windows > 300) { die_if_told(t); Idle rests(t);', 'if (++t.windows > 3000000) { die_if_told(t); Idle rests(t);', 'spucomputes'),
