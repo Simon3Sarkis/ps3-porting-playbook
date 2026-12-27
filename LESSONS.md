@@ -102,6 +102,9 @@ Most of our hardest faults come from one difference: on the console some steps a
 
 **4.13 A game without a lock relies on the chip being quick.** The second game writes its menu into the same memory for every frame and only sleeps a little before. We read it 10 ms later instead of 1, and 1 frame in 150 was torn. **Rule:** the time from "commands released" to "vertices read" is part of being right, not only of speed.
 
+**4.14 The whole game was silent, and nothing reported an error.** Its sound engine is a chain of SPU jobs. Sony's job manager copied each next job over the one before with plain loads and stores, and we only noticed programs that arrive by a transfer, so the old job's translation ran again and again on the new job's data. **Rule:** a program is what stands in local store when it begins, not what was loaded there last. Compare it at the beginning.
+
+
 ## 5. Pictures
 
 **5.1 One register was ignored and everything was too dark.** **Rule:** log every unknown register with its first value, also harmless ones. The chip starts with the library's values, not with zeros.

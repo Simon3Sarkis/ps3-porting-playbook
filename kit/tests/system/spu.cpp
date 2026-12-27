@@ -11,7 +11,11 @@ static u32 entry(Spu& c, u8* ls, u32) { u32 me = word(c, 3); spu_body(c, ls, me)
 static SpuFn* const kTable[] = { entry }; static const u32 kRuns[][2] = { { 0x1000, 0x1004 } }; static SpuProgram program{ "native", 0, 0x1000, 0x1004, 0x1000, false, 0, 16, kTable, 0, 1, kRuns };
 static SpuFn* const kNone[2048] = {}; static const u32 kLarge[][2] = { { 0x7000, 0x7F00 }, { 0x8100, 0x9000 } }; static SpuProgram large{ "large", 0, 0x7000, 0x9000, 0x7000, false, 0, 0x2000, kNone, 0, 2, kLarge }; static const u32 kLong[][2] = { { 0x5000, 0x5400 } }, kShort[][2] = { { 0, 0x100 } }; static SpuProgram overlay{ "overlay", 0, 0x5000, 0x5400, 0x5000, false, 0, 0x400, kNone, 0, 1, kLong }, second{ "second", 1, 0, 0x100, 0, true, 0, 0x100, kNone, 0, 1, kShort };
 extern SpuProgram raw_first, raw_second;                               // raw_spu.cpp
-namespace tmx { extern const SpuProgram* const kSpuList[] = { &program, &overlay, &second, &raw_first, &raw_second, &large }; extern const u32 kSpuProgramCount = 6; u32 spu_step(Spu& c, u8*, u32 pc) { spu_bad(c, pc, "nothing to interpret"); } }
+// two jobs that run anywhere, begin at their word 0x80 and have the same first 64 bytes. They note who ran
+static u32 job_ran, job_steps; static bool may_step; constexpr u32 kJobEnds = 0x3000; template <u32 N> static u32 job_body(Spu&, u8*, u32) { job_ran = N; return kJobEnds; }
+template <u32 N> struct JobTable { SpuFn* at[128]{}; constexpr JobTable() { at[0x80 / 4] = job_body<N>; } }; static const JobTable<1> kJobOne; static const JobTable<2> kJobTwo; static const u32 kJob[][2] = { { 0, 0x200 } };
+static SpuProgram job_one{ "job one", 1, 0, 0x200, 0x80, true, 0, 0x200, kJobOne.at, 0, 1, kJob }, job_two{ "job two", 1, 0, 0x200, 0x80, true, 0, 0x200, kJobTwo.at, 0, 1, kJob };
+namespace tmx { extern const SpuProgram* const kSpuList[] = { &program, &overlay, &second, &raw_first, &raw_second, &large, &job_one, &job_two }; extern const u32 kSpuProgramCount = 8; u32 spu_step(Spu& c, u8*, u32 pc) { if (may_step) { job_steps++; return kJobEnds; } spu_bad(c, pc, "nothing to interpret"); } }
 #ifdef TMX_SPU_MFC                                                   // what translated code does itself, and the way through the runtime, by turns
 static u32 in(Spu& c, u32 k) { c.at = 0x1000; return ++c.clock & 1 ? spu_in(c, c.ls, k) : spu_read_channel(c, c.ls, k); } static void out(Spu& c, u32 k, u32 x) { c.at = 0x1000; if (++c.clock % 3) spu_out(c, c.ls, k, x); else spu_write_channel(c, c.ls, k, x); }
 #else
@@ -21,7 +25,7 @@ static u32 count(Spu& c, u32 k) { return spu_channel_count(c, c.ls, k); }
 static void mfc(Spu& c, u32 op, u32 lsa, u32 ea, u32 size, u32 tag = 0) { out(c, 16, lsa); out(c, 17, 0); out(c, 18, ea); out(c, 19, size); out(c, 20, tag); out(c, 21, op); }
 static u32 wait_tags(Spu& c, u32 mask, u32 how = 2) { out(c, 22, mask); out(c, 23, how); return in(c, 24); }
 void spu_images() {                                                    // where the images of the programs above lie. The runtime looks at that once, when the first SPU of any kind is made: raw_spu.cpp calls this too
-    if (!program.guest) { u32 a = user_memory.take(0x10000, 0x10000); program.guest = a; overlay.guest = a + 0x1000; second.guest = a + 0x5000; large.guest = a + 0x1400; for (u32 i = 0; i < 0x2000; i += 4) st32(g + large.guest + i, 0x70000000 + i); for (u32 i = 0; i < 0x400; i += 4) { st32(g + overlay.guest + i, 0x40000000 + i); if (i < 0x100) st32(g + second.guest + i, 0x50000000 + i); } }
+    if (!program.guest) { u32 a = user_memory.take(0x10000, 0x10000); program.guest = a; overlay.guest = a + 0x1000; second.guest = a + 0x5000; large.guest = a + 0x1400; job_one.guest = a + 0x6000; job_two.guest = a + 0x6400; for (u32 i = 0; i < 0x200; i += 4) { st32(g + job_one.guest + i, 0x51000000 + i); st32(g + job_two.guest + i, (i < 0x40 ? 0x51000000 : 0x52000000) + i); } for (u32 i = 0; i < 0x2000; i += 4) st32(g + large.guest + i, 0x70000000 + i); for (u32 i = 0; i < 0x400; i += 4) { st32(g + overlay.guest + i, 0x40000000 + i); if (i < 0x100) st32(g + second.guest + i, 0x50000000 + i); } }
 }
 static u32 group(Ppu& c, u32 n, std::vector<u32>* id = nullptr) {
     spu_images(); u32 p = mem(32), a = mem(16), at = mem(16), seg = mem(24), image = mem(16), args = mem(32), name = str("test"); st32(g + a, 5); st32(g + a + 4, name); CHECK(!S(170, p, n, 100, a)); u32 o = rd(p);
@@ -102,6 +106,20 @@ static void spu_code(Ppu& c) {                                       // which pr
         get(0x5300, overlay.guest + 0x300, 0x100); CHECK(is(overlay, 0x5000, 0x5400)); CHECK(is(second, 0, 0)); CHECK(inside.pc == kNowhere && before.pc == 0x5010);     // and comes back
         get(0x5080, overlay.guest + 0x80, 0x80); CHECK(is(overlay, 0x5000, 0x5400)); u32 other = mem(0x100); get(0x5000, other, 0x100); CHECK(is(overlay, 0x5100, 0x5400)); CHECK(before.pc == kNowhere);   // data over its beginning
         get(0x5000, overlay.guest, 0x100); CHECK(is(overlay, 0x5000, 0x5400)); memcpy(g + other, g + overlay.guest + 0x40, 0x80); get(0x5040, other, 0x80); CHECK(is(overlay, 0x5000, 0x5400)); c.until = inside.outer;   // the same words from elsewhere change nothing
+    });
+}
+// A job that is copied within local store, with loads and stores and no transfer: what begins there is what runs, not what was there before
+static void spu_jobs(Ppu& c) {
+    run_group(c, 1, [&](Spu& c, u8* ls, u32) {
+        const u32 A = 0x20000, B = 0x21000, C = 0x22000; auto get = [&](u32 lsa, u32 ea, u32 n) { mfc(c, 0x40, lsa, ea, n); wait_tags(c, 1); };
+        auto put = [&](u32 to, const SpuProgram& p) { memcpy(ls + to, g + p.guest, 0x200); }; auto runs = [&](u32 at) { job_ran = job_steps = 0; may_step = true; CHECK(spu_run(c, ls, at + 0x80, kJobEnds) == kJobEnds); may_step = false; return job_steps ? 100 : job_ran; };
+        auto known = [&](u32 at, const SpuProgram& p) { u32 n = 0; for (u32 i = 0; i < c.loaded_count; i++) if (c.loaded[i].program == &p && c.loaded[i].bias == at) n += c.loaded[i].hi - c.loaded[i].lo; return n; };
+        get(A, job_one.guest, 0x200); get(B, job_two.guest, 0x200); CHECK(runs(A) == 1 && runs(B) == 2);
+        memmove(ls + A, ls + B, 0x200); CHECK(runs(A) == 2); CHECK(known(A, job_two) == 0x200 && !known(A, job_one)); CHECK(runs(A) == 2); put(A, job_one); CHECK(runs(A) == 1); CHECK(runs(B) == 2);      // over another one, and back
+        CHECK(!known(C, job_two)); put(C, job_two); CHECK(runs(C) == 2); CHECK(known(C, job_two) == 0x200);                                                        // to where nothing was known
+        u32 other = mem(0x100); get(A + 0x100, other, 0x100); CHECK(known(A, job_one) == 0x100); CHECK(runs(A) == 1); CHECK(known(A, job_one) == 0x100); put(A, job_one); CHECK(runs(A) == 1); CHECK(known(A, job_one) == 0x200);  // half of it was gone, and stays so until it is there again
+        ls[A + 0x20] ^= 1; CHECK(runs(A) == 100); CHECK(!known(A, job_one)); ls[A + 0x20] ^= 1; CHECK(runs(A) == 1); ls[A + 0x90] ^= 1; CHECK(runs(A) == 100); CHECK(!known(A, job_one));                                       // a job that nobody knows is interpreted
+        ls[A + 0x90] ^= 1; ls[A + 0x1FC] ^= 1; CHECK(runs(A) == 100); ls[A + 0x1FC] ^= 1; CHECK(runs(A) == 1); put(C + 0x408, job_two); CHECK(runs(C + 0x408) == 100);                                                               // also with a difference at its end, or at an address that translated code cannot stand
     });
 }
 // Pieces of two programs and other words arrive in any order, at any place: what the runner takes for code must be that code, word by word. The hash of all it believed must be the same as with a build that looks at every
@@ -191,4 +209,4 @@ static void spu_lost(Ppu& c) {
         take(a); change(a); CHECK(put(a) == 1); CHECK(told()); CHECK(!told()); take(a); CHECK(put(a) == 0); CHECK(!told()); CHECK(put(a) == 1); CHECK(!told());      // the last: there was no reservation, so none was lost
         take(a); change(a); take(b); CHECK(told()); take(a); CHECK(!told()); change(a); take(a); CHECK(told()); take(a); CHECK(!told()); take(a); CHECK(put(b) == 1); CHECK(!told()); out(c, 1, 0); });
 }
-static Test all_[] = { { "spulost", spu_lost }, { "spuarrivals", spu_arrivals }, { "flags", event_flags }, { "spumoves", spu_moves }, { "spulines", spu_lines }, { "spuwake", spu_wake<CONDITIONAL> }, { "spuplain", spu_wake<ALONE> }, { "spulooked", spu_wake<LOOKED> }, { "spuevents", spu_events }, { "spugroups", spu_groups }, { "spucode", spu_code }, { "spuinterrupts", spu_interrupts }, { "spucomputes", spu_computes }, { "shortwaits", short_waits }, { "mailboxes", mailboxes }, { "spukeeps", spu_keeps }, { "places", places } };
+static Test all_[] = { { "spulost", spu_lost }, { "spuarrivals", spu_arrivals }, { "spujobs", spu_jobs }, { "flags", event_flags }, { "spumoves", spu_moves }, { "spulines", spu_lines }, { "spuwake", spu_wake<CONDITIONAL> }, { "spuplain", spu_wake<ALONE> }, { "spulooked", spu_wake<LOOKED> }, { "spuevents", spu_events }, { "spugroups", spu_groups }, { "spucode", spu_code }, { "spuinterrupts", spu_interrupts }, { "spucomputes", spu_computes }, { "shortwaits", short_waits }, { "mailboxes", mailboxes }, { "spukeeps", spu_keeps }, { "places", places } };
