@@ -53,6 +53,17 @@ LIB(cellGameCreateGameData) {  // ({ title[128], number[10], -, version[6] }, co
     if (wanted.empty() || !nothing_there) return 0xFFFFFFFF8002CB05ull; u32 i = A(0); std::wstring w; if (u64 r = host_path(wanted + "/USRDIR/x", true, w)) return r; for (size_t k = w.find(L'/'); k != std::wstring::npos; k = w.find(L'/', k + 1)) if (k) CreateDirectoryW(w.substr(0, k).c_str(), nullptr);
     created = { { "CATEGORY", "GD" }, { "TITLE", string_at(i, 128) }, { "TITLE_ID", string_at(i + 128, 10) }, { "VERSION", string_at(i + 140, 6) } }; creating = true; nothing_there = false; put_text(m, A(1), wanted, 128); put_text(m, A(2), wanted + "/USRDIR", 128); log("new data folder %s", wanted.c_str()); return OK;
 }
+LIB(cellGameGetSizeKB) {  // (KB*): what the folder of the last check holds; a folder that is not there holds nothing
+    if (!A(0)) return 0xFFFFFFFF8002CB07ull; st32(m + A(0), 0); if (content.empty()) return 0xFFFFFFFF8002CB22ull; std::wstring w; if (host_path(content, false, w)) return OK;
+    u64 kb = 0; std::vector<std::wstring> open{ w }; while (!open.empty()) {
+        std::wstring d = open.back(); open.pop_back(); WIN32_FIND_DATAW f; HANDLE h = FindFirstFileW((d + L"/*").c_str(), &f); if (h == INVALID_HANDLE_VALUE) continue;
+        do { std::wstring n = f.cFileName; if (n == L"." || n == L"..") continue; if (f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) open.push_back(d + L"/" + n); else kb += (((u64)f.nFileSizeHigh << 32 | f.nFileSizeLow) + 1023) >> 10; } while (FindNextFileW(h, &f)); FindClose(h); }
+    st32(m + A(0), std::min<u64>(kb, 0x7FFFFFFF)); return OK;
+}
+// The player's own music behind the game: there is none, so allowing or forbidding it changes nothing, and it always stands still
+LIB(cellSysutilEnableBgmPlayback) { return OK; }
+LIB(cellSysutilDisableBgmPlayback) { return OK; }
+LIB(cellSysutilGetBgmPlaybackStatus2) { if (!A(0)) return 0xFFFFFFFF8002D301ull; memset(m + A(0), 0, 8); m[A(0)] = 1; return OK; }      // ({ 0 = plays, 1 = stands still; 7 reserved }*)
 LIB(cellGameContentPermit) {
     if (content.empty()) return 0xFFFFFFFF8002CB07ull; if (creating) write_sfo(content); if (nothing_there) { put_text(m, A(0), "", 128); put_text(m, A(1), "", 128); } else { put_text(m, A(0), content, 128); put_text(m, A(1), content + "/USRDIR", 128); log("content folder: %s", content.c_str()); }
     creating = nothing_there = false; content.clear(); return OK;

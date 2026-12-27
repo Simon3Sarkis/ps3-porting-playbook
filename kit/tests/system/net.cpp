@@ -113,7 +113,7 @@ static void voice(Ppu& c) {  // the game's order (244F00, 24482C, 2452B4)
         st32(g + info + 12, edges); CHECK(!L(cellVoiceGetPortInfo, headset, info)); CHECK(rd(info) == 5 && rd(info + 4) == 3 && ld16(g + info + 8) == 2 && rd(edges) == in && rd(edges + 4) == mic && !rd(info + 16)); st32(g + info + 12, 0); CHECK(!L(cellVoiceGetPortInfo, net, info)); CHECK(!rd(info + 16));
         st32(g + size, 60); CHECK(!L(cellVoiceReadFromOPort, net, data, size)); CHECK(!rd(size)); CHECK(L(cellVoiceReadFromOPort, in, data, size) == V + 7);
         CHECK(!L(cellVoiceGetPortInfo, in, info)); CHECK(rd(info + 16) >= 60); st32(g + size, 60); CHECK(!L(cellVoiceWriteToIPort, in, data, size)); CHECK(rd(size) == 60); st32(g + size, 5000); CHECK(!L(cellVoiceWriteToIPort, in, data, size)); CHECK(rd(size) == rd(info + 16)); CHECK(L(cellVoiceWriteToIPort, mic, data, size) == V + 7); CHECK(L(cellVoiceWriteToIPort, net, data, size) == V + 7); CHECK(L(cellVoiceWriteToIPort, in, 0, size) == V + 5);
-        CHECK(!L(cellVoiceResetPort, net)); CHECK(L(cellVoiceResetPort, 0) == V + 7); CHECK(!L(cellVoiceStop)); CHECK(!S(130, q, ev, 32000)); CHECK(c.r[5] == 16); CHECK(!L(cellVoiceDisconnectIPortFromOPort, mic, net)); CHECK(L(cellVoiceDisconnectIPortFromOPort, mic, net) == V + 7);
+        CHECK(!L(cellVoiceSetMuteFlag, net, 1)); CHECK(L(cellVoiceSetMuteFlag, 0xFFFF, 1) == V + 7); CHECK(!L(cellVoiceResetPort, net)); CHECK(L(cellVoiceResetPort, 0) == V + 7); CHECK(!L(cellVoiceStop)); CHECK(!S(130, q, ev, 32000)); CHECK(c.r[5] == 16); CHECK(!L(cellVoiceDisconnectIPortFromOPort, mic, net)); CHECK(L(cellVoiceDisconnectIPortFromOPort, mic, net) == V + 7);
         CHECK(!L(cellVoiceDeletePort, mic)); CHECK(L(cellVoiceDeletePort, mic) == V + 7); CHECK(!L(cellVoiceStart)); CHECK(!L(cellVoiceGetPortInfo, headset, info)); CHECK(ld16(g + info + 8) == 1);
         CHECK(!L(cellVoiceRemoveNotifyEventQueue, k)); CHECK(L(cellVoiceRemoveNotifyEventQueue, k) == V + 0xF); CHECK(!S(129, q, 1)); CHECK(!L(cellVoiceEnd));
     }
@@ -139,5 +139,9 @@ static void l10n(Ppu& c) {
         u32 s = str((std::string("z") + x).c_str()), len = (u32)strlen(x); st32(g + sl, len + 1); st32(g + dl, 16); bool ok = L(UTF8stoUCS2s, s, sl, out, dl) == 1 && rd(sl) == len && rd(dl) == 1; if (!ok) printf("  %02X %02X\n", (u8)x[0], (u8)x[1]); CHECK(ok); st32(g + sl, len + 1); CHECK(L(UTF8stoUCS2s, s, sl, 0, dl) == 1); }
     memcpy(g + t, "\xE2\x82\xAC", 3); st32(g + sl, 2); st32(g + dl, 16); CHECK(L(UTF8stoUCS2s, t, sl, out, dl) == 1); CHECK(rd(sl) == 2 && !rd(dl));   // cut off, though the rest stands behind the end
     for (u32 x : { 0xD800u, 0xDBFFu, 0xDC00u, 0xDFFFu }) { u32 s = ucs({ 'z', x, 'y' }); st32(g + sl, 3); st32(g + dl, 16); CHECK(L(UCS2stoUTF8s, s, sl, out, dl) == 1); CHECK(rd(sl) == 2 && rd(dl) == 1); }
+    // one byte for each character: Windows 1252 has letters from 80 to 9F, ISO 8859-1 has not; 81 means nothing in the first
+    memcpy(g + t, "a\x80\xE4\x99z", 5); memset(g + out, 0xEE, 32); st32(g + sl, 5); st32(g + dl, 32); CHECK(!L(SBCSstoUTF8s, t, sl, out, dl, 29)); CHECK(rd(dl) == 10 && rd(sl) == 5 && !memcmp(g + out, "a\xE2\x82\xAC\xC3\xA4\xE2\x84\xA2z\xEE", 11));
+    st32(g + dl, 5); CHECK(L(SBCSstoUTF8s, t, sl, out, dl, 29) == 2); CHECK(rd(dl) == 4 && rd(sl) == 3); st32(g + sl, 5); st32(g + dl, 0); CHECK(!L(SBCSstoUTF8s, t, sl, 0, dl, 5)); CHECK(rd(dl) == 8); CHECK(L(SBCSstoUTF8s, t, sl, out, dl, 20) == 3);
+    g[t + 1] = 0x81; st32(g + sl, 5); st32(g + dl, 32); CHECK(L(SBCSstoUTF8s, t, sl, out, dl, 29) == 1); CHECK(rd(dl) == 1 && rd(sl) == 4);
 }
 static Test t8("l10n", l10n);

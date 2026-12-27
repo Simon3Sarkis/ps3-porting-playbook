@@ -35,6 +35,7 @@ LIB(cellVoiceCreatePort) {  // (id*, { kind, silence below(16), mute(16), volume
 }
 LIB(cellVoiceDeletePort) { VOICE; u32 id = A(0) & 0xFFFF; if (!voice_ports.erase(id)) return VOICE_TOPOLOGY; for (auto& [_, p] : voice_ports) std::erase(p.edges, id); return OK; }
 LIB(cellVoiceResetPort) { VOICE; return port(A(0)) ? OK : VOICE_TOPOLOGY; }   // there is never anything in one
+LIB(cellVoiceSetMuteFlag) { VOICE; return port(A(0)) ? OK : VOICE_TOPOLOGY; }      // (id, mute): nothing is ever heard from a port, muted or not
 LIB(cellVoiceConnectIPortToOPort) { VOICE; u32 i = A(0) & 0xFFFF, o = A(1) & 0xFFFF; VoicePort *a = input(i), *b = output(o); if (!a || !b) return VOICE_TOPOLOGY; std::erase(a->edges, o); std::erase(b->edges, i); a->edges.push_back(o); b->edges.push_back(i); return OK; }
 LIB(cellVoiceDisconnectIPortFromOPort) { VOICE; u32 i = A(0) & 0xFFFF, o = A(1) & 0xFFFF; VoicePort *a = input(i), *b = output(o); if (!a || !b || !std::erase(a->edges, o)) return VOICE_TOPOLOGY; std::erase(b->edges, i); return OK; }
 LIB(cellVoiceGetPortInfo) {  // (id, { kind, state, connections(16), their ids*, bytes, bytes per frame })

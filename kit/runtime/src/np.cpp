@@ -18,14 +18,17 @@ enum NpError : u64 {
 static SRWLOCK np_lock = SRWLOCK_INIT; struct NpLock { NpLock() { AcquireSRWLockExclusive(&np_lock); } ~NpLock() { ReleaseSRWLockExclusive(&np_lock); } NpLock(const NpLock&) = delete; };
 static bool np_on, basic_on;                                          // the library, the handler for messages and friends
 
-LIB(sceNp2Init) {                                                     // (pool size, pool): the game gives the least there is, 128 KB
-    NpLock l; if (np_on) return NP_ALREADY_INITIALIZED; if (!A(0) || !A(1)) return NP_INVALID_ARGUMENT; if (A(0) < 0x20000) return NP_INSUFFICIENT_BUFFER; np_on = true; log("PlayStation Network: signed out, the port never connects");
-    if (game.network_started) game.network_started(m); return OK;
+// Two libraries, the older sceNp and sceNp2: a game may start one or both, and end each for itself. The older one is refused when the newer one has started already, the newer one is not when the older one has (after RPCS3's sceNp.cpp and sceNp2.cpp)
+static bool np_old, np_new;
+static u64 np_start(u8* m, u32 size, u32 pool, bool& mine) {            // (pool size, pool): the least there is, 128 KB
+    if (!size || !pool) return NP_INVALID_ARGUMENT; if (size < 0x20000) return NP_INSUFFICIENT_BUFFER; mine = true; if (np_on) return OK;
+    np_on = true; log("PlayStation Network: signed out, the port never connects"); if (game.network_started) game.network_started(m); return OK;
 }
-LIB(sceNp2Term) { NpLock l; if (!np_on) return NP_NOT_INITIALIZED; np_on = basic_on = false; return OK; }
-
-LIB(sceNpInit) { return lib_sceNp2Init(c, m); }                         // the older library: the same two arguments
-LIB(sceNpTerm) { return lib_sceNp2Term(c, m); }
+static u64 np_end(bool& mine) { if (!mine) return NP_NOT_INITIALIZED; mine = false; if (!np_old && !np_new) np_on = basic_on = false; return OK; }
+LIB(sceNp2Init) { NpLock l; return np_new ? (u64)NP_ALREADY_INITIALIZED : np_start(m, A(0), A(1), np_new); }
+LIB(sceNp2Term) { NpLock l; return np_end(np_new); }
+LIB(sceNpInit) { NpLock l; return np_on ? (u64)NP_ALREADY_INITIALIZED : np_start(m, A(0), A(1), np_old); }
+LIB(sceNpTerm) { NpLock l; return np_end(np_old); }
 
 // ---- manager: who is signed in. The callback is only called when that changes, which it never does.
 #define MANAGER(name, bad_argument, answer) LIB(name) { NpLock l; if (!np_on) return NP_NOT_INITIALIZED; if (bad_argument) return NP_INVALID_ARGUMENT; answer; }

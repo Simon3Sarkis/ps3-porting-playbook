@@ -55,6 +55,9 @@ SYS(142, timer_sleep) { sleep_micros((u64)A(0) * 1000000); return OK; }
 SYS(144, time_get_timezone) { TIME_ZONE_INFORMATION z; bool summer = GetTimeZoneInformation(&z) == TIME_ZONE_ID_DAYLIGHT; st32(m + A(0), (u32)-z.Bias); st32(m + A(1), summer ? (u32)-z.DaylightBias : 0); return OK; }
 SYS(145, time_get_current_time) { u64 t = (tape_clock() - 504911232000000000ull / 10) * 10 - 116444736000000000ull; if (A(0)) st64(m + A(0), t / 10000000); if (A(1)) st64(m + A(1), t % 10000000 * 100); return OK; }      // an early game asks for the seconds only and gives no place for the rest. Whether the console then says "bad address" is not known; it does not look at the answer
 SYS(147, time_get_timebase_frequency) { return 79800000; }
+// The lamps (1) and the small switches (2) of a developer's console: one from a shop has neither, so all of them read as 0. After RPCS3's sys_gpio.cpp
+SYS(630, gpio_set) { return A64(0) == 1 ? OK : A64(0) == 2 ? EINVAL_ : ESRCH_; }      // (device, mask, value)
+SYS(631, gpio_get) { if (A64(0) != 1 && A64(0) != 2) return ESRCH_; if (!A(1)) return EFAULT_; st64(m + A(1), 0); return OK; }      // (device, value*)
 LIB(sys_time_get_system_time) { return micros(); }
 
 // ---- where threads run

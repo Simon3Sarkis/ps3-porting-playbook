@@ -155,7 +155,7 @@ LIB(cellFsSdataOpen) {
         if (h == INVALID_HANDLE_VALUE) stop("%s is encrypted and %s is missing", n.c_str(), plain.c_str()); auto f = std::make_shared<File>(); f->h = h; f->disc = true; f->path = n; fd = add(f); }
     st32(m + A(2), fd); return r;
 }
-SYS(815, fs_utime) {  // (path, { last access, last change } in seconds since 1970)
+BOTH(815, fs_utime, cellFsUtime) {  // (path, { last access, last change } in seconds since 1970)
     std::wstring w; if (u64 r = host_path(NAME, true, w)) return r; if (!exists(w)) { host_path(NAME, false, w); return exists(w) ? EACCES_ : ENOENT_; } auto time = [&](u32 at) { u64 t = ld64(m + at) * 10000000 + 116444736000000000ull; return FILETIME{ (DWORD)t, (DWORD)(t >> 32) }; }; FILETIME a = time(A(1)), b = time(A(1) + 8);
     HANDLE h = CreateFileW(w.c_str(), FILE_WRITE_ATTRIBUTES, 7, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr); if (h == INVALID_HANDLE_VALUE) return from_windows(GetLastError()); bool ok = SetFileTime(h, nullptr, &a, &b); DWORD e = GetLastError(); CloseHandle(h); return ok ? OK : from_windows(e);
 }

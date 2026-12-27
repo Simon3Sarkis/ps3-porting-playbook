@@ -15,6 +15,17 @@ static u32 to_utf8(u32 x, u8* o) {
     o[0] = (u8)(0xE0 | x >> 12); o[1] = (u8)(0x80 | (x >> 6 & 0x3F)); o[2] = (u8)(0x80 | (x & 0x3F)); return 3;
 }
 static u64 finish(u8* m, u64 result, u32 left_at, u32 left, u32 made_at, u32 made) { if (result) st32(m + left_at, left); st32(m + made_at, made); return result; }
+// One byte for each character -> UTF-8: (source, length*, destination, length*, table). Only the two western tables are here, 5 (ISO 8859-1) and 29 (Windows 1252, which has letters where the other has control characters)
+static u32 western(u8 a, u32 table) {
+    static const u16 high[32] = { 0x20AC, 0, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0, 0x017D, 0, 0, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0, 0x017E, 0x0178 };
+    return table == 29 && a >= 0x80 && a < 0xA0 ? high[a - 0x80] : a;
+}
+LIB(SBCSstoUTF8s) {
+    u32 from = A(0), size = (u32)ld32(m + A(1)), to = A(2), room = (u32)ld32(m + A(3)), table = A(4), i = 0, n = 0; u64 r = CONVERTED; u8 b[3];
+    if (table != 5 && table != 29) { log("SBCSstoUTF8s: table %u is not known here", table); return 3; }      // ConverterUnknown
+    while (i < size) { u8 a = m[from + i]; u32 x = western(a, table); if (a && !x) { r = SOURCE_ILLEGAL; break; } u32 k = to_utf8(x, b); if (to) { if (k > room - n) { r = DESTINATION_FULL; break; } memcpy(m + to + n, b, k); } i++; n += k; }
+    return finish(m, r, A(1), size - i, A(3), n);
+}
 LIB(UTF8stoUCS2s) {
     u32 from = A(0), size = (u32)ld32(m + A(1)), to = A(2), room = (u32)ld32(m + A(3)), i = 0, n = 0; u64 r = CONVERTED;
     while (i < size) { u32 x, k = from_utf8(m + from + i, size - i, x); if (!k) { r = SOURCE_ILLEGAL; break; } if (to) { if (n == room) { r = DESTINATION_FULL; break; } st16(m + to + 2 * n, x); } i += k; n++; }
