@@ -1,5 +1,8 @@
 # What changed in the kit
 
+## 27 December 2026: programs with several TOCs
+- **`tools/ppu/analyze.cpp`**: a program whose TOC outgrows 64 KB has several, and functions known only by a descriptor with another TOC than the entry point's were not found. A word counts as a TOC if it stands behind at least 64 addresses of code and lies in the same segment as the first, or if a linker's stub (`std r2; addis r2; addi r2`) leads there from a known one or back: one part had only 34 descriptors, and a word of ordinary data stood behind 63 addresses. The translator prints the TOCs it found. Test `tests/ppu/tocs_test.py`, with a made-up program.
+
 ## 26 December 2026, late evening: buttons, triggers and menus, found by the person the port is for's hands
 - **`pc::key_name` knows the buttons of a controller.** The page "Controller buttons" asks it for the name of what was pressed; it had names for keys only, so every button was "none was pressed". For every game whose menu passes `pc::key_name` on. Test: `menu_book_test`, with the real table. A game's `capture(false)` should call `pads_let_go()`, or the button that was the answer works in the menu too.
 - **`TMX_PLUG="26:start,40:r2/0.3"`**: a pretended DualSense that is plugged in. `TMX_PRESS` puts its presses in behind the input layer; this one goes the whole way: SDL, the player's own buttons, the question for a new one. What comes back to the triggers stands in the log. `r2=35/2` pulls the trigger 35 % of its way, `p2=` is a second controller.

@@ -134,8 +134,22 @@ void find_code(Program& p, const std::set<u32>& extra) {
     read_imports(m);
     for (u32 i = 0; i < m.imports.size(); i++) { p.stubs[m.imports[i].stub] = i; p.starts.insert(m.imports[i].stub); }
     p.starts.insert(extra.begin(), extra.end());
+    // A descriptor is { function, TOC }. A program whose TOC outgrows 64 KB has several: the linker gives each part of it one of its own. The entry point's is known; another one is a word of the data
+    // that
+    // stands behind at least 64 addresses of code and lies in the same segment as the first. The first program with three of them had 9,000 to 13,000 descriptors for each, and the next word of that segment 5; words from
+    // elsewhere (SPU code that looks like it) came to 369.
+    std::map<u32, u32> tocs; auto near = [&](u32 t) { for (auto& s : m.segs) if (s.type == 1 && m.toc >= s.va && m.toc < s.va + s.fsz + 0x10000) return t >= s.va && t < s.va + s.fsz + 0x10000; return false; };
     if (m.toc) for (auto& s : m.segs) if (s.type == 1) for (u64 o = s.off; o + 8 <= s.off + s.fsz; o += 4)
-        if (m.be(o + 4) == m.toc && m.code(m.be(o)) && s.va + (o - s.off) >= m.text_end) { p.starts.insert(m.be(o)); p.descriptors++; }
+        if (m.code(m.be(o)) && s.va + (o - s.off) >= m.text_end) if (u32 t = m.be(o + 4); !(t & 3) && near(t)) tocs[t]++;
+    // One with fewer is told by the code: a call into a part with another TOC goes through a stub `std r2, 28(r1); addis r2, r2, HIGH; addi r2, r2, LOW`, which adds the distance between the two. A word that lies such a
+    // distance from a known TOC, either way, is one too (seen: a part with 34 descriptors, while a word of ordinary data stood behind 63 addresses)
+    std::set<u32> steps, real; for (u32 a = m.text; a + 12 <= m.text_end; a += 4) if (m.w(a) == 0xF8410028 && m.w(a + 4) >> 16 == 0x3C42 && m.w(a + 8) >> 16 == 0x3842) steps.insert((m.w(a + 4) << 16) + (u32)(int32_t)(int16_t)m.w(a + 8));
+    for (auto& t : tocs) if (t.first == m.toc || t.second >= 64) real.insert(t.first);
+    for (bool more = true; more;) { more = false; for (auto& t : tocs) if (!real.count(t.first)) for (u32 r : real) if (steps.count(t.first - r) || steps.count(r - t.first)) { real.insert(t.first); more = true; break; } }
+    for (auto t = tocs.begin(); t != tocs.end();) if (!real.count(t->first)) t = tocs.erase(t); else ++t;
+    if (tocs.size() > 1) { printf("%zu TOCs:", tocs.size()); for (auto& t : tocs) printf(" %X (%u descriptors)", t.first, t.second); printf("\n"); }
+    if (m.toc) for (auto& s : m.segs) if (s.type == 1) for (u64 o = s.off; o + 8 <= s.off + s.fsz; o += 4)
+        if (tocs.count(m.be(o + 4)) && m.code(m.be(o)) && s.va + (o - s.off) >= m.text_end) { p.starts.insert(m.be(o)); p.descriptors++; }
     for (u32 a = m.text; a < m.text_end; a += 4) if (m.w(a) == 0x4E800420) {
         Table t; if ((m.toc && read_table(m, a, t)) || read_row(m, a, t)) { p.tables[a] = t; continue; }
         auto s = p.stubs.upper_bound(a); if (s == p.stubs.begin() || a - (--s)->first >= 32) p.loose.push_back(a);      // the last word of an import stub is none: it is written as a call of the import
