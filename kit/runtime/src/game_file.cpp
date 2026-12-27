@@ -23,7 +23,7 @@ const std::vector<Kind>& kinds() {
         { "update", '0', false, { { "version", '1', "version" }, { "must_have", '*', "sized" }, { "package", '*', "package" } } },
         { "disc", '1', false, { { "longest_name", '1', "number" }, { "sample", '*', "sized" } } },
         { "pictures", '0', false, { { "states", '0', "list" }, { "places", '0', "list" } } },
-        { "spu", '0', false, { { "sizes", '0', "list" }, { "natives", '0', "list" }, { "repairs", '0', "list" }, { "not_in_picture", '0', "words" } } },
+        { "spu", '0', false, { { "sizes", '0', "list" }, { "natives", '0', "list" }, { "repairs", '0', "list" }, { "images", '0', "list" }, { "not_in_picture", '0', "words" } } },
         { "threads", '0', false, { { "second_cache", '0', "words" }, { "sound", '0', "words" } } },
         { "folders", '0', false, { { "renamed", '*', "renamed" } } },
         { "start", '0', false, { { "set", '*', "variable" } } },
@@ -102,7 +102,7 @@ string read_game_file(string_view text, GameFile& o, string* dump) {
         else if (kind == "system") o.system_version = one("version");
         else if (kind == "update") { o.has_update = true; o.update_version = one("version"); o.update_must_have = sized("must_have"); for (auto& x : many("package")) { auto w = words(x); o.packages.push_back({ w[0], number(w[1]), w[2] }); } }
         else if (kind == "disc") { o.longest_name = number(one("longest_name")); o.samples = sized("sample"); }
-        else if (kind == "pictures") { o.states = one("states"); o.places = one("places"); } else if (kind == "spu") { o.sizes = one("sizes"); o.natives = one("natives"); o.repairs = one("repairs"); o.not_in_picture = several("not_in_picture"); }
+        else if (kind == "pictures") { o.states = one("states"); o.places = one("places"); } else if (kind == "spu") { o.sizes = one("sizes"); o.natives = one("natives"); o.repairs = one("repairs"); o.images = one("images"); o.not_in_picture = several("not_in_picture"); }
         else if (kind == "threads") { o.second_cache = several("second_cache"); o.sound_threads = several("sound"); }
         else if (kind == "start") for (auto& x : many("set")) { string_view a, b; split(x, a, b); o.start.push_back({ string(a), string(b) }); }
         else if (kind == "folders") for (auto& x : many("renamed")) { string_view a, b; is_renamed(x, a, b); o.renamed.push_back({ string(a), string(b) }); }

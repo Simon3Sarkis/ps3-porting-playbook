@@ -49,6 +49,7 @@ Each `[program NAME]` has its own code table, hooks, patches and SPU programs. T
 
 ## Tests that need no game and little time
     python tests/scan/spu_programs_test.py
+    python tests/scan/images_test.py            (raw SPU images that the game's list describes)
     python tests/scan/names_test.py             (the names of library functions)
     python tests/game_file/game_file_test.py    (both readers, the template, and whether docs/INTERFACE.md names everything)
     python tests/small/small_test.py --mutate   (what depends on game.txt while a game runs: folders, update, the line of the log, imports, shaders of two programs)

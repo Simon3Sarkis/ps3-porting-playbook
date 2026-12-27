@@ -1,5 +1,10 @@
 # What changed in the kit
 
+## 27 December 2026: raw SPU images without a header
+Tests: `tests/scan/images_test.py` (new), `tests/game_file/game_file_test.py`. Nothing changes for a game that does not name the list.
+- **`images` below `[spu]` in game.txt**, a list for `tools/scan/spu_programs.py --images`: raw SPU images that say nothing about themselves, for example the jobs of a game's own scheduler. The search listed them under UNKNOWN and they were not translated. Now a line says where the image stands, how long it is, its SHA-1, and the place and the entry in local store, which somebody has to read in the code that loads it (`docs/INTERFACE.md`, "The lists"). `module` is an image for any fixed place, `policy` one for A00. Another image at that address, a place outside of local store or an image that overlaps another program (also a job or an ELF file that the search finds by itself) stops everything, with the number of the line.
+- The list holds for the first program only, here (`translate_game.py`) and in the player's recipe (`prepare.txt`: `{--images}`, `{images}`), so a player's PC translates the same programs. It goes along with a release like the other lists. The standalone setup for Linux has its steps in the game's own `rounds`: a game with such a list adds the option there.
+
 ## 26 December 2026, late evening: buttons, triggers and menus, found by the person the port is for's hands
 - **`pc::key_name` knows the buttons of a controller.** The page "Controller buttons" asks it for the name of what was pressed; it had names for keys only, so every button was "none was pressed". For every game whose menu passes `pc::key_name` on. Test: `menu_book_test`, with the real table. A game's `capture(false)` should call `pads_let_go()`, or the button that was the answer works in the menu too.
 - **`TMX_PLUG="26:start,40:r2/0.3"`**: a pretended DualSense that is plugged in. `TMX_PRESS` puts its presses in behind the input layer; this one goes the whole way: SDL, the player's own buttons, the question for a new one. What comes back to the triggers stands in the log. `r2=35/2` pulls the trigger 35 % of its way, `p2=` is a second controller.

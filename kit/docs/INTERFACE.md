@@ -16,7 +16,7 @@ At the top of the repository, `PLAYBOOK.md` says how a port is made from the dis
 | `exe/game`, `exe/system`, `exe/sdat` | the player's decrypted programs, libraries and data files, at the places that `game.txt` names | yes, never given away |
 | `game/disc`, `game/update` | the player's copy. `TMX_DISC` and `TMX_UPDATE` name other places. A large file that lies there in pieces (`NAME.66600`, `NAME.66601` ...) is one file `NAME` for the game that runs; the setup and the search for shaders do not know that yet | to start it, never given away |
 | `src/*.cpp`, `src/*.h` | sources of the game. A file here hides one of the same name in the kit | no |
-| `hooks.txt`, `patches.txt`, `states.inc`, `sizes.json`, `natives.txt`, `repairs.txt` | the lists, see below. `game.txt` gives them their names | no |
+| `hooks.txt`, `patches.txt`, `states.inc`, `sizes.json`, `natives.txt`, `repairs.txt`, `images.txt` | the lists, see below. `game.txt` gives them their names | no |
 | `launcher/icon`, `launcher/src/art.cpp` | the icon, and the look of the setup in place of the kit's | the icon for `launcher/build.py` |
 | `launcher/packaging/README.txt`, `LICENCES.txt` | texts that go along with a release. Without `LICENCES.txt` the kit's is taken | the first one for a release |
 | `tests`, `tests/kit_words.txt` | the game's own tests; the words that must never stand in the kit (`tests/clean.py` of the kit) | no |
@@ -140,6 +140,7 @@ Without this section the runtime reads the disc's `PARAM.SFO` and tells the game
 | `sizes` | 0..1 | list, made by `tools/spu/sizes.py`: how large the numbers are. For speed only |
 | `natives` | 0..1 | list of SPU loops that the game does natively |
 | `repairs` | 0..1 | list of mistakes of the game in its SPU programs |
+| `images` | 0..1 | list of raw SPU images without a header in the first program: where they belong in local store |
 | `not_in_picture` | 0..1 | numbers (two digits) of SPU programs that run beside the pictures, for `tools/scan/frame.py` |
 
 #### [threads]
@@ -241,6 +242,7 @@ Lines in the `.txt` lists: what stands behind `;` is explanation, empty lines co
 | sizes | made: JSON | `tools/spu/translate.py` | changes the speed, never a result |
 | natives | A loop: `IMAGE SHA-1 ADDRESS FUNCTION changes REGISTERS reads REGISTERS`. A whole function: `IMAGE SHA-1 ADDRESS FUNCTION function`, with `jumps` behind it if it may go on at another place. A piece inside a function: `IMAGE SHA-1 ADDRESS FUNCTION until ADDRESS changes .. reads ..`. A place that has to be enterable: `IMAGE SHA-1 ADDRESS entry`. A program that is translated closely: `IMAGE SHA-1 closely`. What the functions look like: the head of `tools/spu/natives.py` | `tools/spu/translate.py`, and the compiler for both halves | another program with that name, or an address without a loop, is refused |
 | repairs | `IMAGE SHA-1 ADDRESS OLD NEW`: one instruction of an SPU program (ADDRESS: in local store, as it is linked) and the one that takes its place. For real mistakes of the game only, with the reason behind `;`. The translation has the new word, and the runtime puts it into the image in memory before the first SPU starts (the log says so) | `tools/spu/translate.py --repairs` | another program with that name, or another instruction at that place, is refused |
+| images | `ADDRESS BYTES SHA-1 module PLACE ENTRY` or `ADDRESS BYTES SHA-1 policy A00 A00`, hexadecimal: a raw image without a header, as the jobs of a game's own scheduler are. PLACE and ENTRY (local store) have to be read in the code that loads it | `tools/scan/spu_programs.py --images` | another image at that address, a place that makes no sense, or an image that overlaps another program, is refused |
 
 Each program has its own hooks and patches. Addresses hold for one version of one program.
 
@@ -258,7 +260,7 @@ A list that is not named reads "no hooks"; an entry that is empty is named behin
 1. Copy `kit/template` to a folder beside the kit, for example `F:/games/mygame`. Copy it: the kit's own folder is never a game.
 2. Decrypt the programs of the disc (with the update, if there is one), the system's libraries and encrypted data files. Put them below `exe`. No keys in the project.
 3. Fill in `game.txt`: title, title id, for each program its start path, SHA-1 and length. Check it: `python Kit/tools/game_file.py`.
-4. Build the translator: `bash Kit/build_tools.sh`. Then a first look: `python Kit/tools/scan/scan_eboot.py`, `python Kit/tools/scan/spu_programs.py exe/game/EBOOT.elf exe/game/spu`. What stands under UNKNOWN is not translated: find out what it is before going on. Four kinds are known: ELF files, SPURS jobs, SPURS policy modules, and modules with a header that says for which place of local store they are linked.
+4. Build the translator: `bash Kit/build_tools.sh`. Then a first look: `python Kit/tools/scan/scan_eboot.py`, `python Kit/tools/scan/spu_programs.py exe/game/EBOOT.elf exe/game/spu`. What stands under UNKNOWN is not translated: find out what it is before going on. Four kinds are known: ELF files, SPURS jobs, SPURS policy modules, and modules with a header that says for which place of local store they are linked. A raw image without a header gets a line in the list `images`, once you have read in the code that loads it where it belongs.
    `translate_game.py` also says what it left out: "not translated" instructions and "jumps out of the image".
 5. Find out which libraries of the system the program imports. Those that start SPU programs of their own are translated (`[library]`), all others have to be functions of the kit. `tools/nid/names.txt` gives the numbers their names. A program without the block of process parameters is loaded too; its SDK version is ~0 then.
 6. `python Kit/tools/translate_game.py`. It says for each list whether it is used. "unsupported" must be 0 for every program.

@@ -1,12 +1,16 @@
-"""Extracts every SPU program of an EBOOT: python -I tools/scan/spu_programs.py exe/game/EBOOT.elf exe/game/spu
+"""Extracts every SPU program of an EBOOT: python -I tools/scan/spu_programs.py exe/game/EBOOT.elf exe/game/spu [--images LIST]
 
 Four kinds are known and translated: ELF files, SPURS jobs (raw images with a JOBCRT header at +0x30 and an info block at the end), SPURS policy modules (raw images for address 0xA00;
 there may be none, one or several) and modules (raw images with a header that says for which place of local store they are linked). Writes the images and index.json.
 
 What looks like an SPU program and is none of these is listed with its place, on the screen and in index.json under "unknown": it is NOT translated, somebody has to look at it. These are
 images with the signature of the SPU's compiler (four `ila $2`) in the open, jobs with another header, and ELF files that are not whole. Under "returns_outside" stands where SPU returns (bi $0)
-lie outside of all that: mostly numbers that happen to look like one, but a program without a signature would show up there."""
-import json, re, struct, sys
+lie outside of all that: mostly numbers that happen to look like one, but a program without a signature would show up there.
+
+LIST: raw images without a header, for example the jobs of a game's own scheduler. Nothing in them says where they belong, so somebody has to read that in the code that loads them. A line:
+  ADDRESS BYTES SHA-1 module|policy PLACE ENTRY ; why        hexadecimal; ADDRESS: in the program; PLACE and ENTRY: in local store
+An image that is not the one that the line was written for, or one that overlaps another program, stops everything."""
+import hashlib, json, re, struct, sys
 from pathlib import Path
 d = open(sys.argv[1], 'rb').read(); out = Path(sys.argv[2]); W = lambda o: struct.unpack_from('>I', d, o)[0]
 if d[:6] != b'\x7fELF\2\2' or struct.unpack_from('>H', d, 18)[0] != 21: sys.exit(f'{sys.argv[1]} is not a PPC64 ELF (still encrypted?)')
@@ -36,6 +40,17 @@ for m in re.finditer(rb'\x7fELF\x01\x02\x01', d):
         for s in sh:
             if d[o + st[4] + s[0]:o + st[4] + s[0] + 14] == b'.note.spu_name': name = d[o + s[4] + 20:o + s[4] + s[5]].split(b'\0')[0].decode()
     progs.append(dict(kind='elf', file=o, va=va(o), size=end, entry=h[3], name=name, loads=[dict(at=p[2], file=p[1], bytes=p[4], memory=p[5], code=bool(p[6] & 1)) for p in ph if p[0] == 1]))
+# ---- images that the game's list describes
+listed = []
+if '--images' in sys.argv:
+    for n, line in enumerate(open(sys.argv[sys.argv.index('--images') + 1], encoding='utf8'), 1):
+        if not (line := line.split(';')[0].split()): continue
+        try: at, size, sha, kind, place, entry = int(line[0], 16), int(line[1], 16), line[2].lower(), line[3], int(line[4], 16), int(line[5], 16); right = len(line) == 6
+        except (ValueError, IndexError): right = False
+        if not right or kind not in ('module', 'policy') or kind == 'policy' and (place, entry) != (0xA00, 0xA00) or place % 16 or entry % 4 or not 0 <= place <= entry < place + size or place + size > 0x40000: sys.exit(f'images, line {n}: this makes no sense')
+        o = next((at - s[3] + s[2] for s in load if s[3] <= at and at + size <= s[3] + s[5]), None)
+        if o is None or hashlib.sha1(d[o:o + size]).hexdigest() != sha: sys.exit(f'images, line {n}: at {at:X} does not stand the image that this line was written for')
+        progs.append(dict(kind=kind, file=o, va=at, size=size, **(dict(entry=entry, loads=[dict(at=place, file=0, bytes=size, memory=size, code=True)]) if kind == 'module' else {}))); listed.append((n, progs[-1]))
 # ---- jobs
 inside = lambda o: any(p['file'] <= o < p['file'] + p['size'] for p in progs)
 for m in re.finditer(rb'JOBCRT Ver(\d+)', d):
@@ -79,6 +94,8 @@ for k, o in enumerate(signed):
     if o % 128 == 0 and ({0x1C0, 0x1D0} <= reads or W(o + 16) >> 23 == 0x61 and [W(o + 20), W(o + 24), W(o + 28)] == [0x1C080082, 0x40800005, 0x24000082]): modules.append(dict(kind='policy', file=o, va=va(o), size=until(o, [x for x in signed[k + 1:] if va(x) in address or module(x, until(x, []))]) - o)); continue
     odd(o, e - o, 'a raw image with a signature', signature=d[o:o + 16].hex(), then=[W(o + 16 + 4 * k) for k in range(4)], pointers=address.get(va(o), [])[:4])
 progs += modules; progs.sort(key=lambda p: p['file'])
+for n, a in listed:                                                             # only now are all programs known. Below, one of the two would be dropped, and a wrong line could take away a program that was found without it
+    if b := next((b for b in progs if b is not a and a['file'] < b['file'] + b['size'] and b['file'] < a['file'] + a['size']), None): sys.exit(f"images, line {n}: {a['va']:X} overlaps another program ({b['kind']}), at {b['va'] or b['file']:X}")
 for a, b in list(zip(progs, progs[1:])):
     if a['file'] + a['size'] > b['file']: odd(b['file'], b['size'], f"a program ({b['kind']}) that begins inside another one, at {a['file']:X}"); progs.remove(b)
 unknown.sort(key=lambda u: u['file'])

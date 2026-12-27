@@ -21,7 +21,7 @@ SECTIONS = {
  'update': ('0', False, {'version': ('1', 'version'), 'must_have': ('*', 'sized'), 'package': ('*', 'package')}),
  'disc': ('1', False, {'longest_name': ('1', 'number'), 'sample': ('*', 'sized')}),
  'pictures': ('0', False, {'states': ('0', 'list'), 'places': ('0', 'list')}),
- 'spu': ('0', False, {'sizes': ('0', 'list'), 'natives': ('0', 'list'), 'repairs': ('0', 'list'), 'not_in_picture': ('0', 'words')}),
+ 'spu': ('0', False, {'sizes': ('0', 'list'), 'natives': ('0', 'list'), 'repairs': ('0', 'list'), 'images': ('0', 'list'), 'not_in_picture': ('0', 'words')}),
  'threads': ('0', False, {'second_cache': ('0', 'words'), 'sound': ('0', 'words')}),
  'folders': ('0', False, {'renamed': ('*', 'renamed')}),
  'start': ('0', False, {'set': ('*', 'variable')}),
@@ -138,7 +138,7 @@ class Game:
     def plain(s): return [*s.programs, *s.libraries, *s.data]           # everything that is decrypted, in this order
     def named(s): return [(x, k, x[k]) for x in s.sections for k, (_, form) in SECTIONS[x.kind][2].items() if form == 'list' and x.lines.get(k)]      # every list that the game names, as (section, name, path) in the order of the table
     def lists(s):                                                      # those for the translators: they go along with a release
-        return [p for x in s.programs for p in (x.hooks, x.patches) if p] + [p for p in (s.spu.sizes, s.spu.natives, s.spu.repairs, s.game.profile) if p]
+        return [p for x in s.programs for p in (x.hooks, x.patches) if p] + [p for p in (s.spu.sizes, s.spu.natives, s.spu.repairs, s.spu.images, s.game.profile) if p]
     def dump(s):                                                       # what was understood, one line each: the same text from both readers
         o = []
         for x in s.sections:
@@ -191,7 +191,7 @@ def recipe(g, template):
             else:
                 l = l.replace('{code}', x.code).replace('{spu}', x.spu).replace('{space}', f' --program {space_of(x)}' if k else '')
                 for n in ('hooks', 'patches'): l = l.replace('{--' + n + '}', f' --{n} tools/game/{Path(x[n]).name}' if x[n] else '').replace('{' + n + '}', f' tools/game/{Path(x[n]).name}' if x[n] else '')
-        for n in ('sizes', 'natives', 'repairs'): v = g.spu[n]; l = l.replace('{--' + n + '}', f' --{n} tools/game/{Path(v).name}' if v else '').replace('{' + n + '}', f' tools/game/{Path(v).name}' if v else '')
+        for n in ('sizes', 'natives', 'repairs', 'images'): v = '' if n == 'images' and k else g.spu[n]; l = l.replace('{--' + n + '}', f' --{n} tools/game/{Path(v).name}' if v else '').replace('{' + n + '}', f' tools/game/{Path(v).name}' if v else '')
         s = f'{Path(g.libraries[0].file).parent.as_posix()}/spu' if g.libraries else ''; l = l.replace('{library spu}', s).replace('{ library spu}', ' ' + s if s else '')
         d = 'exe/spu_files' if g.data else ''; l = l.replace('{data spu}', d).replace('{ data spu}', ' ' + d if d else '').replace('{all data: file}', ' '.join(x.file for x in g.data))
         return l.replace('{all programs: spu}', ' '.join(x.spu for x in g.programs)).replace('{all libraries: elf}', ' '.join(x.file[:-4] + '.elf' for x in g.libraries)).replace('{all libraries: place}', ' '.join(f'{x.name}={x.place:X}' for x in g.libraries)).replace('{--programs}', f' --programs {len(g.programs)}' if len(g.programs) > 1 else '')

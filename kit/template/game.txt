@@ -53,6 +53,7 @@ longest_name = 100                               ; letters of the longest path o
 ; sizes = sizes.json
 ; natives = natives.txt
 ; repairs = repairs.txt
+; images = images.txt
 ; not_in_picture = 05
 
 ; [threads]
