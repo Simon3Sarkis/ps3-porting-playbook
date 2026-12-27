@@ -203,8 +203,8 @@ def recipe(g, template):
         elif l.startswith('if data | '): o += [fill(l[10:])] if g.data else []
         else: o.append(l if l.startswith(';') else fill(l))
     return '\n'.join(o) + '\n'
-def names_h(g):                                                        # for launcher.rc: whole texts, the resource compiler does not join pieces
-    v = [int(x) if x.isdigit() else 0 for x in (g.game.version.split('.') + ['0'] * 4)[:4]]; d = lambda k, t: f'#define {k} "{t.replace(chr(34), chr(34) * 2)}"\n'
+def names_h(g):                                                        # for launcher.rc: whole texts, the resource compiler does not join pieces. "" is a quotation mark there, \\ a backslash
+    v = [int(x) if x.isdigit() else 0 for x in (g.game.version.split('.') + ['0'] * 4)[:4]]; d = lambda k, t: f'#define {k} "{t.replace(chr(92), chr(92) * 2).replace(chr(34), chr(34) * 2)}"\n'
     return ('// Made from game.txt by tools/game_file.py: do not change it here\n' + f'#define GAME_NUMBERS {",".join(map(str, v))}\n' + d('GAME_TITLE', g.game.title) + d('GAME_PRODUCT', g.game.title + ' (PC port)') + d('GAME_VERSION', g.game.version) + d('GAME_PROGRAM', g.game.program) + d('GAME_PROGRAM_FILE', g.game.program + '.exe') + d('GAME_ICON', g.game.icon))
 def make(folder='.', to=None):
     """Writes all that. Returns the game."""

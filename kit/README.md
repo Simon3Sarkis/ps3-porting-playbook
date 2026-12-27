@@ -44,6 +44,7 @@ Each `[program NAME]` has its own code table, hooks, patches and SPU programs. T
     bash ../kit/build_tools.sh                  the PPU translator -> build/tools/ppu.exe
     python ../kit/tools/translate_game.py       -> generated/
     python ../kit/tools/build_game.py, build_spu.py, build_runtime.py
+    python ../kit/tools/make_exe.py             PROGRAM.exe in the folder of the game: a double click starts what was built (Windows, for this PC only)
 
 `python ../kit/tools/translate_game.py` says for each list whether it is used. `ppu.exe PROGRAM.elf FOLDER` works alone too, for a first look at a new game. It needs no list. `python ../kit/tools/scan/spu_programs.py PROGRAM.elf FOLDER` finds the SPU programs and lists what it does not know under UNKNOWN: that is not translated.
 
@@ -58,5 +59,6 @@ Each `[program NAME]` has its own code table, hooks, patches and SPU programs. T
     python ../kit/tests/ppu/hooks_test.py       (needs a game: exe/game/EBOOT.elf)
     python ../kit/tests/ppu/device_test.py      (loads and stores that patches.txt marks with `device`; needs build/tools/ppu.exe)
     python ../kit/tests/ppu/row_test.py         (jumps into a row of stores; needs build/tools/ppu.exe)
+    python tests/starter/starter_test.py        (the program of tools/make_exe.py: made and started for a made-up game; Windows)
     python tests/spu/module_test.py             (SPU programs with a header, and what the translator leaves out)
     python ../kit/tests/ppu/run.py --strings
