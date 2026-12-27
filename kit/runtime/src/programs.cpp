@@ -64,12 +64,32 @@ bool read_archive(const std::string& file, const std::function<bool(const std::s
 }
 
 // ---- programs
+// The older form (CgBinaryProgram, what sce-cgc writes and cellGcmCgInitProgram opens): profile 7003 vertex, 7004 fragment; revision, whole size, number of parameters, their place, place of the part below, size of the text, its place.
+// The part below: a vertex program has its number of instructions first; a fragment program has that, its inputs, ..., and from byte 18 on: registers, half precision results, writes a depth, drops pixels. It gets the head of the newer form, so that nobody else has to know both
+// Layout and bits as RPCS3 describes them (CgBinaryProgram.h, gcm_enums.h; facts only, no code of theirs). Games also set 0x8000 in register 0x1D60 (seen); nothing here reads it, so it is left out
+static bool older_program_at(const u8* p, size_t bytes, size_t& whole, Program* to) {
+    whole = 0; if (bytes < 32) return false; const bool fragment = p[3] == 0x5C; auto w = [&](u32 i) { return (u32)big(p + i * 4, 4); }; const u32 all = w(2), part = w(5), n = w(6), text = w(7);
+    if (all > 1u << 18 || !n || n & 15 || n > (fragment ? 1024u : 512u) * 16 || part < 32 || part > all || all - part < 24 || text < 32 || text > all || n > all - text) return false; whole = text + (size_t)n; if (bytes < std::max<size_t>(whole, part + 24)) return false;
+    const u8 *q = p + part, *t = p + text; if (big(q, 4) * 16 != n) return whole = 0, false; if (!fragment) { for (u32 i = 0; i < n; i += 16) if ((t[i + 15] & 1) != (i + 16 == n)) return whole = 0, false; }
+    if (to) {
+        to->fragment = fragment; memset(to->head, 0, 32); memcpy(to->head, "CGB", 4); to->head[8] = (u8)(n >> 8); to->head[9] = (u8)n; to->head[10] = fragment; to->text.assign(t, t + n);
+        if (fragment) { memcpy(to->head + 12, q + 4, 4); const u32 control = (u32)q[18] << 24 | 0x400 | (q[19] ? 0 : 0x40) | (q[20] ? 0xE : 0) | (q[21] ? 0x80 : 0); for (int i = 0; i < 4; i++) to->head[24 + i] = (u8)(control >> (24 - i * 8)); }
+    }
+    return true;
+}
+static bool older_head(const u8* p) { return !p[0] && !p[1] && p[2] == 0x1B && (p[3] == 0x5B || p[3] == 0x5C); }
 static bool program_at(const u8* p, size_t bytes, size_t& whole, Program* to) {          // whole: how many bytes would be needed, 0 = no program starts here
-    whole = 0; if (memcmp(p, "CGB", 4) || big(p + 4, 4) || p[10] > 1 || p[11] != 3) return false; u32 n = (u32)big(p + 8, 2); if (!n || n & 15 || (p[10] ? n > 1024 * 16 : n > 512 * 16)) return false; whole = 32 + (size_t)n; if (bytes < whole) return false;
+    whole = 0; if (older_head(p)) return older_program_at(p, bytes, whole, to); if (memcmp(p, "CGB", 4) || big(p + 4, 4) || p[10] > 1 || p[11] != 3) return false; u32 n = (u32)big(p + 8, 2); if (!n || n & 15 || (p[10] ? n > 1024 * 16 : n > 512 * 16)) return false; whole = 32 + (size_t)n; if (bytes < whole) return false;
     const u8* t = p + 32; if (!p[10]) { for (u32 i = 0; i < n; i += 16) if ((t[i + 15] & 1) != (i + 16 == n)) return whole = 0, false; }                     // only the last instruction ends the program
     if (to) { to->fragment = p[10]; memcpy(to->head, p, 32); to->text.assign(t, t + n); } return true;
 }
-void programs_in(const u8* d, size_t bytes, std::vector<Program>& to) { Program x; size_t whole; for (const u8 *p = d, *end = d + bytes; end - p >= 32; p++) { p = (const u8*)memchr(p, 'C', (size_t)(end - p)); if (!p || end - p < 32) return; if (program_at(p, (size_t)(end - p), whole, &x)) { to.push_back(x); p += whole - 1; } } }
+void programs_in(const u8* d, size_t bytes, std::vector<Program>& to) {
+    Program x; size_t whole; const u8* end = d + bytes; auto next = [&](const u8* p, u8 mark) { const u8* q = p < end ? (const u8*)memchr(p, mark, (size_t)(end - p)) : nullptr; return q ? q : end; };
+    for (const u8 *p = d, *c = next(d, 'C'), *o = next(d, 0x1B);;) {                                     // the next one of either form: "CGB", or 00 00 1B 5B or 5C
+        while (c < p) c = next(p, 'C'); while (o < end && (o < p + 2 || end - o < 2 || !older_head(o - 2))) o = next(o + 1, 0x1B); const u8* q = std::min(c, o < end ? o - 2 : end); if (end - q < 32) return;
+        if (program_at(q, (size_t)(end - q), whole, &x)) { to.push_back(x); p = q + whole; } else p = q + 1;
+    }
+}
 std::vector<std::string> archives_below(const std::vector<std::string>& folders) {
     std::vector<std::string> r; auto look = [&](auto& self, const std::string& folder) -> void { WIN32_FIND_DATAW d; HANDLE h = FindFirstFileW(wide(folder + "/*").c_str(), &d); if (h == INVALID_HANDLE_VALUE) return; do { std::string n = narrow(d.cFileName); if (n == "." || n == "..") continue; std::string all = folder + "/" + n; if (d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) self(self, all); else if (n.size() > 6 && !_stricmp(n.c_str() + n.size() - 6, ".psarc")) r.push_back(all); } while (FindNextFileW(h, &d)); FindClose(h); };
     for (auto& f : folders) if (!f.empty()) look(look, f); std::sort(r.begin(), r.end()); return r;

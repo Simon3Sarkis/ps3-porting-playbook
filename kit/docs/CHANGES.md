@@ -1,5 +1,12 @@
 # What changed in the kit
 
+## 27 December 2026: shader programs with the head of the first years
+From a game of 2008. A program of the graphics chip begins there with the number of a profile (0x1B5B vertex, 0x1B5C fragment: CgBinaryProgram, what `cellGcmCgInitProgram` opens), then come its parameters, then the text.
+- **`programs.cpp`, `older_program_at`**: the search knew only the newer head ("CGB") and found none of them, so nothing could be prepared. They are now taken as if they had the newer head, so nobody else has to know both. Register 0x1D60 of a fragment program is put together from the bytes about its registers, half precision results, depth and dropped pixels.
+- Layout and bits as RPCS3 describes them (`CgBinaryProgram.h`, `gcm_enums.h`; facts only). Seen: the heads of all 2661 programs in that game's data hold together (sizes, number of instructions, last instruction). In three recorded frames, 22 fragment programs: the number of registers and the bits 0x40, 0xE and 0x400 are what the game sent; it also sets 0x8000, which nothing in the kit reads, so it is left out. Half precision results and dropped pixels (0x80) occurred in none, so those two are not confirmed by a game.
+- Not done: the walk through `.psarc` archives still looks for the newer head only. The game that needed this has archives of another kind.
+- Test: `older` in `tests/gpu/prepare.py` (no graphics card), 14 of 14 planted mistakes noticed.  `prepare.py` did not link any more (`moves`, `mirror`, `relay` were not in its list of files); it does again.
+
 ## 26 December 2026, late evening: buttons, triggers and menus, found by the person the port is for's hands
 - **`pc::key_name` knows the buttons of a controller.** The page "Controller buttons" asks it for the name of what was pressed; it had names for keys only, so every button was "none was pressed". For every game whose menu passes `pc::key_name` on. Test: `menu_book_test`, with the real table. A game's `capture(false)` should call `pads_let_go()`, or the button that was the answer works in the menu too.
 - **`TMX_PLUG="26:start,40:r2/0.3"`**: a pretended DualSense that is plugged in. `TMX_PRESS` puts its presses in behind the input layer; this one goes the whole way: SDL, the player's own buttons, the question for a new one. What comes back to the triggers stands in the log. `r2=35/2` pulls the trigger 35 % of its way, `p2=` is a second controller.

@@ -1,6 +1,7 @@
 // The vertex and fragment programs in the player's own game files, found without running the game. No Vulkan, nothing of the game's memory.
 //
 // Every program lies in the files as Sony's compiler wrote it, behind a head of 32 bytes that begins with "CGB": in the .ngp part of the archives (.psarc, zlib) and in the EBOOT itself.
+// Games of the first years have the older head of 32 bytes that begins with the number of a profile (0x1B5B, 0x1B5C), then the parameters, then the text; it is taken as if it were the newer one.
 // The game copies them into memory it shares with the graphics chip and only writes constants into the text of fragment programs; which places those are can be seen in the program.
 #pragma once
 #include <functional>
@@ -11,7 +12,7 @@ namespace tmx::rt::gpu {
 struct Program {
     bool fragment; u8 head[32]; std::vector<u8> text;                 // as in the file: big-endian; fragment programs with the halves of their words exchanged
     u32 inputs() const { return (u32)head[12] << 24 | head[13] << 16 | head[14] << 8 | head[15]; }                    // fragment: what it reads, in the bits of register 0x1FF4
-    u32 control() const { return (u32)head[24] << 24 | head[25] << 16 | head[26] << 8 | head[27]; }                   // fragment: register 0x1D60 without the number of registers
+    u32 control() const { return (u32)head[24] << 24 | head[25] << 16 | head[26] << 8 | head[27]; }                   // fragment: register 0x1D60; the number of registers is in it only if the program had the older head
 };
 struct Found { std::vector<Program> programs; u32 files = 0, archives = 0; std::vector<std::string> trouble; };       // trouble: files that could not be read, for the log
 // All different programs of the game: `own` are the decrypted programs of the game (all of them, whichever runs), every .psarc below `folders` is looked through. Uses `threads` threads. `step` is told how far it is (bytes) and may say false: stop

@@ -1,6 +1,6 @@
 """Tests of the shader step (programs.cpp, pipes.cpp, the list of pipelines and the general form in shaders.cpp): python ../kit/tests/gpu/prepare.py [NAME ...]      builds (6 jobs) and runs; needs game/, exe/ and build/capture. No window
    python ../kit/tests/gpu/prepare.py --mutate [FIRST LAST]     plants the mistakes at the end of this file, one at a time, in a copy; every one has to be noticed
-unpack: inflate against Python's zlib, also damaged pieces    archives: made up archives (programs across blocks, stored blocks, damage)    programs: the game's own files against a second reader    list: a store with the list's pipelines leaves nothing to a draw
+unpack: inflate against Python's zlib, also damaged pieces    archives: made up archives (programs across blocks, stored blocks, damage)    older: programs with the head of the first years (no graphics card)    programs: the game's own files against a second reader    list: a store with the list's pipelines leaves nothing to a draw
 general: the recorded frames out of general parts look like the exact ones    learn: without the list nothing waits either, and the second time nothing is new
 states: any registers, written as a state of the list, lead back to the same shaders    clean: general shaders do not depend on what a thread did before    step: the step as a program: killed, stopped with Ctrl+C, repeated (no new file), in a folder that cannot be written    forms: shader_test with the general form of all programs"""
 import os, re, shutil, struct, subprocess, sys, tempfile, time, zlib, random
@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools')); import where; K = where.enter(); SRC = where.sources(K); T = Path(os.environ.get('TMX_TESTS', K / 'tests/gpu')); HERE = Path(__file__).resolve().parent; O = Path(os.environ.get('TMX_TEST_OUT', 'build/tests/prepare')).resolve()
-GAME = ' game_file game_text upscale'                                          # what stands in game.txt; surfaces.cpp asks for the title
+GAME = ' game_file game_text upscale moves mirror relay'                                          # what stands in game.txt; surfaces.cpp asks for the title
 CL = where.CLANG_CL; MSYS = str(where.SHADER_TOOLS); CAP = Path('build/capture')
 ENV = dict(os.environ, TMX_SHADERC=MSYS + '/libshaderc_shared.dll', TMX_GPU='RTX', __GL_SHADER_DISK_CACHE_PATH=str(O / 'driver'))      # never the driver's own store
 FLAGS = '-nologo -std:c++20 -O2 -EHsc -arch:AVX2 -clang:-ffp-contract=off -clang:-frounding-math -D_CRT_SECURE_NO_WARNINGS -w'.split() + [f'-I{K}/runtime/include', f'-I{K}/third_party', '-Ibuild/made']
@@ -55,6 +55,11 @@ def programs(d):                                                      # those in
         n = int.from_bytes(d[at + 8:at + 10], 'big')
         if d[at + 4:at + 8] == bytes(4) and d[at + 10:at + 11] in (b'\0', b'\1') and d[at + 11:at + 12] == b'\3' and n and n % 16 == 0 and at + 32 + n <= len(d): r.append((d[at + 10], d[at:at + 32], d[at + 32:at + 32 + n]))
         at = d.find(b'CGB\0', at + 4)
+    for m in re.finditer(rb'\x00\x00\x1b[\x5b\x5c]', d):                    # the head of the first years, as the kit keeps it
+        at = m.start(); k = d[at + 3] - 0x5B; w = struct.unpack_from('>8I', d, at) if at + 32 <= len(d) else (0,) * 8; part, n, text = w[5:]
+        if w[2] > 1 << 18 or not n or n % 16 or n > (8192, 16384)[k] or not 32 <= part <= w[2] - 24 or not 32 <= text <= w[2] - n or at + max(text + n, part + 24) > len(d) or struct.unpack_from('>I', d, at + part)[0] * 16 != n: continue
+        t = d[at + text:at + text + n]; q = d[at + part:at + part + 24]
+        if k or [i for i in range(0, n, 16) if t[i + 15] & 1] == [n - 16]: r.append((k, b'CGB\0' + bytes(4) + struct.pack('>HBB', n, k, 0) + (q[4:8] + bytes(8) + bytes([q[18], 0, 4, (0 if q[19] else 0x40) | (0xE if q[20] else 0) | (0x80 if q[21] else 0)]) if k else bytes(16)) + bytes(4), t))
     return r
 def fnv(b):
     h = 1469598103934665603
@@ -65,6 +70,10 @@ def cgb(kind, n, seed):
     if kind == 0:
         for i in range(15, n, 16): t[i] = t[i] & 0xFE | (i + 1 == n)
     return b'CGB\0' + bytes(4) + struct.pack('>HBB', n, kind, 3) + x.randbytes(20) + bytes(t)
+def older(kind, n, seed, parameters=3, registers=5, half=0, depth=0, drops=0, inputs=0xC02F, part_first=True, count_at=None, **wrong):       # the head of the first years. wrong: one number of the head
+    t = cgb(kind, n, seed)[32:]; rest = bytes(48 * parameters); below = struct.pack('>IIIHHHBBBB', n // 16 if count_at is None else count_at, inputs, 0, 1, 1, 0, registers, half, depth, drops) + bytes(6) if kind else struct.pack('>6I', n // 16, 0, registers, 9, inputs, 0)
+    below += bytes(-len(below) % 16); at = 32 + len(rest); part, text = (at, at + len(below)) if part_first else (at + n, at); h = dict(profile=0x1B5B + kind, revision=6, all=at + len(below) + n, count=parameters, rows=32, part=part, size=n, text=text); h.update(wrong)
+    return struct.pack('>8I', *h.values()) + rest + (below + t if part_first else t + below)
 # ---- the tests
 def t_unpack(out):
     x = random.Random(5); f = open(out / 'pieces.bin', 'wb')
@@ -84,6 +93,19 @@ def t_archives(out):
     for k in (cgb(1, 160, 77), cgb(0, 320, 78), last, own, cgb(1, 96, 90)): want.add(('vertex fragment'.split()[k[10]], len(k) - 32, fnv(k[32:])))
     code, t = run(out, 'programs_test', '--folder', d / 'own.elf', d); got = {(a, int(b), int(c, 16)) for a, b, c in re.findall(r'^(vertex|fragment) (\d+) (\w+)', t, re.M)}; trouble = re.findall(r'^trouble (.*)', t, re.M)
     need(not code and got == want, f'{len(got)} found, {len(want)} are there, {len(got ^ want)} differ'); need(len(trouble) == 2 and 'bad.ngp' in ' '.join(trouble) and 'd.psarc' in ' '.join(trouble), f'troubles: {trouble}'); return f'{len(got)} programs, 2 damaged archives told'
+def t_older(out):                                                     # heads that begin with a profile, among newer ones and things that only look like one
+    d = out / 'older'; shutil.rmtree(d, ignore_errors=True); d.mkdir(parents=True); x = random.Random(4); junk = lambda n: bytes(x.choices(b'\x00\x1b\x5b\x5cCGB', k=n)); want = set(); blob = b'\x1b\x5b\x1b'
+    rows = [(older(0, 320, 1), 'vertex', 0, 0), (older(1, 480, 2), 'fragment', 0xC02F, 0x05000440), (older(1, 16 * 1024, 3, 90, 48, 1), 'fragment', 0xC02F, 0x30000400), (older(1, 160, 4, 0, 2, 0, 1, inputs=0x4010), 'fragment', 0x4010, 0x0200044E), (older(1, 176, 5, 1, 2, 0, 0, 1), 'fragment', 0xC02F, 0x020004C0), (older(1, 192, 6, 2, 3, 1, 1, 1, part_first=False), 'fragment', 0xC02F, 0x0300048E), (older(0, 16 * 512, 7, 200), 'vertex', 0, 0)]
+    b = bytearray(rows[1][0]); k = len(b) - 400; b[k:k + 128] = cgb(1, 96, 30); rows[1] = (bytes(b), *rows[1][1:])                     # its text holds what looks like a program of its own
+    for i, (b, kind, inputs, control) in enumerate(rows): t = struct.unpack_from('>I', b, 28)[0]; n = struct.unpack_from('>I', b, 24)[0]; want.add((kind, n, fnv(b[t:t + n]), inputs, control)); blob += b + (junk(300) if i % 2 else b'')
+    c = cgb(0, 640, 8); blob += c; want.add(('vertex', 640, fnv(c[32:]), int.from_bytes(c[12:16], 'big'), int.from_bytes(c[24:28], 'big')))
+    for w in (dict(all=1 << 20), dict(all=100), dict(all=300), dict(part=16), dict(part=1 << 30), dict(size=64), dict(text=0), dict(text=0xFFFFFFF0), dict(text=1 << 20)): blob += older(1, 256, 20, **w) + bytes(64)
+    for b in (older(0, 256, 23, profile=0x1B5A), older(1, 16 * 1025, 24), older(0, 16 * 513, 25), older(1, 256, 26, count_at=0, size=0), older(1, 256, 27, count_at=1, size=24)): blob += b + bytes(64)      # each has one thing wrong only
+    b = bytearray(older(0, 256, 21)); b[-1] &= 0xFE; blob += bytes(b) + bytes(64)      # no last instruction
+    got = []
+    for tail in (older(1, 256, 22)[:-1], older(1, 256, 28, part_first=False)[:-20], b'\0\0\x1b'):      # what the file ends with: a text without its last byte; half of the part below; the beginning of a head
+        (d / 'own.elf').write_bytes(blob + tail); code, t = run(out, 'programs_test', '--folder', d / 'own.elf', d); need(not code, t[-300:]); got += [(a, int(b), int(c, 16), int(e, 16), int(f, 16)) for a, b, c, e, f in re.findall(r'^(vertex|fragment) (\d+) (\w+) (\w+) (\w+)', t, re.M)]
+    need(set(got) == want and len(got) == 3 * len(want), f'{len(got)} found, three times {len(want)} are there; not found {[w for w in want if w not in got]}, wrong {[g for g in got if g not in want]}'); return f'{len(want)} programs, 15 that only look like one, 3 ends of the file'
 def second_look(p): return [(k, h, b) for n, d in read(p, lambda n: n.lower().endswith('.ngp')) for k, h, b in programs(d)]
 def t_programs(out):
     store = out / 'store_list'; code, t = run(out, 'programs_test', 'exe/game/EBOOT.elf', 'game', out / 'found.bin', store); need(not code, t[-900:]); d = (out / 'found.bin').read_bytes(); got = set(); at = 0
@@ -142,7 +164,7 @@ def t_step(out):
     finally: ENV['__GL_SHADER_DISK_CACHE_PATH'] = keep
     return '; '.join(told)
 def t_forms(out): code, t = run(out, 'shader_test', '.', '--general', '--jobs', '6', limit=110, VK_ADD_LAYER_PATH=MSYS); need(not code, t[-1500:]); return t.strip().split('\n')[-1]
-TESTS = {'unpack': t_unpack, 'archives': t_archives, 'programs': t_programs, 'list': t_list, 'general': t_general, 'learn': t_learn, 'states': t_states, 'clean': t_clean, 'step': t_step, 'forms': t_forms}
+TESTS = {'unpack': t_unpack, 'archives': t_archives, 'older': t_older, 'programs': t_programs, 'list': t_list, 'general': t_general, 'learn': t_learn, 'states': t_states, 'clean': t_clean, 'step': t_step, 'forms': t_forms}
 def go(names, out, quiet=False):
     bad = 0
     for n in names:
@@ -154,6 +176,7 @@ MISTAKES = [
     ('pipes.cpp', '0x1FECu, 0x1FF4u, 0x220u', '0x1FECu, 0x220u', 'clean step'), ('pipes.cpp', '0x142Cu, 0x368u,', '0x142Cu,', 'clean'), ('prepare.cpp', 'bool kept = !ok || gpu::pipes_ready();', 'bool kept = true;', 'step'), ('prepare.cpp', 'if (!gpu::store_works())', 'if (false)', 'step'), ('pipes.cpp', 'std::chrono::milliseconds(700)', 'std::chrono::milliseconds(60000)', 'step'), ('pipes.cpp', 'return store_has("pipelines") && ', 'return ', 'list step'), ('prepare.cpp', 'SetConsoleCtrlHandler(stop_it, TRUE);', '', 'step'),  # file, there once, instead, the tests that should notice (in this order). Not here: the bits of 0xB40.. in modes, because what a program reads of a missing third part is undefined on the PS3 too
     ('programs.cpp', "bool last = false; !last;", "bool last = true; last; last = false", 'unpack'), ('programs.cpp', 'b.take(d < 2 ? 0 : (u32)d / 2 - 1)', 'b.take(d < 6 ? 0 : (u32)d / 2 - 1)', 'unpack'), ('programs.cpp', 'return sum == (y << 16 | x);', 'return true;', 'unpack'), ('programs.cpp', 'if (back >= n) {', 'if (back + 3 >= n) {', 'unpack'),
     ('programs.cpp', 'whole && d.size() - at < kMost) break;', 'false) break;', 'archives'), ('programs.cpp', 'if (packed != full) {', 'if (packed != full || in[0] == 0x78) {', 'archives'), ('programs.cpp', '    return all || bad(what);' if False else 'return all || bad(what);', 'return true;', 'archives'), ('programs.cpp', '!_stricmp(n.c_str() + n.size() - 4, ".ngp")', '!strcmp(n.c_str() + n.size() - 4, ".ngp")', 'archives'), ('programs.cpp', 'p[10] > 1 || p[11] != 3', 'p[10] != 1 || p[11] != 3', 'archives programs'),
+    ('programs.cpp', 'if (older_head(p)) return older_program_at(p, bytes, whole, to);', '', 'older'), ('programs.cpp', 'end - o < 2 || ', '', 'older'), ('programs.cpp', '!n || n & 15 || n > (fragment ? 1024u : 512u) * 16 || part', 'part', 'older'), ('programs.cpp', '(fragment ? 1024u : 512u) * 16 || part', '1024u * 16 || part', 'older'), ('programs.cpp', 'std::max<size_t>(whole, part + 24)', 'whole', 'older'), ('programs.cpp', 'to->head[10] = fragment; ', '', 'older'), ('programs.cpp', '(p[3] == 0x5B || p[3] == 0x5C)', '(p[3] >= 0x5A && p[3] <= 0x5C)', 'older'), ('programs.cpp', '(q[19] ? 0 : 0x40)', '0x40', 'older'), ('programs.cpp', '(q[20] ? 0xE : 0)', '0', 'older'), ('programs.cpp', '(q[21] ? 0x80 : 0)', '0', 'older'), ('programs.cpp', 'if (big(q, 4) * 16 != n) return whole = 0, false;', '', 'older'), ('programs.cpp', 'n > all - text) return false;', 'false) return false;', 'older'), ('programs.cpp', 'memcpy(to->head + 12, q + 4, 4);', '', 'older'), ('programs.cpp', 'p = q + whole;', 'p = q + 32;', 'older'),
     ('pipes.cpp', 'r.kind[u] = (u8)(0x80 | ', 'r.kind[u] = (u8)(', 'learn'), ('pipes.cpp', 'set(0x1FF4, r.outputs);', '', 'learn list'), ('pipes.cpp', 'r.curve = curve_of(s);', '', 'learn'), ('pipes.cpp', '| (f >> 16 ? 0x100 : 0)', '| 0x100', 'learn'), ('pipes.cpp', '(c >> 4 & 1) << (a + 12)', '0', 'states'), ('pipes.cpp', 'set(0x142C, r.two_sided);', '', 'states'), ('pipes.cpp', 'set(0x8CC, r.fog);', '', 'states'), ('pipes.cpp', 'attributes >> i & 1) { u32 f', 'attributes >> i & 1 && i < 12) { u32 f', 'states'), ('pipes.cpp', 'set(0x304, r.alpha != 0);', '', 'learn list'),
     ('pipes.cpp', 'p->exact == Pipe::NOTHING) {', 'false) {', 'learn'), ('pipes.cpp', 'learned.push_back(r); pipe_stats', 'pipe_stats', 'learn'), ('pipes.cpp', 'set_clamp(b, p.key.clamp);', 'set_clamp(b, !p.key.clamp);', 'general'), ('pipes.cpp', 'set_polygon(b, (VkPolygonMode)p.key.polygon);', 'set_polygon(b, VK_POLYGON_MODE_LINE);', 'general'), ('pipes.cpp', 'k.topology = k.polygon = k.clamp = 0; auto', 'k.topology = k.polygon = k.clamp = 0; k.mask[0] = 15; k.blend[0] = 0; auto', 'general'),
     ('pipes.cpp', 'if (!clears) look();', '', 'list'), ('shaders.cpp', 'f.alpha_function = s(0x304) ? s(0x308) & 7 : 7;', 'f.alpha_function = 7;', 'general'), ('shaders.cpp', 'f.modes = stores_curve(s);', 'f.modes = 0;', 'general'), ('shaders.cpp', 'std::max(0, general_kind(k[i])) << 2', '0', 'general'), ('shaders.cpp', 'v.outputs_on = s(0x1FF4);', 'v.outputs_on = 0;', 'general'),
