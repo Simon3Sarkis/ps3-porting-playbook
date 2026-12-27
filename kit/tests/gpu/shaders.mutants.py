@@ -54,6 +54,7 @@
  ('shaders.cpp', 'gl_FragCoord.xy * position_scale.xy + position_scale.zw', 'gl_FragCoord.xy', 'steps | keys'),
  ('shaders.cpp', 'c.take("xy") + divide + " * " + scale + "xy"', 'c.take("xy") + divide', 'steps | keys'),
  ('shaders.cpp', 'if (o == F_TXB) r = "texture(" + name + ", " + at + ", " + operand(i, 1).take("x") + ")";', 'if (o == F_TXB) r = "texture(" + name + ", " + at + ")";', 'steps | keys'),
+ ('shaders.cpp', 'abs(x) > 3e18 ? 0.0 : ', '', 'steps'),
  ('shaders.cpp', 'o == F_TXP ? " / away("', 'o == 99 ? " / away("', 'steps | keys'),
  ('shaders.cpp', 'string depth = c.take("z")', 'string depth = c.take("w")', 'steps | keys'),
  ('shaders.cpp', 'max(whole(at) / 32767.0, -1.0)', 'whole(at)', 'steps | keys'),

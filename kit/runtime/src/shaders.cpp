@@ -90,7 +90,7 @@ string COSv(const Args& a) { return a.wide("clamp(cos(" + a.in(0, "x") + "), -1.
 string SIN(const Args& a) { return a.wide("sin(" + a.in(0, "x") + ")"); }
 string COS(const Args& a) { return a.wide("cos(" + a.in(0, "x") + ")"); }
 // Fragment programs. Divisions, roots and logarithms of 0 give huge numbers instead of infinity, so that 0/0 and 0 times that stay 0: a NaN in a floating point target would spread over the whole picture.
-string RCP(const Args& a) { return a.wide("1.0 / away(" + a.in(0, "x") + ")"); }
+string RCP(const Args& a) { return a.wide("over(" + a.in(0, "x") + ")"); }
 string RSQ(const Args& a) { return a.wide("root(" + a.in(0, "x") + ")"); }
 string DIV(const Args& a) { return a.in(0) + " / away(" + a.in(1, "x") + ")"; }
 string DIVSQ(const Args& a) { return a.in(0) + " * root(" + a.in(1, "x") + ")"; }
@@ -135,6 +135,8 @@ float dot0(vec4 a, vec4 b) { precise vec4 p = mul0(a, b); precise float r = p.x 
     { "rsq(", "float rsq(float x) { return x == 0.0 ? uintBitsToFloat(0x7F800000u) : inversesqrt(abs(x)); }\n" },
     { "log_parts(", "vec4 log_parts(float x) { x = abs(x); if (x == 0.0) return vec4(uintBitsToFloat(0xFF800000u), 1.0, uintBitsToFloat(0xFF800000u), 1.0); float l = log2(x), e = floor(l); return vec4(e, x / exp2(e), l, 1.0); }\n" },
     { "away(", "float away(float x) { return abs(x) < 1e-37 ? (x < 0.0 ? -1e-37 : 1e-37) : x; }\n" },
+    // 1 / x. Roots and divisions of 0 are kept finite here (root(0) is 3.16e18), on the chip they are infinite, and 1 over them is exactly 0: a game's letters ask for "not 0" after RSQ and RCP of a distance of 0
+    { "over(", "float over(float x) { return abs(x) > 3e18 ? 0.0 : 1.0 / (abs(x) < 1e-37 ? (x < 0.0 ? -1e-37 : 1e-37) : x); }\n" },
     { "root(", "float root(float x) { return inversesqrt(max(x, 1e-37)); }\n" },
     { "normal(", "vec4 normal(vec3 v) { return vec4(v * inversesqrt(max(dot(v, v), 1e-37)), 0.0); }\n" },
     { "logarithm(", "float logarithm(float x) { return x > 0.0 ? max(log2(x), -1e37) : -1e37; }\n" },
