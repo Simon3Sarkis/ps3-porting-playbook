@@ -36,7 +36,7 @@ def run(what, things, want, odd=(), pointers=(), note=False, sizes=None):
     expect = [(k, at[i], 0x10000 + at[i]) for k, i in want]; strange = [(u['file'], u['va']) for u in j.get('unknown', [])]; exp_odd = [(at[i], 0x10000 + at[i]) for i in odd]
     say(got == expect and files, f"{what}: {', '.join(k for k, _ in want) or 'no program'}" + ('' if got == expect else f'   but {got}'))
     say(strange == exp_odd and ('unknown' in j) == bool(odd) and all(f'file {x:08X}, address {y:08X}' in text for x, y in exp_odd), f'   {len(odd) or "nothing"} unknown, with the place' + ('' if strange == exp_odd else f'   but {strange}'))
-    for i, size in (sizes or {}).items(): p = next((p for p in j['programs'] if p['file'] == at[i]), None); say(p and p['size'] == size, f'   the size of number {i} is {size:X}' + ('' if p and p['size'] == size else f"   but {p and p['size']:X}"))
+    for i, size in (sizes or {}).items(): p = next((p for p in j['programs'] if p['file'] == at[i]), None); say(p and p['size'] == size, f'   the size of number {i} is {size:X}' + ('' if p and p['size'] == size else f"   but {p['size'] if p else 0:X}"))
     return j, at
 whole = lambda b: len(b) + (-len(b) % 128)
 E, J, M = elf(), job(), module(1)
@@ -48,16 +48,23 @@ run('three, only one behind the ELF file', [M, E, module(2, 90), module(3)], [('
 raw = sign(4) + W(0x9D0, 0xE40, 0, 0x40, *[0x40200000] * 30, RETURN); half = sign(6) + W(lqa(3, 0x1C0), stqa(4, 0x1D0), RETURN)
 run('raw images of another kind', [raw, M, half], [('policy', 1)], odd=[0, 2], pointers=[0, 1, 2])
 run('jobs of another kind', [job(b'14'), J, job(magic=1), job(info=False), E], [('job', 1), ('elf', 4)], odd=[0, 2, 3])
-# jobs of an early SDK, without a header: by their first words, or by a pointer with the length behind it (program() puts the next pointer or 12345678 there, so the length is written afterwards)
-early = lambda n, start=True, empty=0: sign(n) + W(*([0x4400A850, 0x32000080] * 2 if start else [0x24FF4081, 0x1CF40081, 0x1C0C0081, 0x3203F680]), *[0x40200000] * 23, RETURN) + bytes(empty)
-run('early jobs by their first words', [E, early(3), M, early(4)], [('elf', 0), ('job', 1), ('policy', 2), ('job', 3)], pointers=[2], sizes={1: 0x80, 3: 0x80})
-run('one that begins otherwise, without a length', [early(3, False), M], [('policy', 1)], odd=[0], pointers=[0, 1])
-def lengths(what, size, want):
-    d, at = program([early(3, False, 0x380), M], [0]); k = d.index(W(0x10000 + at[0], 0x12345678)); d = d[:k + 4] + W(size) + d[k + 8:]
+# jobs of an early SDK, without a header: by their first words; a pointer with the length behind it gives the size only (program() puts the next pointer or 12345678 there, so the length is written afterwards)
+NEXT = [0x4400A850, 0x32000080] * 2; OVER = [*NEXT[:3], 0x32000B80, *[0xA5A5A5A5] * 22]; PLAIN = [0x24FF4081, 0x1CF40081, 0x1C0C0081, 0x32000080]      # a branch to the next instruction, one over a filling, and an image that is no job, though its fourth word is such a branch
+early = lambda n, start=NEXT, empty=0: sign(n) + W(*start, *[0x40200000] * (27 - len(start)), RETURN) + bytes(empty)
+run('early jobs by their first words, both forms', [E, early(3), M, early(4), early(5, OVER)], [('elf', 0), ('job', 1), ('policy', 2), ('job', 3), ('job', 4)], pointers=[2], sizes={1: 0x80, 3: 0x80, 4: 0x80})
+run('one that begins otherwise, without a length', [early(3, PLAIN), M], [('policy', 1)], odd=[0], pointers=[0, 1])
+to = lambda word: [*NEXT[:3], word]; br = lambda words: 0x32000000 | (words & 0xFFFF) << 7
+run('the last branch goes to the last word', [early(3, to(br(24)))], [('job', 0)])
+run('it leaves the image, goes back, stays, or is another instruction', [early(3, to(br(25))), early(4, to(br(-1))), early(5, to(br(0))), early(6, to(0x33000080)), early(7, [0x4400A850, 0x32000100, *NEXT[2:]])], [], odd=[0, 1, 2, 3, 4])
+run('   nor back, in an image of more than local store', [early(3, to(br(-1))) + bytes([7]) * 0x50000], [], odd=[0])
+def lengths(what, size, want, start=NEXT, told=0):
+    d, at = program([early(3, start, 0x380), M], [0]); k = d.index(W(0x10000 + at[0], 0x12345678)); d = d[:k + 4] + W(size) + d[k + 8:]
     with tempfile.TemporaryDirectory() as T:
-        (Path(T) / 'x.elf').write_bytes(d); subprocess.run([sys.executable, '-I', '-B', str(TOOL), str(Path(T) / 'x.elf'), str(Path(T) / 'o')], capture_output=True); j = json.loads((Path(T) / 'o/index.json').read_text())
-        say([(p['size'], p['header'][1]) for p in j['programs'] if p['kind'] == 'job'] == want and ('unknown' in j) == (not want), what)
-lengths('an early job by its length, empty memory at its end', 0x400, [(0x400, 0x80)]); lengths('   not with a length that is too long', 0x500, []); lengths('   nor with one that is far too short', 0x100, []); lengths('   nor with an odd one', 0x3F8, [])
+        (Path(T) / 'x.elf').write_bytes(d); text = subprocess.run([sys.executable, '-I', '-B', str(TOOL), str(Path(T) / 'x.elf'), str(Path(T) / 'o')], capture_output=True, text=True).stdout; j = json.loads((Path(T) / 'o/index.json').read_text())
+        say([(p['size'], p['header'][1]) for p in j['programs'] if p['kind'] == 'job'] == want and [u.get('length') for u in j.get('unknown', [])] == ([] if want else [told]) and ('with the length' in text) == bool(told) and (not told or f'with the length {told:X} behind it' in text), what)
+lengths('an early job by its length, empty memory at its end', 0x400, [(0x400, 0x80)]); lengths('   the other form too', 0x400, [(0x400, 0x80)], OVER)
+for size, how in (0x500, 'too long'), (0x100, 'far too short'), (0x3F8, 'odd'): lengths(f'   a length that is {how} is none: up to the last word that is not zero', size, [(0x80, 0x80)])
+lengths('a pointer with a length makes no job: unknown, and the length is told', 0x400, [], PLAIN, 0x400); lengths('   one that is too long is not told', 0x500, [], PLAIN)
 run('an ELF file that is not whole', [J, elf(cut=True)], [('job', 0)], odd=[1])
 j, at = run('a return in the open', [E, bytes(64) + W(RETURN) + bytes(60), J], [('elf', 0), ('job', 2)]); say([(g['first'], g['count']) for g in j['returns_outside']] == [(at[1] + 64, 1)], '   listed with its place, and none out of the PPU code')
 # modules: a header with the entry, the end and the place in local store

@@ -71,14 +71,16 @@ def module(o, end):
     if not size: size = min(room, stop) if stop > 48 else room; size = max(48, len(d[o:o + size].rstrip(b'\0')) + 15 & ~15)
     if at % 16 or entry % 4 or not at <= entry < at + size or at + size > 0x40000: return None      # no place or entry that makes sense: listed as unknown
     return dict(kind='module', file=o, va=va(o), size=size, entry=entry, loads=[dict(at=at, file=0, bytes=size, memory=size, code=True)])
-# A job of an early SDK (seen in a program for system software 1.93): raw, linked for no place, begins at its first byte like the later ones, but without their header. Known by one of two things: the four words behind the
-# signature (two times xori $80,$80,2 and a branch to the next instruction), or a word in the data that points to it with its length behind, in bytes and a multiple of 16, as a job's descriptor wants it. The length includes empty
-# memory at the end. Without a pointer it goes up to the last word that is not zero. Code and data are not told apart: header[1], up to where there may be code, is the last word that is not zero
+# A job of an early SDK (seen in a program for system software 1.93): raw, linked for no place, begins at its first byte like the later ones, but without their header. Known by the four words behind the signature:
+# xori $80,$80,2; a branch to the next instruction; the same xori; and a branch forward, to the next instruction too or over what stands before the job's beginning, a filling of A5A5A5A5
+# or functions (both forms stand in one program). A pointer with a length behind it is not enough: plug-ins and other images that are linked for a fixed place (3000, 4000) are named in the same way, and as jobs they would be
+# translated for the wrong place. It only gives the size, in bytes and a multiple of 16, with the empty memory at the end. Without it the job goes up to the last word that is not zero. Code and data are not told apart: header[1], up to where there may be code, is the last word that is not zero
+def length(o, end): return next((s for a in address.get(va(o), []) if a + 8 <= len(d) for s in [W(a + 4)] if 0 <= end - o - s < 0x100 and s % 16 == 0 and s >= 48), 0)
 def old_job(o, end):
-    if o % 128: return None
-    room = end - o; size = next((s for a in address.get(va(o), []) if a + 8 <= len(d) for s in [W(a + 4)] if 0 <= room - s < 0x100 and s % 16 == 0 and s >= 48), 0); used = len(d[o:end].rstrip(b'\0')) + 3 & ~3
-    if not size and (o + 32 > end or [W(o + 16 + 4 * k) for k in range(4)] != [0x4400A850, 0x32000080] * 2): return None
-    size = size or used + 15 & ~15; return dict(kind='job', file=o, va=va(o), size=size, header=[size, min(used, size)] + [0] * 7, info=[0] * 8)
+    if o % 128 or o + 32 > end or [W(o + 16 + 4 * k) for k in range(3)] != [0x4400A850, 0x32000080, 0x4400A850]: return None
+    used = len(d[o:end].rstrip(b'\0')) + 3 & ~3; size = length(o, end) or used + 15 & ~15; b = W(o + 28); far = b >> 7 & 0xFFFF
+    if b >> 23 != 0x64 or not 0 < far < 0x8000 or 28 + 4 * far >= size: return None      # br: its distance counts in words from itself, 8000 and more go back
+    return dict(kind='job', file=o, va=va(o), size=size, header=[size, min(used, size)] + [0] * 7, info=[0] * 8)
 modules = []; second = []
 for k, o in enumerate(signed):
     if modules and o < modules[-1]['file'] + modules[-1]['size']: second.append((o, modules[-1])); continue      # nothing points to it: a part of the module
@@ -86,7 +88,7 @@ for k, o in enumerate(signed):
     e = until(o, signed[k + 1:k + 2]); reads = {(W(a) >> 7 & 0xFFFF) * 4 for a in range(o + 16, e - 3, 4) if W(a) >> 23 == 0x61}      # lqa: what it loads from fixed places
     if o % 128 == 0 and ({0x1C0, 0x1D0} <= reads or W(o + 16) >> 23 == 0x61 and [W(o + 20), W(o + 24), W(o + 28)] == [0x1C080082, 0x40800005, 0x24000082]): modules.append(dict(kind='policy', file=o, va=va(o), size=until(o, [x for x in signed[k + 1:] if va(x) in address or module(x, until(x, [])) or old_job(x, until(x, []))]) - o)); continue
     if m := old_job(o, e): modules.append(m); continue
-    odd(o, e - o, 'a raw image with a signature', signature=d[o:o + 16].hex(), then=[W(o + 16 + 4 * k) for k in range(4)], pointers=address.get(va(o), [])[:4])
+    odd(o, e - o, 'a raw image with a signature', signature=d[o:o + 16].hex(), then=[W(o + 16 + 4 * k) for k in range(4)], pointers=address.get(va(o), [])[:4], length=length(o, e))
 progs += modules; progs.sort(key=lambda p: p['file'])
 for a, b in list(zip(progs, progs[1:])):
     if a['file'] + a['size'] > b['file']: odd(b['file'], b['size'], f"a program ({b['kind']}) that begins inside another one, at {a['file']:X}"); progs.remove(b)
@@ -108,4 +110,4 @@ for p in progs:
 for o, p in second: print(f"{p['image']}: at +{o - p['file']:X} stands a second signature; no pointer leads there, so it was taken as a part of this module")
 if unknown:
     print(f'UNKNOWN: {len(unknown)} things that look like SPU programs and are NOT translated:'); place = lambda x: '-' if x is None else f'{x:08X}'
-    for u in unknown: print(f"  file {u['file']:08X}, address {place(u['va'])}, up to {u['size']:X} bytes: {u['what']}" + (f", then {' '.join(f'{x:08X}' for x in u['then'])}, " + ('pointers at ' + ' '.join(place(va(x)) for x in u['pointers']) if u['pointers'] else 'no pointer in the data') if 'then' in u else ''))
+    for u in unknown: print(f"  file {u['file']:08X}, address {place(u['va'])}, up to {u['size']:X} bytes: {u['what']}" + (f", then {' '.join(f'{x:08X}' for x in u['then'])}, " + ('pointers at ' + ' '.join(place(va(x)) for x in u['pointers']) if u['pointers'] else 'no pointer in the data') + (f", with the length {u['length']:X} behind it" if u['length'] else '') if 'then' in u else ''))

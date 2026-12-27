@@ -1,7 +1,7 @@
 # What changed in the kit
 
 ## 27 December 2026: SPURS jobs of an early SDK
-- **`tools/scan/spu_programs.py`** finds jobs without a JOBCRT header (seen in a program for system software 1.93). They are known by the four words behind the signature, or by a word in the data that points to them with their length behind it. They were listed as UNKNOWN before and not translated.
+- **`tools/scan/spu_programs.py`** finds jobs without a JOBCRT header (seen in a program for system software 1.93). They are known by the four words behind the signature, in both forms seen there: the fourth is a branch to the next instruction, or further on inside the image. They were listed as UNKNOWN before and not translated. A word in the data that points to one with a length behind it gives the size, but makes no job of an image that begins otherwise: images linked for a fixed place are named in the same way. Those stay under UNKNOWN, now with the length that was found. Test: `tests/scan/spu_programs_test.py`.
 
 ## 26 December 2026, late evening: buttons, triggers and menus, found by the person the port is for's hands
 - **`pc::key_name` knows the buttons of a controller.** The page "Controller buttons" asks it for the name of what was pressed; it had names for keys only, so every button was "none was pressed". For every game whose menu passes `pc::key_name` on. Test: `menu_book_test`, with the real table. A game's `capture(false)` should call `pads_let_go()`, or the button that was the answer works in the menu too.
