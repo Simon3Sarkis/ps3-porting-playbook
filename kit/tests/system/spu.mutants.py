@@ -50,4 +50,5 @@
     ('spu_threads', 'all == &movable ? all_code(q, w.code.data(), bias) : same(q, w.code.data(), bias)', 'same(q, w.code.data(), bias)', 'spucopied'),
     ('spu_threads', 'if (!entered) return false; spu_load', 'spu_load', 'spucopied'),
     ('spu_threads', 'if (i->second == ~0u) continue;', 'if (i->second == ~0u) break;', 'spucopied'),
+    ('spu_threads', 'if (readable(images[i].begin, images[i].size)) movable.push_back(', 'movable.push_back(', 'spucopied'),
 ]
