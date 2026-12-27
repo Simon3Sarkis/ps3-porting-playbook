@@ -69,7 +69,7 @@ static void allocate(State& s, u32 k) {
 // Exponents come as differences, three in seven bits, each for 1, 2 or 4 coefficients (7.1.3)
 static bool exponents(u32 first, u32 groups, u32 repeat, u8* out, auto&& get) { s32 x = (s32)first; for (u32 g = 0; g < groups; g++) { u32 v = get(); if (v >= 125) return false; const u32 d[3] = { v / 25, v / 5 % 5, v % 5 }; for (u32 k : d) { x += (s32)k - 2; if (x < 0 || x > 24) return false; for (u32 i = 0; i < repeat; i++) *out++ = (u8)x; } } return true; }
 
-// The channel modes (5.8.2.3): how many full channels there are, and where each belongs. A single one in the back is put into the left one here, decode() shares it out. Mode 0, two languages at once, is not known
+// The channel modes (5.8.2.3): how many full channels there are, and where each belongs. A single one in the back stands here as the left one, block() gives it to the right one too. Mode 0, two languages at once, is not known
 static const u8 kFull[8] = { 0, 1, 2, 3, 3, 4, 4, 5 }; static const u8 kPlace[8][FULL] = { {}, { Ac3::CENTRE }, { Ac3::LEFT, Ac3::RIGHT }, { Ac3::LEFT, Ac3::CENTRE, Ac3::RIGHT }, { Ac3::LEFT, Ac3::RIGHT, Ac3::LEFT_BACK }, { Ac3::LEFT, Ac3::CENTRE, Ac3::RIGHT, Ac3::LEFT_BACK },
     { Ac3::LEFT, Ac3::RIGHT, Ac3::LEFT_BACK, Ac3::RIGHT_BACK }, { Ac3::LEFT, Ac3::CENTRE, Ac3::RIGHT, Ac3::LEFT_BACK, Ac3::RIGHT_BACK } };
 void Ac3::block(Bits& b, u32 k, State& s) {
@@ -78,14 +78,14 @@ void Ac3::block(Bits& b, u32 k, State& s) {
     bool fresh[SETS]{};                                               // a new allocation is needed
     if (b.get(1)) {
         if ((s.coupling = b.get(1))) {
-            for (u32 c = 0; c < full; c++) s.coupled[c] = b.get(1); s.turned = info.acmod == 2 && b.get(1); memset(s.phase, 0, sizeof s.phase); u32 from = b.get(4), to = b.get(4) + 3; if (from >= to) { b.bad = true; return; } s.first = from; s.last = to; s.bands = 0; s.begin[CPL] = 37 + 12 * from; s.end[CPL] = 37 + 12 * to;
+            for (u32 c = 0; c < full; c++) s.coupled[c] = b.get(1); s.turned = info.acmod == 2 && b.get(1); u32 from = b.get(4), to = b.get(4) + 3; if (from >= to) { b.bad = true; return; } s.first = from; s.last = to; s.bands = 0; s.begin[CPL] = 37 + 12 * from; s.end[CPL] = 37 + 12 * to;
             s.size[s.bands++] = 12; for (u32 i = from + 1; i < to; i++) if (b.get(1)) s.size[s.bands - 1] += 12; else s.size[s.bands++] = 12;
         } else { for (bool& x : s.coupled) x = false; }
         for (bool& x : fresh) x = true;
     } else if (!k) { b.bad = true; return; }
     use.coupled += s.coupling;
     bool shares = false; if (s.coupling) for (u32 c = 0; c < full; c++) if (s.coupled[c] && b.get(1)) { shares = true; u32 master = 3 * b.get(2); for (u32 i = 0; i < s.bands; i++) { u32 e = b.get(4), x = b.get(4); s.share[c][i] = std::ldexp(e == 15 ? (float)x / 16 : (float)(x + 16) / 32, 3 - (int)(e + master)); } }   // 7.4.3, with the factor 8 of 7.4.2
-    if (s.turned && shares) for (u32 i = 0; i < s.bands; i++) s.phase[i] = b.get(1);      // the right channel's shared part upside down
+    if (s.turned && shares) for (u32 i = 0; i < s.bands; i++) s.phase[i] = b.get(1);      // the right channel's shared part upside down. Like the shares, the signs stay when the strategy comes again without new ones
     // two channels may be sent as their half sum and half difference, in up to four bands (7.5)
     const u32 sums = !s.coupling || s.first > 2 ? 4 : s.first ? 3 : 2; if (info.acmod == 2) { if (b.get(1)) { for (u32 i = 0; i < sums; i++) s.summed[i] = b.get(1); } else if (!k) { b.bad = true; return; } }
     // exponents
@@ -128,10 +128,14 @@ void Ac3::block(Bits& b, u32 k, State& s) {
     auto random = [&] { noise = noise * 1664525 + 1013904223; return (float)(s32)noise * (0.70710678f / 2147483648.0f) * dither; };
     for (u32 c = 0; c < full; c++) {
         if (dithered[c]) for (u32 n = 0; n < s.end[c]; n++) if (!s.bap[c][n]) x[c][n] = random() * kScale[s.exponent[c][n]];
-        if (s.coupled[c]) for (u32 i = 0, n = s.begin[CPL]; i < s.bands; i++) for (u32 e = n + s.size[i]; n < e; n++) x[c][n] = (c == 1 && s.phase[i] ? -1 : 1) * s.share[c][i] * (s.bap[CPL][n] || !dithered[c] ? x[CPL][n] : random() * kScale[s.exponent[CPL][n]]);
+        if (s.coupled[c]) for (u32 i = 0, n = s.begin[CPL]; i < s.bands; i++) for (u32 e = n + s.size[i]; n < e; n++) x[c][n] = (c == 1 && s.turned && s.phase[i] ? -1 : 1) * s.share[c][i] * (s.bap[CPL][n] || !dithered[c] ? x[CPL][n] : random() * kScale[s.exponent[CPL][n]]);
     }
     if (info.acmod == 2) { static const u32 from[5] = { 13, 25, 37, 61, 253 }; const u32 end = std::min(s.end[0], s.end[1]); for (u32 i = 0; i < sums; i++) if (s.summed[i]) { use.summed++; for (u32 n = from[i]; n < std::min(end, from[i + 1]); n++) { const float l = x[0][n], r = x[1][n]; x[0][n] = l + r; x[1][n] = l - r; } } }
-    for (u32 c = 0; c < full + info.lfe; c++) { const u32 i = c == full ? (u32)LOW : c, to = c == full ? (u32)LFE : kPlace[info.acmod][c]; for (u32 n = 0; n < 253; n++) x[i][n] *= s.dynrng; transform(to, x[i], c != full && two[c], pcm[to] + k * BLOCK); }
+    // one channel in the back: the same strength on two speakers. Each of the two has its own fading half, which may still be that of a frame with both
+    const bool one_back = info.acmod == 4 || info.acmod == 5; bool sent[CHANNELS]{}; auto play = [&](u32 to, const float* from, bool shorts) { sent[to] = true; transform(to, from, shorts, pcm[to] + k * BLOCK); };
+    for (u32 c = 0; c < full + info.lfe; c++) { const u32 i = c == full ? (u32)LOW : c, to = c == full ? (u32)LFE : kPlace[info.acmod][c]; const bool shorts = c != full && two[c], both = one_back && to == LEFT_BACK; for (u32 n = 0; n < 253; n++) x[i][n] *= s.dynrng; if (both) for (float& v : x[i]) v *= 0.70710678f; play(to, x[i], shorts); if (both) play(RIGHT_BACK, x[i], shorts); }
+    // a channel that this frame does not have fades out once. Its last half stayed until a later frame had the channel again, and was heard there
+    if (!k) { static const float none[256]{}; for (u32 c = 0; c < CHANNELS; c++) if (!sent[c]) play(c, none, false); }
 }
 
 // ---- back to samples (7.9.4)
@@ -172,7 +176,6 @@ Ac3::Result Ac3::decode(const u8* p, u32 size) {
     if (b.get(1)) b.get(14); if (b.get(1)) b.get(14); if (b.get(1)) { u32 n = b.get(6) + 1; b.at += n * 8; }
     State s; memset(&s, 0, sizeof s); memset(pcm, 0, sizeof pcm); s.end[LOW] = 7; for (u32 k = 0; k < SAMPLES / BLOCK; k++) { block(b, k, s); if (b.bad) return silence(DAMAGED); }
     float gain = info.dialnorm ? std::pow(10.0f, (float)((int)info.dialnorm - 31) / 20) : 1.0f; if (gain != 1) for (auto& c : pcm) for (float& x : c) x *= gain;   // dialogue level (7.6), 0 is reserved and means 31
-    if (info.acmod == 4 || info.acmod == 5) for (u32 i = 0; i < SAMPLES; i++) pcm[RIGHT_BACK][i] = pcm[LEFT_BACK][i] *= 0.70710678f;      // one channel in the back: the same strength on two speakers
     use.frames++; return GOOD;
 }
 // Not made smaller by 1 / (1 + c + s), which would keep every sum below 1 (7.8.2): the samples are floats and the game turns them down itself. Measured on two recordings of a PS3: films are 0.55 to 0.65 times as loud as the game after

@@ -24,8 +24,7 @@ Both games were brought together: everything of the first game's version 1.0.0 a
 ## Runtime
 | File | What of TM is in it | Who |
 |---|---|---|
-| `runtime/src/ac3.cpp` | knows only what TM's films use (48 kHz, 5.1): stops with a clear text | 8 |
-| `runtime/src/ac3.h` | comment about it | 8 |
+| `runtime/src/ac3.cpp` | 48 kHz only, no mode 1+1, no changes to the bit allocation (7.2.2.6), because TM's films have none of it: stops with a clear text | 8 |
 | `runtime/src/audio_decode.cpp` | accepts AC-3 only, because TM's films have nothing else; the text says "the game's movies" | 8 |
 | `runtime/src/button_pictures.cpp` | places, hashes and words of TM's menu film and texts; takes in the game's `button_texts.h` if there is one. Only TM's `game.cpp` calls `buttons_file` | 9 |
 | `runtime/src/button_pictures.h` | the button schemes of TM | 9 |
@@ -176,8 +175,6 @@ Written by `tests/clean.py --write`. A file may hold these words so many times, 
 - `launcher/tests/stage_test.cpp`: `Twisted`
 - `launcher/tests/window_test.py`: `Twisted`
 - `runtime/parts/photo/photo.cpp`: `1.06`, `VEHICLE` x2, `vehicle` x2
-- `runtime/src/ac3.cpp`: `the game's movies`
-- `runtime/src/ac3.h`: `the game's movies`
 - `runtime/src/audio.cpp`: `958DFC`, `95A174`
 - `runtime/src/audio_decode.cpp`: `the game's movies`
 - `runtime/src/button_pictures.cpp`: `0x35A5B0`, `IN_CAR` x3, `globals.psarc` x2

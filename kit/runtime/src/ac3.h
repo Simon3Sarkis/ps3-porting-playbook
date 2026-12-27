@@ -1,4 +1,4 @@
-// AC-3 (Dolby Digital) decoder, written from ATSC A/52. Knows 48 kHz, one to five channels with or without LFE, bit stream version 8 or lower.
+// AC-3 (Dolby Digital) decoder, written from ATSC A/52. Knows 48 kHz, one to five channels with or without LFE (not 1+1, two languages at once), bit stream version 8 or lower.
 #pragma once
 #include <tmx/ppu.h>
 
