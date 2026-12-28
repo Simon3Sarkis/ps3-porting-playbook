@@ -32,12 +32,13 @@ struct Pipe {
     PipeKey key; VertexPart* vs; FragmentPart* fs; std::atomic<VkPipeline> now{ VK_NULL_HANDLE }; VkPipeline linked = VK_NULL_HANDLE;                  // now: what a draw binds. linked: put together from general parts
     enum : u32 { NOTHING, MAKING, THERE, IMPOSSIBLE }; std::atomic<u32> exact{ NOTHING }; bool asked = false;
 };
-struct PipeStats { std::atomic<u64> prepared, linked, swapped, late, translated, learned, saved, bytes; std::atomic<u64> linking; double ready_after; };        // linked: draws' new pipelines out of general parts, late: made while a draw waited, translated: programs that a draw had to translate; linking: ticks
+struct PipeStats { std::atomic<u64> prepared, linked, swapped, late, translated, learned, saved, bytes, opened, taken; std::atomic<u64> linking; double ready_after; };        // linked: draws' new pipelines out of general parts, late: made while a draw waited, translated: programs that a draw had to translate; opened: different programs that the game gave to program_opened, taken: those of them that nobody knew; linking: ticks
 extern PipeStats pipe_stats;
 
 void pipes_start();                                                   // after device_start: reads what is kept, starts the threads
 void pipes_stop();                                                    // before device_stop
 void pipes_halt();                                                    // any thread, at once: nothing new is begun from now on, the program is about to end. What is being made is finished, a draw whose pipeline is not there is left out. pipes_stop waits for the threads
+void program_opened(const u8* head);                                  // any thread of the game, at any time: it opens a program with Cg's head (cellGcmCgbRead or what the game has instead), head: where that lies. For games whose files the search cannot read. Everything the program needs is then made in the background, and it is kept for the next start
 void pipes_flip();                                                    // now and then something is written to the disk, by a thread
 VertexPart* vertex_part(const State&, u64 key); FragmentPart* fragment_part(const State&, std::span<const TextureKind, kTextures>, u64 key);           // never null; module.bad: cannot be used
 Pipe* pipe_of(const PipeKey&, const State&, std::span<const TextureKind, kTextures>, VertexPart*, FragmentPart*);                                         // never null; now is null when it is impossible

@@ -1,6 +1,6 @@
 """Every test of the renderer: python ../kit/tests/gpu/run.py [TEST ...]            builds (8 jobs at most) and runs them side by side, under a minute when nothing has to be built
 python ../kit/tests/gpu/run.py --mutate [decode|surfaces|shaders|rsx] [FIRST LAST]    plants the mistakes of *.mutants.py one at a time in a copy; the tests have to notice every one
-Tests: decode mirror surfaces holes window present refuse steps edges keys check rsx shader replay lost gone bare. Needs MSYS2's libshaderc and validation layer; no window is ever shown. A test needs no game files except keys, check, replay, shader and decode's frames (build/capture)."""
+Tests: decode mirror surfaces holes window present refuse steps edges keys check rsx shader replay lost gone bare opened. Needs MSYS2's libshaderc and validation layer; no window is ever shown. A test needs no game files except keys, check, replay, shader and decode's frames (build/capture)."""
 import ast, os, re, shutil, struct, subprocess, sys, time, zlib
 MAY_HANG = os.environ.get('TMX_MAY_HANG') == '1'   # planted mistakes that run on the real card have reset it (22 December 2026): surfaces, shaders, speed and shader --mutations only if a frozen PC does not matter
 from concurrent.futures import ThreadPoolExecutor
@@ -13,6 +13,7 @@ GAME = ['game_file', 'game_text', 'upscale', 'moves']                           
 PROGRAMS = {  # its own files, files of the runtime. window_test and keys take surfaces.cpp and shaders.cpp in with #include
     'decode': (['decode_test'], ['decode', 'state']), 'surfaces': (['surfaces_test', 'decode_stub'], [*GAME, 'surfaces', 'shaders', 'direct', 'shelf', 'mirror', 'relay', 'vk', 'state']), 'window': (['window_test'], [*GAME, 'decode', 'direct', 'shelf', 'mirror', 'relay', 'vk', 'state', 'shaders']),
     'refuse': (['refuse_test'], [*GAME, 'decode', 'direct', 'shelf', 'mirror', 'relay', 'vk', 'state', 'shaders']), 'present': (['present_test'], [*GAME, 'decode', 'direct', 'shelf', 'mirror', 'relay', 'vk', 'state', 'shaders']), 'speed': (['speed_test'], ['decode', 'shaders', 'state']), 'lost': (['lost_test'], []), 'gone': (['gone_test'], [*GAME, 'decode', 'direct', 'shelf', 'mirror', 'relay', 'vk', 'state', 'shaders']), 'direct': (['direct_test'], [*GAME, 'rsx', 'pipes', 'programs', 'surfaces', 'direct', 'shelf', 'mirror', 'relay', 'shaders', 'decode', 'vk', 'state']), 'edges': (['edges_test'], [*GAME, 'rsx', 'pipes', 'programs', 'surfaces', 'direct', 'shelf', 'mirror', 'relay', 'shaders', 'decode', 'vk', 'state']), 'holes': (['holes_test'], [*GAME, 'rsx', 'pipes', 'programs', 'surfaces', 'direct', 'shelf', 'mirror', 'relay', 'shaders', 'decode', 'vk', 'state']),
+    'opened': (['opened_test'], [*GAME, 'rsx', 'pipes', 'programs', 'surfaces', 'direct', 'shelf', 'mirror', 'relay', 'shaders', 'decode', 'vk', 'state']),
     'steps': (['steps'], ['shaders', 'vk', 'state']), 'mirror': (['mirror_test'], ['mirror']), 'relay': (['relay_test'], ['relay', 'vk']), 'bare': (['bare_test'], ['shaders', 'programs', 'state']), 'keys': (['keys'], ['state']), 'check': (['check'], ['shaders', 'state']), 'rsx': (['rsx_test', 'without_effects'], ['rsx', 'pipes', 'programs', 'shelf', 'mirror', 'vk', 'state', 'upscale', 'moves']),
     'shader': (['shader_test', 'reference'], ['shaders', 'vk', 'state']), 'replay': (['replay'], [*GAME, 'rsx', 'pipes', 'programs', 'surfaces', 'direct', 'shelf', 'mirror', 'relay', 'shaders', 'decode', 'vk', 'state'])}
 TAKES_IN = {'window_test': 'surfaces', 'present_test': 'surfaces', 'refuse_test': 'surfaces', 'gone_test': 'surfaces', 'keys': 'shaders'}
@@ -64,13 +65,19 @@ def png(name):                                                        # what the
     r = zlib.decompress(z); k = w * 3 + 1; same = b''.join(r[y * k + 1:(y + 1) * k] for y in range(h)) == open(f'{name}.raw', 'rb').read(); return not same, f'{w}x{h} ' + ('right' if same else 'other pixels')
 def fixed(exe, scale, name): r = run(exe, ['fixed', scale], {'TEST_PNG': str(name).replace('\\', '/')}); return r if r[0] else (lambda p: (p[0], r[1].strip() + ', png ' + p[1]))(png(name))
 
+def opened():                                                         # a first start with an empty store, a second one, the step; and a start that draws nothing
+    d = O / 'opened_store'; shutil.rmtree(d, ignore_errors=True); r = []
+    for k in ('first', 'again', 'step', 'undrawn'):
+        s = d / ('undrawn' if k == 'undrawn' else 'played'); s.mkdir(parents=True, exist_ok=True); r.append(run(O / 'opened.exe', [s, k]))
+        if r[-1][0]: return r[-1][0], '\n'.join([k, *(l for l in r[-1][1].split('\n') if l.startswith(('WRONG', '    STOPPED'))), r[-1][1][-200:]])
+    return 0, ', '.join(f'{k}: {t.count("right ")} right' for k, (_, t) in zip(('first', 'again', 'step', 'undrawn'), r))
 def jobs(names):
     x = lambda n, *a, **k: (n, ' '.join(map(str, a)), lambda: run(O / f'{n}.exe', a, k)); s = Path(CAP); shaders = f'{CAP}/shaders'
     frames = sorted(s.glob('frame*.tmxf')); all_ = {
         'shader': [x('shader', '.', '--all'), *([x('shader', '.', '--mutations')] if MAY_HANG else []), x('shader', '.', '--all', '--seed', 3), x('shader', '.', '--general')],
         'replay': [('replay', f'frame {n} scale {z}', lambda n=n, z=z: replay(n, z)) for n in FRAMES for z in ((1, 2) if n in (1300, 2200) else (1,))],
         'surfaces': [x('surfaces', 'random', seed, 1200, scale) for seed, scale in ((201, 1), (211, 1.5), (221, 2), (231, 3), (203, 1), (222, 2), (251, '2.6875x2'), (252, '4x2'), (253, '1.3x1.1'), (254, '3x2.2222223'))] + [x('surfaces', 'random', seed, 2500, 1, RESIZE='1') for seed in (261, 262, 263)] + [x('surfaces', 'random', seed, n, scale, TMX_MIRROR='1', **e) for seed, n, scale, e in ((202, 1200, 1, {}), (206, 1200, 1, {}), (210, 1200, 1.5, {}), (211, 1200, 1.5, {}), (222, 1200, 2, {}), (231, 1200, 3, {}), (254, 1200, '3x2.2222223', {}), (263, 2500, 1, dict(RESIZE='1')), (270, 2500, 1, dict(RESIZE='1')))] + [('surfaces', f'fixed {z}', lambda z=z: fixed(O / 'surfaces.exe', z, O / f'png{z}')) for z in (1, 1.5, 2)] + [x('surfaces', 'unwatched', 1)] + [x('surfaces', 'scene', z) for z in (0.25, 0.5, 0.75, 1)] + [x('surfaces', 'sync'), x('surfaces', 'random', 241, 1200, 1, TMX_DEPTH32='1')],
-        'holes': [x('holes')], 'edges': [x('edges'), x('edges', 2)], 'mirror': [x('mirror', i) for i in (1, 2, 3)], 'relay': [x('relay')], 'bare': [x('bare')], 'speed': [x('speed', shaders)], 'direct': [x('direct')], 'lost': [x('lost')], 'gone': [x('gone', n) for n in range(1, 9)],
+        'holes': [x('holes')], 'opened': [('opened', 'four starts', opened)], 'edges': [x('edges'), x('edges', 2)], 'mirror': [x('mirror', i) for i in (1, 2, 3)], 'relay': [x('relay')], 'bare': [x('bare')], 'speed': [x('speed', shaders)], 'direct': [x('direct')], 'lost': [x('lost')], 'gone': [x('gone', n) for n in range(1, 9)],
         'window': [x('window', 1), x('window', 2)], 'present': [x('present')], 'refuse': [x('refuse')], 'steps': [x('steps')], 'keys': [x('keys', shaders, O / 'keys_store')], 'check': [x('check', shaders, O / 'glsl', *frames)], 'rsx': [x('rsx')],
         'decode': [x('decode', 'hand')] + [x('decode', k, i, c) for i in (1, 2) for k, c in (('random', 2000), ('fuzz', 1500))] + [x('decode', 'frame', f) for f in frames]}
     return [j for n in all_ if n in names for j in all_[n]]

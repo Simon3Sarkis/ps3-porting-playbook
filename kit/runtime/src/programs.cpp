@@ -64,11 +64,13 @@ bool read_archive(const std::string& file, const std::function<bool(const std::s
 }
 
 // ---- programs
+// Byte 11 of the head is flags (what else the compiler wrote behind the text), not a kind of program: 3 is common, other games have others. The text begins behind the head whatever it is
 static bool program_at(const u8* p, size_t bytes, size_t& whole, Program* to) {          // whole: how many bytes would be needed, 0 = no program starts here
-    whole = 0; if (memcmp(p, "CGB", 4) || big(p + 4, 4) || p[10] > 1 || p[11] != 3) return false; u32 n = (u32)big(p + 8, 2); if (!n || n & 15 || (p[10] ? n > 1024 * 16 : n > 512 * 16)) return false; whole = 32 + (size_t)n; if (bytes < whole) return false;
+    whole = 0; if (memcmp(p, "CGB", 4) || big(p + 4, 4) || p[10] > 1 || p[11] > 7) return false; u32 n = (u32)big(p + 8, 2); if (!n || n & 15 || (p[10] ? n > 1024 * 16 : n > 512 * 16)) return false; whole = 32 + (size_t)n; if (bytes < whole) return false;
     const u8* t = p + 32; if (!p[10]) { for (u32 i = 0; i < n; i += 16) if ((t[i + 15] & 1) != (i + 16 == n)) return whole = 0, false; }                     // only the last instruction ends the program
     if (to) { to->fragment = p[10]; memcpy(to->head, p, 32); to->text.assign(t, t + n); } return true;
 }
+bool program_from(const u8* head, Program& to) { size_t whole; return program_at(head, 32 + 1024 * 16, whole, &to); }
 void programs_in(const u8* d, size_t bytes, std::vector<Program>& to) { Program x; size_t whole; for (const u8 *p = d, *end = d + bytes; end - p >= 32; p++) { p = (const u8*)memchr(p, 'C', (size_t)(end - p)); if (!p || end - p < 32) return; if (program_at(p, (size_t)(end - p), whole, &x)) { to.push_back(x); p += whole - 1; } } }
 std::vector<std::string> archives_below(const std::vector<std::string>& folders) {
     std::vector<std::string> r; auto look = [&](auto& self, const std::string& folder) -> void { WIN32_FIND_DATAW d; HANDLE h = FindFirstFileW(wide(folder + "/*").c_str(), &d); if (h == INVALID_HANDLE_VALUE) return; do { std::string n = narrow(d.cFileName); if (n == "." || n == "..") continue; std::string all = folder + "/" + n; if (d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) self(self, all); else if (n.size() > 6 && !_stricmp(n.c_str() + n.size() - 6, ".psarc")) r.push_back(all); } while (FindNextFileW(h, &d)); FindClose(h); };

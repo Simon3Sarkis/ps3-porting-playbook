@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools')); import where; K = where.enter(); SRC = where.sources(K); T = Path(os.environ.get('TMX_TESTS', K / 'tests/gpu')); HERE = Path(__file__).resolve().parent; O = Path(os.environ.get('TMX_TEST_OUT', 'build/tests/prepare')).resolve()
-GAME = ' game_file game_text upscale'                                          # what stands in game.txt; surfaces.cpp asks for the title
+GAME = ' game_file game_text upscale moves mirror relay'                                    # what stands in game.txt; surfaces.cpp asks for the title
 CL = where.CLANG_CL; MSYS = str(where.SHADER_TOOLS); CAP = Path('build/capture')
 ENV = dict(os.environ, TMX_SHADERC=MSYS + '/libshaderc_shared.dll', TMX_GPU='RTX', __GL_SHADER_DISK_CACHE_PATH=str(O / 'driver'))      # never the driver's own store
 FLAGS = '-nologo -std:c++20 -O2 -EHsc -arch:AVX2 -clang:-ffp-contract=off -clang:-frounding-math -D_CRT_SECURE_NO_WARNINGS -w'.split() + [f'-I{K}/runtime/include', f'-I{K}/third_party', '-Ibuild/made']
@@ -53,7 +53,7 @@ def programs(d):                                                      # those in
     r = []; at = d.find(b'CGB\0')
     while at >= 0:
         n = int.from_bytes(d[at + 8:at + 10], 'big')
-        if d[at + 4:at + 8] == bytes(4) and d[at + 10:at + 11] in (b'\0', b'\1') and d[at + 11:at + 12] == b'\3' and n and n % 16 == 0 and at + 32 + n <= len(d): r.append((d[at + 10], d[at:at + 32], d[at + 32:at + 32 + n]))
+        if d[at + 4:at + 8] == bytes(4) and d[at + 10:at + 11] in (b'\0', b'\1') and d[at + 11] < 8 and n and n % 16 == 0 and at + 32 + n <= len(d): r.append((d[at + 10], d[at:at + 32], d[at + 32:at + 32 + n]))
         at = d.find(b'CGB\0', at + 4)
     return r
 def fnv(b):
@@ -64,7 +64,7 @@ def cgb(kind, n, seed):
     x = random.Random(seed); t = bytearray(x.randbytes(n))
     if kind == 0:
         for i in range(15, n, 16): t[i] = t[i] & 0xFE | (i + 1 == n)
-    return b'CGB\0' + bytes(4) + struct.pack('>HBB', n, kind, 3) + x.randbytes(20) + bytes(t)
+    return b'CGB\0' + bytes(4) + struct.pack('>HBB', n, kind, seed % 8) + x.randbytes(20) + bytes(t)
 # ---- the tests
 def t_unpack(out):
     x = random.Random(5); f = open(out / 'pieces.bin', 'wb')
@@ -153,7 +153,7 @@ def go(names, out, quiet=False):
 MISTAKES = [
     ('pipes.cpp', '0x1FECu, 0x1FF4u, 0x220u', '0x1FECu, 0x220u', 'clean step'), ('pipes.cpp', '0x142Cu, 0x368u,', '0x142Cu,', 'clean'), ('prepare.cpp', 'bool kept = !ok || gpu::pipes_ready();', 'bool kept = true;', 'step'), ('prepare.cpp', 'if (!gpu::store_works())', 'if (false)', 'step'), ('pipes.cpp', 'std::chrono::milliseconds(700)', 'std::chrono::milliseconds(60000)', 'step'), ('pipes.cpp', 'return store_has("pipelines") && ', 'return ', 'list step'), ('prepare.cpp', 'SetConsoleCtrlHandler(stop_it, TRUE);', '', 'step'),  # file, there once, instead, the tests that should notice (in this order). Not here: the bits of 0xB40.. in modes, because what a program reads of a missing third part is undefined on the PS3 too
     ('programs.cpp', "bool last = false; !last;", "bool last = true; last; last = false", 'unpack'), ('programs.cpp', 'b.take(d < 2 ? 0 : (u32)d / 2 - 1)', 'b.take(d < 6 ? 0 : (u32)d / 2 - 1)', 'unpack'), ('programs.cpp', 'return sum == (y << 16 | x);', 'return true;', 'unpack'), ('programs.cpp', 'if (back >= n) {', 'if (back + 3 >= n) {', 'unpack'),
-    ('programs.cpp', 'whole && d.size() - at < kMost) break;', 'false) break;', 'archives'), ('programs.cpp', 'if (packed != full) {', 'if (packed != full || in[0] == 0x78) {', 'archives'), ('programs.cpp', '    return all || bad(what);' if False else 'return all || bad(what);', 'return true;', 'archives'), ('programs.cpp', '!_stricmp(n.c_str() + n.size() - 4, ".ngp")', '!strcmp(n.c_str() + n.size() - 4, ".ngp")', 'archives'), ('programs.cpp', 'p[10] > 1 || p[11] != 3', 'p[10] != 1 || p[11] != 3', 'archives programs'),
+    ('programs.cpp', 'whole && d.size() - at < kMost) break;', 'false) break;', 'archives'), ('programs.cpp', 'if (packed != full) {', 'if (packed != full || in[0] == 0x78) {', 'archives'), ('programs.cpp', '    return all || bad(what);' if False else 'return all || bad(what);', 'return true;', 'archives'), ('programs.cpp', '!_stricmp(n.c_str() + n.size() - 4, ".ngp")', '!strcmp(n.c_str() + n.size() - 4, ".ngp")', 'archives'), ('programs.cpp', 'p[10] > 1 || p[11] > 7', 'p[10] != 1 || p[11] > 7', 'archives programs'), ('programs.cpp', 'p[11] > 7', 'p[11] != 3', 'archives'),
     ('pipes.cpp', 'r.kind[u] = (u8)(0x80 | ', 'r.kind[u] = (u8)(', 'learn'), ('pipes.cpp', 'set(0x1FF4, r.outputs);', '', 'learn list'), ('pipes.cpp', 'r.curve = curve_of(s);', '', 'learn'), ('pipes.cpp', '| (f >> 16 ? 0x100 : 0)', '| 0x100', 'learn'), ('pipes.cpp', '(c >> 4 & 1) << (a + 12)', '0', 'states'), ('pipes.cpp', 'set(0x142C, r.two_sided);', '', 'states'), ('pipes.cpp', 'set(0x8CC, r.fog);', '', 'states'), ('pipes.cpp', 'attributes >> i & 1) { u32 f', 'attributes >> i & 1 && i < 12) { u32 f', 'states'), ('pipes.cpp', 'set(0x304, r.alpha != 0);', '', 'learn list'),
     ('pipes.cpp', 'p->exact == Pipe::NOTHING) {', 'false) {', 'learn'), ('pipes.cpp', 'learned.push_back(r); pipe_stats', 'pipe_stats', 'learn'), ('pipes.cpp', 'set_clamp(b, p.key.clamp);', 'set_clamp(b, !p.key.clamp);', 'general'), ('pipes.cpp', 'set_polygon(b, (VkPolygonMode)p.key.polygon);', 'set_polygon(b, VK_POLYGON_MODE_LINE);', 'general'), ('pipes.cpp', 'k.topology = k.polygon = k.clamp = 0; auto', 'k.topology = k.polygon = k.clamp = 0; k.mask[0] = 15; k.blend[0] = 0; auto', 'general'),
     ('pipes.cpp', 'if (!clears) look();', '', 'list'), ('shaders.cpp', 'f.alpha_function = s(0x304) ? s(0x308) & 7 : 7;', 'f.alpha_function = 7;', 'general'), ('shaders.cpp', 'f.modes = stores_curve(s);', 'f.modes = 0;', 'general'), ('shaders.cpp', 'std::max(0, general_kind(k[i])) << 2', '0', 'general'), ('shaders.cpp', 'v.outputs_on = s(0x1FF4);', 'v.outputs_on = 0;', 'general'),
