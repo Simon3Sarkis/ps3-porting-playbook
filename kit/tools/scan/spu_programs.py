@@ -41,7 +41,7 @@ inside = lambda o: any(p['file'] <= o < p['file'] + p['size'] for p in progs)
 for m in re.finditer(rb'JOBCRT Ver(\d+)', d):
     o = m.start() - 0x30; i = d.find(b'%SPURS JOB INFO%', o); following = d.find(b'JOBCRT Ver', m.end())
     while following >= 0 and not d[following + 10:following + 11].isdigit(): following = d.find(b'JOBCRT Ver', following + 1)      # the bare words are a text of the header's owner
-    why = f'a job with the header {m[0].decode()}, only Ver13 is known' if m[1] != b'13' else 'a job whose header looks different' if o < 0 or W(o + 0x20) != 0xA5A5A5A5 else 'a job without an info block' if i < 0 or 0 <= following < i else ''
+    why = f'a job with the header {m[0].decode()}, only Ver13 and Ver14 are known' if m[1] not in (b'13', b'14') else 'a job whose header looks different' if o < 0 or W(o + 0x20) != 0xA5A5A5A5 else 'a job without an info block' if i < 0 or 0 <= following < i else ''
     if why: odd(max(o, 0), 0x60, why); continue
     progs.append(dict(kind='job', file=o, va=va(o), size=i + 0x20 - o, header=[W(o + 0x3C + 4 * k) for k in range(9)], info=[W(i + 16 + 4 * k) for k in range(8)]))
 # ---- raw images with a signature. A policy module works with what the SPURS kernel keeps at 1C0 and 1D0: all of Sony's own do, and no job does

@@ -36,7 +36,7 @@ def run(what, things, want, odd=(), pointers=(), note=False, sizes=None):
     expect = [(k, at[i], 0x10000 + at[i]) for k, i in want]; strange = [(u['file'], u['va']) for u in j.get('unknown', [])]; exp_odd = [(at[i], 0x10000 + at[i]) for i in odd]
     say(got == expect and files, f"{what}: {', '.join(k for k, _ in want) or 'no program'}" + ('' if got == expect else f'   but {got}'))
     say(strange == exp_odd and ('unknown' in j) == bool(odd) and all(f'file {x:08X}, address {y:08X}' in text for x, y in exp_odd), f'   {len(odd) or "nothing"} unknown, with the place' + ('' if strange == exp_odd else f'   but {strange}'))
-    for i, size in (sizes or {}).items(): p = next((p for p in j['programs'] if p['file'] == at[i]), None); say(p and p['size'] == size, f'   the size of number {i} is {size:X}' + ('' if p and p['size'] == size else f"   but {p and p['size']:X}"))
+    for i, size in (sizes or {}).items(): p = next((p for p in j['programs'] if p['file'] == at[i]), None); say(p and p['size'] == size, f'   the size of number {i} is {size:X}' + ('' if p and p['size'] == size else f"   but {p['size']:X}" if p else '   but it was not found'))
     return j, at
 whole = lambda b: len(b) + (-len(b) % 128)
 E, J, M = elf(), job(), module(1)
@@ -47,7 +47,8 @@ run('one without a pointer, a signature inside', [E, M, sign(8) + W(0, 0, 0, 0)]
 run('three, only one behind the ELF file', [M, E, module(2, 90), module(3)], [('policy', 0), ('elf', 1), ('policy', 2), ('policy', 3)], pointers=[0, 2, 3], sizes={0: whole(M), 2: whole(module(2, 90))})
 raw = sign(4) + W(0x9D0, 0xE40, 0, 0x40, *[0x40200000] * 30, RETURN); half = sign(6) + W(lqa(3, 0x1C0), stqa(4, 0x1D0), RETURN)
 run('raw images of another kind', [raw, M, half], [('policy', 1)], odd=[0, 2], pointers=[0, 1, 2])
-run('jobs of another kind', [job(b'14'), J, job(magic=1), job(info=False), E], [('job', 1), ('elf', 4)], odd=[0, 2, 3])
+run('jobs of both known headers', [J, job(b'14')], [('job', 0), ('job', 1)], sizes={1: len(J)})
+run('jobs of another kind', [job(b'15'), J, job(magic=1), job(info=False), E], [('job', 1), ('elf', 4)], odd=[0, 2, 3])
 run('an ELF file that is not whole', [J, elf(cut=True)], [('job', 0)], odd=[1])
 j, at = run('a return in the open', [E, bytes(64) + W(RETURN) + bytes(60), J], [('elf', 0), ('job', 2)]); say([(g['first'], g['count']) for g in j['returns_outside']] == [(at[1] + 64, 1)], '   listed with its place, and none out of the PPU code')
 # modules: a header with the entry, the end and the place in local store

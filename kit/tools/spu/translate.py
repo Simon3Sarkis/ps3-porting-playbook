@@ -773,7 +773,7 @@ class Quick:
         for r in list(regs(s.f.live[t])):
             x = s.get(r); e = s.want[t].get(r)
             if e is not None and x[3] is None and not facts.known(x) and (A is None or r in A and A[r][3] is not None): s.look(a, r, e, s.who[t][r])
-            elif t in s.free and r in A and x[3] is not None and x[3] > A[r][3]: s.look(a, r, A[r][3], s.who[t][r])   # the way in there is fixed
+            elif t in s.free and r in A and (x[3] is None or x[3] > A[r][3]): s.look(a, r, A[r][3], s.who[t][r])   # the way in there is fixed. None: a constant with infinity or NaN in it, the look sends it to the plain version
             if x[4] == 1 and A is not None and (r not in A or A[r][4] != 1): s.cv(r)
     def block(s, b):
         f = s.f; p = s.p; s.o = []; s.st = {r: x for r, x in s.assume[b].items()}; s.pend = {}; s.open = False; s.held = {}; s.est = {}; s.leave = []; s.lazy = set(s.lazy_in[b]); s.soft = set(s.soft_in[b]); bl = f.start[b]
