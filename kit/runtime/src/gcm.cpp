@@ -92,7 +92,7 @@ enum { UNUSED, USED, GIVEN_BACK, NEVER }; static std::atomic<int> card{ UNUSED }
 bool card_unused() { int x = UNUSED; return card.compare_exchange_strong(x, NEVER) || x == NEVER; }      // true: and it stays so
 static void quiet() { if (card_unused() || card == GIVEN_BACK || GetCurrentThreadId() == card_thread) return; over = true; gpu::pipes_halt(); MSG quit; for (int i = 0; i < 500 && card != GIVEN_BACK; i++) { if (PeekMessageW(&quit, nullptr, WM_QUIT, WM_QUIT, PM_NOREMOVE | PM_QS_POSTMESSAGE)) return; Sleep(10); } if (card != GIVEN_BACK) log("the graphics card is still busy after 5 seconds"); }
 static void close_when_asked() {                                      // before the first picture there is nothing the game would have to end
-    if (!drawing || !(over || gpu::window_closed() || (gpu::window_asked() && !gpu::window_drawn() && !saves_running()))) return; bool others = over; pads_quiet(true); gpu::pipes_halt(); gpu::chip_stop(); gpu::device_stop(); drawing = false; card = GIVEN_BACK; if (others) for (;;) Sleep(1000); finish(0, "the window was closed");
+    if (!drawing || !(over || gpu::window_closed() || (gpu::window_asked() && !gpu::window_drawn() && !saves_running()))) return; bool others = over; pads_quiet(true); gpu::pipes_halt(); gpu::chip_stop(); gpu::device_stop(true); drawing = false; card = GIVEN_BACK; if (others) for (;;) Sleep(1000); finish(0, "the window was closed");
 }
 template <class F> static void wait_a_little(u32 round, u32 at, F ready) { if (round < 1000) rest_until(g + at, 50, ready); else sleep_roughly(100); }   // for a word of guest memory; after 0.05 s without news the thread really sleeps
 static void answer_reports();

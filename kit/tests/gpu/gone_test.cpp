@@ -1,6 +1,6 @@
 // How surfaces.cpp behaves when the card is lost, without a card: every function of Vulkan that is called here is a fake, all others are null.
 // The driver tells a loss in three ways: an error of the call, a timeline with the highest number there is (as a success), a wait that ends well for that reason. Each case in a process of its own, because a loss is told once:
-//   gone_test CASE        1 to 8
+//   gone_test CASE        1 to 8; 9: the end of the program, where the emptied device is left alone (a driver crashed while it destroyed it)
 #include "surfaces.cpp"
 #include <cstdarg>
 #include <string>
@@ -14,6 +14,7 @@ static VkResult VKAPI_PTR f_send(VkQueue, uint32_t, const VkSubmitInfo2*, VkFenc
 static VkResult VKAPI_PTR f_end(VkCommandBuffer) { return VK_SUCCESS; } static VkResult VKAPI_PTR f_begin(VkCommandBuffer, const VkCommandBufferBeginInfo*) { return VK_SUCCESS; } static VkResult VKAPI_PTR f_empty(VkDevice, VkCommandPool, VkCommandPoolResetFlags) { emptied++; return VK_SUCCESS; }
 static void VKAPI_PTR f_free(VkDevice, VkBuffer, const VkAllocationCallbacks*) { freed++; } static void VKAPI_PTR f_dispatch(VkCommandBuffer, uint32_t, uint32_t, uint32_t) {}
 static void work() { vkCmdDispatch(cb(), 1, 1, 1); Dead d{}; d.buffer = (VkBuffer)(uintptr_t)(next + 100); later(d); }      // a command and something that may go when it is done
+static u32 idled, unpooled, destroyed; static bool in_order = true; static void VKAPI_PTR f_destroy(VkDevice, const VkAllocationCallbacks*) { destroyed++; } static VkResult VKAPI_PTR f_idle(VkDevice) { idled++; return VK_SUCCESS; } static void VKAPI_PTR f_unpool(VkDevice, VkCommandPool, const VkAllocationCallbacks*) { unpooled++; in_order &= idled && !destroyed; } static u64 VKAPI_PTR f_nothing() { return 0; }
 template <class F> static bool stops(F f) { try { f(); } catch (Stopped&) { return true; } return false; }
 int main(int n, char** a) {
     vkGetSemaphoreCounterValue = f_value; vkWaitSemaphores = f_wait; vkQueueSubmit2 = f_send; vkEndCommandBuffer = f_end; vkBeginCommandBuffer = f_begin; vkResetCommandPool = f_empty; vkDestroyBuffer = f_free; vkCmdDispatch = f_dispatch; vkGetPhysicalDeviceMemoryProperties2 = [](VkPhysicalDevice, VkPhysicalDeviceMemoryProperties2* q) { q->memoryProperties = {}; };
@@ -30,7 +31,13 @@ int main(int n, char** a) {
     case 7: waited = VK_TIMEOUT; card = 3; need("no answer", stops([] { wait_done(4); })); need("a wait that takes too long is no loss", stopped == "the graphics chip did not finish its work in 10 s" && has("the card has finished submission 3,") && has("at work on submissions 4 to 4; 5 never reached it") && !has("the timeline says")); break;
     case 8: {                                                         // all sixteen lists of commands are in use, the next one has to be waited for and will never be done: it must not be emptied
         while (next < 17) { submit(); work(); } u32 before = emptied; after_wait = kGone; need("a list of commands comes round", stops([] { for (int i = 0; i < 3; i++) { submit(); work(); } })); nothing_freed(); lost_word(); need("it is not emptied while the card may still read it", emptied - before <= 2); break; }
-    default: need("a case from 1 to 8", false);
+    case 9: {
+#define X(n) if (!n) n = (PFN_##n)f_nothing;
+        TMX_VK_DEVICE(X)
+#undef X
+        vkDestroyDevice = f_destroy; vkDeviceWaitIdle = f_idle; vkDestroyCommandPool = f_unpool; const u32 pools_ = (u32)std::size(slots); device_stop(true); need("the end: the card is idle first, then everything is given back", idled && in_order && unpooled == pools_ && freed == 5 && dead.empty()); need("the end: the device is left to Windows", !destroyed);
+        idled = unpooled = 0; slots[0].pool = (VkCommandPool)1; device_stop(); need("a stop with a new start behind it: the device goes too", idled && in_order && unpooled == pools_ && destroyed == 1 && !device.device); break; }
+    default: need("a case from 1 to 9", false);
     }
     printf("case %d: %s\n", which, wrong ? "wrong" : "right"); if (wrong) printf("%s\n%s", stopped.c_str(), said.c_str()); fflush(stdout); TerminateProcess(GetCurrentProcess(), wrong); return wrong;
 }

@@ -135,7 +135,7 @@ struct Device {
 };
 extern Device device;
 bool device_start(const Settings&);                                   // also opens the window (its own thread) unless settings.window is false. false: no usable Vulkan, already logged
-void device_stop();
+void device_stop(bool for_good = false);                              // for_good: the program ends right after, so the emptied device is left to Windows (surfaces.cpp says why)
 VkCommandBuffer commands();                                           // the buffer being recorded, outside vkCmdBeginRendering unless between render_begin and render_end
 u64 submit();                                                         // sends what is recorded; returns its number on the timeline
 void wait_done(u64 number); u64 last_done(); bool done_within(u64 number, u32 ms);      // done_within: from any thread

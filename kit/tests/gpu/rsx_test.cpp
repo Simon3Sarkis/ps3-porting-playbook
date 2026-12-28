@@ -42,7 +42,7 @@ static u32 count(const char* start) { u32 n = 0; for (auto& c : calls) n += c.rf
 
 namespace tmx::rt::gpu {
 Device device; void (*before_render_end)();
-bool device_start(const Settings&) { device.device = handle<VkDevice>(1); return true; } void device_stop() {}
+bool device_start(const Settings&) { device.device = handle<VkDevice>(1); return true; } void device_stop(bool) {}
 VkCommandBuffer commands() { return handle<VkCommandBuffer>(77); }
 void render_end() { if (now.in_pass) { if (before_render_end) before_render_end(); CHECK(now.query < 0); now.in_pass = false; calls.push_back("render_end"); } }
 u64 submit() { render_end(); calls.push_back("submit"); new_buffer(); if (!slow_gpu) done = number; return number++; }

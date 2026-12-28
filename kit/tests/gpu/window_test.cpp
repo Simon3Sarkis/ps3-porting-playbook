@@ -42,7 +42,7 @@ static SIZE inside(HWND h) { RECT r; GetClientRect(h, &r); return { r.right, r.b
 int main(int argc, char** argv) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);      // as launcher.manifest says it for the program: without it Windows tells this thread smaller sizes as soon as the main screen is not at 100 %
     _putenv("TMX_HIDDEN_WINDOW=1"); SetEnvironmentVariableA("TMX_HIDDEN_WINDOW", "1"); tmx::rt::gpu::memory = &mem; for (u32 y = 0; y < 720; y++) for (u32 x = 0; x < 1280; x++) ((u32*)(mem.base[0] + kAt))[y * 1280 + x] = _byteswap_ulong(0xFF0000FFu | x * 255 / 1279 << 16 | y * 255 / 719 << 8);
-    for (int start = 0; start < 3; start++) {
+    for (int start = 0; start < 3; start++) {                         // each start ends with the full device_stop, because another one follows. Intel's driver (Arc B390) can crash in it once pictures were shown, see end_test
         Settings s; s.window = true; s.check = true; s.vsync = start == 1; s.scale = argc > 1 ? (float)atof(argv[1]) : 1; s.window_width = 800 + 100 * (u32)start; s.window_height = 500; s.fullscreen = start == 2; if (!device_start(s)) { printf("no device\n"); return 2; } tmx::rt::gpu::memory = &mem; HWND h = window(); CHECK(h && IsWindow(h) && !IsWindowVisible(h), "the window"); CHECK(GetWindowThreadProcessId(h, nullptr) != GetCurrentThreadId(), "not on its own thread"); CHECK(AreDpiAwarenessContextsEqual(GetWindowDpiAwarenessContext(h), DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2), "DPI");
         SIZE c = inside(h); UINT dpi = GetDpiForWindow(h); if (start < 2) CHECK(c.cx == MulDiv((int)s.window_width, (int)dpi, 96) && c.cy == MulDiv(500, (int)dpi, 96), "inside %ldx%ld at %u dpi", c.cx, c.cy, dpi);
         if (!start) letterbox(), covers();
