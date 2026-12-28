@@ -53,5 +53,16 @@ int main(int, char**) {
     { u32 a = 0xE000000; target(LOCAL, a); clear(0xFF666666); write_back(LOCAL, 0, ~0u); m(0x8C4, 50 << 16 | 300); clear(0xFF888888); m(0x8C4, H << 16); flip(); for (u32 x = 0; x < 1000; x++) put(LOCAL, a, x, 2, 0xFF000000 | x); cpu_will_change(LOCAL, a + 2 * P, 64); for (u32 x = 0; x < 16; x++) put(LOCAL, a, x, 2, 0xFF777777); changed_by_cpu(LOCAL, a + 2 * P, 64); flip(); copy_to_main(LOCAL, a, RESULT); label(); report("9 the CPU and we write into one page", compare(LOCAL, a, RESULT, 0, 100), W * 100); }
     // 10. As 3, but beside it: columns the chip did not draw on
     { u32 a = 0x8800000; target(MAIN, a); clear(0xFF101010); label(); m(0x8C0, 100 << 16); clear(0xFF00FFFF); for (u32 y = 0; y < H; y++) for (u32 x = 400; x < 500; x++) put(MAIN, a, x, y, 0xABCD0000 | x); label(); u32 n = 0; for (u32 y = 0; y < H; y++) for (u32 x = 400; x < 500; x++) n += at(MAIN, a, x, y) != (0xABCD0000 | x); report("10 an SPU writes columns the chip did not draw on", n, H * 100); m(0x8C0, W << 16); }
+    // 11. Depth in floats (0x3B0): the console's bytes, 8 bits of exponent, 16 of mantissa and the stencil, come and go as they are, also beyond 1
+    if (!device.free_depth) printf("11 is left out: this card keeps depth between 0 and 1\n"); else {
+        const u32 z = 0x8000000; auto bits = [](u32 x, u32 y) { u32 v = x * 2654435761u ^ y * 40503u; return (1 + (v >> 24) % 254) << 24 | (v & 0xFFFFFF); }; m(0x3B0, 0x101000); target(LOCAL, A); m(0x32C, 0xFF); m(0x1D8C, 0x8F00005A); m(0x1D94, 3); copy_to_main(LOCAL, z, RESULT); label();
+        u32 n = 0; for (u32 y = 0; y < H; y++) for (u32 x = 0; x < W; x++) n += at(MAIN, RESULT, x, y) != 0x8F00005A; report("11 depth in floats is cleared to 65536", n, W * H); flip();
+        for (u32 y = 0; y < H; y++) for (u32 x = 0; x < W; x++) put(LOCAL, z, x, y, bits(x, y)); flip(); target(LOCAL, A); m(0x8C0, 100 << 16 | 50); m(0x8C4, 60 << 16 | 40); m(0x1D94, 3); m(0x8C0, W << 16); m(0x8C4, H << 16);
+        // 11c. a texture of that format (91) is the picture on the card itself: nothing goes over memory for it
+        { TextureInfo t{}; t.space = LOCAL; t.offset = z; t.width = W; t.height = H; t.depth = t.levels = t.faces = 1; t.pitch = P; t.bytes = P * H; t.linear = true; t.chip_format = 0x91; t.format = VK_FORMAT_D32_SFLOAT; t.type = VK_IMAGE_TYPE_2D; t.view = VK_IMAGE_VIEW_TYPE_2D; target(LOCAL, B); clear(0xFF00FF00); render_end();
+          const u64 before = statistics.uploads + statistics.forced_stores; VkDescriptorImageInfo o; const bool got = bind_texture(s, 0, false, t, o); report("11c depth in floats is read as a texture", !got || statistics.uploads + statistics.forced_stores != before ? W * H : 0, W * H); }
+        copy_to_main(LOCAL, z, RESULT); write_back(LOCAL, 0, ~0u); label();
+        n = 0; for (u32 y = 0; y < H; y++) for (u32 x = 0; x < W; x++) { const u32 v = x >= 50 && x < 150 && y >= 40 && y < 100 ? 0x8F00005A : bits(x, y); n += at(MAIN, RESULT, x, y) != v || at(LOCAL, z, x, y) != v; } report("11b the CPU loads depth in floats and the chip clears a part", n, W * H); m(0x3B0, 0);
+    }
     printf("%d holes, %u validation messages\n", failed, validation_messages); if (validation_messages) failed++; chip_stop(); device_stop(); return failed;
 }

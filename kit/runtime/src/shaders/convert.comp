@@ -14,7 +14,7 @@ layout(push_constant) uniform P {
     uint in_row, out_row;        // bytes from row to row
     uint keep, set;              // and, or: bits the format does not have (in the output's order)
     uint a_at, o_at;             // where each side begins in its buffer, in words
-    uint real;                   // depth is a 32-bit float (this GPU has no 24-bit depth)
+    uint real;                   // depth is a 32-bit float (this GPU has no 24-bit depth); 2: the console keeps floats too, 8 bits of exponent and 16 of mantissa
 };
 const uint ONE = 11520;          // kOne in surfaces.cpp
 uint from(uint v, uint o, uint i, uint k) { uint t = v + o; if (grid == 1) t = (2 * t + 1) * ONE / (2 * k); else if (grid == 2) t = (2 * t + 1) * k / (2 * ONE); return t - i; }
@@ -35,7 +35,7 @@ void main() {
     uint iy = from(y, out_y, in_y, ky), n = mode == 2 ? 1 : mode == 0 ? bytes : 4, r = 0;
     if (n >= 4) {
         uint parts = n / 4, x = w / parts; if (x >= width) return; uint ix = from(x, out_x, in_x, kx), v = a[a_at + iy * (in_row / 4) + ix * parts + w % parts];
-        if (mode == 1) { v = turn(v) >> 8; r = real != 0 ? floatBitsToUint(to_real(v)) : v; }
+        if (mode == 1) { v = turn(v) >> 8; r = real == 2 ? v << 7 : real != 0 ? floatBitsToUint(to_real(v)) : v; }
         else { if (swap >= 2) v = halves(v); if (swap == 4) v = across(v); r = v & keep | set; }
     } else for (uint i = 0, m = 4 / n; i < m; i++) {
         uint x = w * m + i; if (x >= width) break; uint ix = from(x, out_x, in_x, kx), v;

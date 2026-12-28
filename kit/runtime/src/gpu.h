@@ -131,9 +131,11 @@ struct Settings { bool window = true, vsync = true, check = false; float scale =
 struct Device {
     VkInstance instance; VkPhysicalDevice physical; VkDevice device; VkQueue queue; u32 family; VkPhysicalDeviceProperties properties; Settings settings;
     VkDescriptorSetLayout layout; VkPipelineLayout pipeline_layout; VkPipelineCache cache;     // the layout described above
+    bool free_depth;                                                 // depth may lie beyond 0 to 1 (VK_EXT_depth_range_unrestricted)
     bool libraries, dynamic_raster;                                   // the driver puts pipelines together from parts quickly; polygon mode and depth clamp can be set in the command buffer
 };
 extern Device device;
+inline bool depth_floats(const State& s) { return s(0x3B0) >> 12 & 1 && (s(0x208) >> 5 & 7) == 2 && device.free_depth; }      // the chip keeps depth as numbers with 8 bits of exponent and 16 of mantissa, from 0 to what the viewport says, often 65536
 bool device_start(const Settings&);                                   // also opens the window (its own thread) unless settings.window is false. false: no usable Vulkan, already logged
 void device_stop();
 VkCommandBuffer commands();                                           // the buffer being recorded, outside vkCmdBeginRendering unless between render_begin and render_end
