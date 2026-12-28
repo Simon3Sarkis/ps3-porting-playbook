@@ -31,3 +31,6 @@ Every one of these got past our automatic tests and was found by a person playin
 | The field of view leaves the weapon behind | the picture is wider, and that is all the test asks |
 | Stereo for everybody although the game mixes 5.1 or 7.1 itself | the test has no loudspeakers |
 | First settings that don't suit built-in graphics | the maker's PC is a strong one |
+| A short button press does nothing above the console's frame rate | the test measured the speed of the game, or held the button |
+| The frame rate stops rising when it is changed step by step in the menu | the test starts with the rate already set |
+| A few pictures a second in a fight, after waits were made to sleep | the test for the load only ran into the start of a level |
