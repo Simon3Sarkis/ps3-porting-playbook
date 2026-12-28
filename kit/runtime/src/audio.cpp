@@ -99,6 +99,7 @@ constexpr u64 kLeast = 2000;                                          // ... and
 static DWORD WINAPI clock_main(void*) {
     SetThreadDescription(GetCurrentThread(), L"sound clock"); DWORD task = 0; AvSetMmThreadCharacteristicsW(L"Pro Audio", &task); u64 begin = micros(), last = 0;
     for (u64 n = 1;; n++) {
+        if (sound_stands) { while (sound_stands) sleep_micros(3000); begin = last = micros(); n = 1; }      // the photo mode: the console's sound clock stands, nothing is asked of the game and nothing of its sound is lost
         static const u64 slow = [] { const char* e = getenv("TMX_SOUND_SLOW"); return e ? (u64)atoi(e) : 0ull; }();      // tests: the clock is slower by so many percent
         u64 due = begin + n * 16000 * (100 + slow) / 300, wait = std::max(due, last + kLeast), now = micros(); if (now < wait) { sleep_micros(wait - now); now = micros(); }   // behind schedule: catch up gently
         if (now > due + 100000) { begin = now; n = 0; due = now; Guard g_; report_.late++; }   // the PC slept or stood still: go on from here
@@ -209,11 +210,13 @@ void sound_set(bool on) {                                             // [sound]
     late_test = GetEnvironmentVariableA("TMX_HIDDEN_WINDOW", nullptr, 0) != 0; if (late_test) loud = 0; if (HANDLE t = CreateThread(nullptr, 0, output_main, nullptr, 0, nullptr)) CloseHandle(t);       // a test in a hidden window is never heard
 }
 static bool wanted() { char b[8]; return !(GetEnvironmentVariableA("TMX_SOUND", b, sizeof b) == 1 && *b == '0'); }
+// TMX_SOUND_CHANNELS=2|6|8 (tests): as if this PC had so many speakers, whatever the device has
+static u32 channels_asked() { static const u32 n = [] { const char* e = getenv("TMX_SOUND_CHANNELS"); int x = e ? atoi(e) : 0; if (const char* s = getenv("TMX_SPEAKERS"); !x && s) x = !strcmp(s, "stereo") ? 2 : !strcmp(s, "5.1") ? 6 : !strcmp(s, "7.1") ? 8 : 0;      /* the player's setting [sound] speakers */ return x == 2 || x == 6 || x == 8 ? (u32)x : 0u; }(); return n; }
 #ifndef _WIN32
-u32 sound_channels() { static const u32 count = [] { u32 n = wanted() ? device_channels() : 0; return n >= 8 ? 8u : n >= 6 ? 6u : 2u; }(); return count; }
+u32 sound_channels() { if (const u32 n = channels_asked()) return n; static const u32 count = [] { u32 n = wanted() ? device_channels() : 0; return n >= 8 ? 8u : n >= 6 ? 6u : 2u; }(); return count; }
 #else
 u32 sound_channels() {
-    static const u32 count = [] { u32 n = 0; if (!wanted()) return 2u; HANDLE t = CreateThread(nullptr, 0, [](void* p) -> DWORD { if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return 0; { Com<IMMDeviceEnumerator> all; Com<IAudioClient> client; WAVEFORMATEXTENSIBLE f; if (sound_devices_made_up) all.p = sound_devices_made_up(); else CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator), (void**)&all); if (open_device(all, client, f)) *(u32*)p = f.Format.nChannels; } CoUninitialize(); return 0; }, &n, 0, nullptr);
+    if (const u32 n = channels_asked()) return n; static const u32 count = [] { u32 n = 0; if (!wanted()) return 2u; HANDLE t = CreateThread(nullptr, 0, [](void* p) -> DWORD { if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return 0; { Com<IMMDeviceEnumerator> all; Com<IAudioClient> client; WAVEFORMATEXTENSIBLE f; if (sound_devices_made_up) all.p = sound_devices_made_up(); else CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator), (void**)&all); if (open_device(all, client, f)) *(u32*)p = f.Format.nChannels; } CoUninitialize(); return 0; }, &n, 0, nullptr);
         if (t) { WaitForSingleObject(t, INFINITE); CloseHandle(t); } return n >= 8 ? 8u : n >= 6 ? 6u : 2u; }(); return count;   // on a thread of its own, because the caller's use of COM is not ours to set
 }
 #endif

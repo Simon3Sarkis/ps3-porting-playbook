@@ -5,8 +5,10 @@
 #pragma once
 #include <cstdint>
 #include <string>
+#include <vector>
 namespace tmx::channel {
-struct Setup { std::string console, version, game; void (*say)(const char* line) = nullptr; };      // console: "ps3", "x360" ..; game: its name in the launcher's catalogue, empty = not known; say: for the log, on any thread
+struct Name { uint32_t number; std::string title, detail; int points; };      // one of the console's own trophies. points: 5, 10, 25 or 50
+struct Setup { std::string console, version, game; void (*say)(const char* line) = nullptr; std::vector<Name> names = {}; };      // console: "ps3", "x360" ..; game: its name in the launcher's catalogue, empty = not known; say: for the log, on any thread; names: what can be earned, told after each hello, so the launcher and its website know the list from the player's own copy
 bool start(const Setup&);                                             // once, at the start of the game. false: the launcher has not started it
 void trophy(uint32_t number, bool earlier);                           // the player has it. earlier: had it before this start (kept, but not Ranked). Each number counts once; after a break all of them are told again, and the launcher keeps each once
 void event(const std::string& name, bool earlier);                    // the same for a game whose console had no trophies: the port's own list names them ("first_boss")

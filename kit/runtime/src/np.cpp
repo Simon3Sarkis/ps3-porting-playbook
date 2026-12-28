@@ -12,7 +12,7 @@ enum NpError : u64 {
     E_(UTIL_INVALID_ARGUMENT, 0x8002AB01), E_(UTIL_NOT_MATCH, 0x8002AB0F),
     E_(COMMERCE_NOT_INITIALIZED, 0x80023001), E_(COMMERCE_ALREADY_INITIALIZED, 0x80023002), E_(COMMERCE_INVALID_ARGUMENT, 0x80023003), E_(COMMERCE_UNSUPPORTED_VERSION, 0x80023004), E_(COMMERCE_CTX_NOT_FOUND, 0x8002300C),
     E_(DRM_INVALID_PARAM, 0x80029502), E_(DRM_UNKNOWN_VERSION, 0x8002951A), E_(DRM_LICENSE_NOT_FOUND, 0x80029521), E_(DRM_FORMAT, 0x80029530),
-    E_(EULA_INVALID_ARGUMENT, 0x8002E501),
+    E_(EULA_INVALID_ARGUMENT, 0x8002E501), E_(SIGNALING_CTX_NOT_FOUND, 0x8002A805), E_(SIGNALING_INVALID_ARGUMENT, 0x8002A815),
 #undef E_
 };
 static SRWLOCK np_lock = SRWLOCK_INIT; struct NpLock { NpLock() { AcquireSRWLockExclusive(&np_lock); } ~NpLock() { ReleaseSRWLockExclusive(&np_lock); } NpLock(const NpLock&) = delete; };
@@ -41,6 +41,10 @@ MANAGER(sceNpManagerRequestTicket2, !A(0) || !A(2), return NP_OFFLINE)
 MANAGER(sceNpManagerRequestTicket, !A(0) || !A(1), return NP_OFFLINE)       // (player, service, cookie, its size, entitlement, how many): without the version that the 2 has in front
 MANAGER(sceNpManagerGetTicket, !A(1), return NP_INVALID_STATE)        // no ticket has come
 MANAGER(sceNpManagerGetTicketParam, !A(1), return NP_INVALID_STATE)
+MANAGER(sceNpManagerGetContentRatingFlag, !A(0) || !A(1), return NP_OFFLINE)      // (restricted*, age*) of an account
+MANAGER(sceNpManagerGetChatRestrictionFlag, !A(0), return NP_OFFLINE)
+MANAGER(sceNpManagerGetEntitlementIdList, false, return NP_INVALID_STATE)     // what a ticket brought: none came
+MANAGER(sceNpManagerGetEntitlementById, !A(0), return NP_INVALID_STATE)
 MANAGER(sceNpManagerSubSignin, !A(1), return NP_OFFLINE)              // (user, callback, argument, flags) for a second player: refused at once, because after OK the game waits for the callback
 MANAGER(sceNpManagerSubSignout, !A(0), return NP_ID_NOT_FOUND)
 
@@ -51,6 +55,9 @@ LIB(sceNpBasicRegisterHandler) { return lib_sceNpBasicRegisterContextSensitiveHa
 LIB(sceNpBasicUnregisterHandler) { NpLock l; if (!np_on) return BASIC_NOT_INITIALIZED; if (!basic_on) return BASIC_NOT_REGISTERED; basic_on = false; return OK; }
 BASIC(sceNpBasicGetEvent, !A(0) || !A(1) || !A(2) || !A(3), BASIC_NO_EVENT)
 BASIC(sceNpBasicSetPresence, A(1) && !A(0), A(1) > 128 ? BASIC_EXCEEDS_MAX : (u64)OK)   // would be shown to friends after signing in
+BASIC(sceNpBasicSetPresenceDetails2, !A(0), OK)
+BASIC(sceNpBasicSendMessage, !A(0) || !A(1), BASIC_NOT_CONNECTED)
+BASIC(sceNpBasicGetFriendPresenceByNpId, !A(0) || !A(1), NP_ID_NOT_FOUND)       // (who, state*, options)
 BASIC(sceNpBasicSendMessageGui, !A(0), BASIC_NOT_CONNECTED)
 BASIC(sceNpBasicAddBlockListEntry, !A(0), BASIC_NOT_CONNECTED)
 BASIC(sceNpBasicAddPlayersHistoryAsync, !A(0), BASIC_NOT_CONNECTED)
@@ -66,6 +73,7 @@ BASIC(sceNpBasicGetFriendPresenceByNpId2, !A(0) || !A(1), NP_ID_NOT_FOUND)
 BASIC(sceNpBasicGetBlockListEntryCount, !A(0), NP_ID_NOT_FOUND)
 BASIC(sceNpBasicGetBlockListEntry, !A(1), NP_ID_NOT_FOUND)
 BASIC(sceNpBasicGetPlayersHistoryEntryCount, !A(1), NP_ID_NOT_FOUND)
+BASIC(sceNpBasicGetMessageEntryCount, !A(1), NP_ID_NOT_FOUND)      // (kind, number*)
 BASIC(sceNpBasicGetPlayersHistoryEntry, !A(2), NP_ID_NOT_FOUND)
 
 LIB(sceNpCustomMenuRegisterActions) { NpLock l; return np_on ? (u64)OK : NP_NOT_INITIALIZED; }      // entries for the menu of a friend, which nobody opens here
@@ -152,6 +160,18 @@ COMMERCE(sceNpCommerce2DoProductCodeFinishAsync, false, COMMERCE_CTX_NOT_FOUND)
 COMMERCE(sceNpCommerce2ExecuteStoreBrowse, false, NP_OFFLINE)
 COMMERCE(sceNpCommerce2SetBGDLAvailability, false, OK)                // downloads in the background may run: there are none
 
+// ---- signaling: the ways between two players. A context belongs to a signed-in player, so none is ever made. (The numbers of its errors are from memory)
+#define SIGNALING(name, bad_argument, answer) LIB(name) { NpLock l; if (!np_on) return NP_NOT_INITIALIZED; if (bad_argument) return SIGNALING_INVALID_ARGUMENT; return answer; }
+SIGNALING(sceNpSignalingCreateCtx, !A(0) || !A(3), NP_OFFLINE)        // (player, handler, the game's own, context*)
+SIGNALING(sceNpSignalingDestroyCtx, false, SIGNALING_CTX_NOT_FOUND)
+SIGNALING(sceNpSignalingAddExtendedHandler, false, SIGNALING_CTX_NOT_FOUND)
+SIGNALING(sceNpSignalingSetCtxOpt, false, SIGNALING_CTX_NOT_FOUND)
+SIGNALING(sceNpSignalingGetLocalNetInfo, false, SIGNALING_CTX_NOT_FOUND)
+SIGNALING(sceNpSignalingActivateConnection, false, SIGNALING_CTX_NOT_FOUND)
+SIGNALING(sceNpSignalingDeactivateConnection, false, SIGNALING_CTX_NOT_FOUND)
+SIGNALING(sceNpSignalingGetConnectionStatus, false, SIGNALING_CTX_NOT_FOUND)
+SIGNALING(sceNpSignalingGetConnectionInfo, false, SIGNALING_CTX_NOT_FOUND)
+
 // ---- tools
 // Two players are the same if name, region and platform are; an empty platform means the PS3. SceNpId: name[16], 0, -[3], region[4], platform[4], -[8]
 static bool same_player(const u8* a, const u8* b) {
@@ -162,6 +182,9 @@ static bool bandwidth_on;                                             // the tes
 LIB(sceNpUtilBandwidthTestInitStart) { NpLock l; if (bandwidth_on) return NP_ALREADY_INITIALIZED; bandwidth_on = true; return OK; }
 LIB(sceNpUtilBandwidthTestGetStatus) { NpLock l; return bandwidth_on ? 2 : NP_NOT_INITIALIZED; }   // finished
 LIB(sceNpUtilBandwidthTestShutdown) { NpLock l; if (!bandwidth_on) return NP_NOT_INITIALIZED; bandwidth_on = false; if (u32 r = A(0)) { memset(m + r, 0, 24); st32(m + r + 16, (u32)NP_OFFLINE); } return OK; }   // { up, down (f64, bits per second), result, - }
+LIB(sceNpEulaAbort) { return OK; }                                    // nothing is ever under way
+LIB(sceNpEulaShowCurrentEula) { return !A(0) || !A(3) ? EULA_INVALID_ARGUMENT : NP_OFFLINE; }      // (communication id, container, options, callback, argument)
+LIB(sceNpUtilBandwidthTestAbort) { NpLock l; return bandwidth_on ? (u64)OK : NP_NOT_INITIALIZED; }
 LIB(sceNpEulaCheckEulaStatus) { return !A(0) || !A(3) ? EULA_INVALID_ARGUMENT : NP_OFFLINE; }   // (communication id, version, options, callback, argument): an account's agreements are on the server
 
 // ---- protected files. The licence is written in the open part of the file: free ones (the update's drmcheck.edat is one) need nothing else, bought ones need a licence file of

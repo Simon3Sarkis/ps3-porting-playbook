@@ -253,6 +253,33 @@ std::string copy_image(const fs::path& image, const fs::path& to, StepContext& c
 void drop_changed(const fs::path& from, const fs::path& to, const std::vector<std::string>& not_ours) {
     auto one = [&](const fs::path& f) { std::error_code e; if (f.parent_path() == from) { const std::string n = utf8(f.filename()); for (auto& x : not_ours) if (!_stricmp(x.c_str(), n.c_str())) return; } fs::path t = to / f.lexically_relative(from); if (is_file(t) && fs::file_size(t, e) == fs::file_size(f, e) && of_file(1, t) != of_file(1, f)) fs::remove(t, e); }; for (auto& f : files_in(from, false)) one(f); for (const char* d : { "bin", "tools", "licenses" }) for (auto& f : files_in(from / d, true)) one(f);
 }
+static fs::path swap_at(const fs::path& to) { return to / "~update"; }
+static bool in_place(const fs::path& from, const fs::path& to) {      // one move, and TO is always there: the old one or the new one. Somebody may just look at the file (a virus scanner)
+    for (int i = 0;; i++) { if (MoveFileExW(far_name(from).c_str(), far_name(to).c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true; if (i == 20) return false; Sleep(150); }
+}
+bool swap_back(const fs::path& to) {
+    std::error_code e; const fs::path at = swap_at(to); if (!fs::is_directory(at, e) || is_link(at)) return false; std::string plan; std::vector<std::pair<char, std::string>> v; if (read_file((at / "swap.txt").wstring(), plan)) for (size_t a = 0; a < plan.size();) { const size_t n = std::min(plan.find('\n', a), plan.size()); if (n > a + 1) v.push_back({ plan[a], plan.substr(a + 1, n - a - 1) }); a = n + 1; }
+    const bool done = std::none_of(v.begin(), v.end(), [&](auto& x) { return is_file(at / "new" / fs::u8path(x.second)); }); bool right = true;      // all of them have taken their place: then only the tidying was missing
+    if (!done) for (size_t i = v.size(); i--;) { const fs::path n = fs::u8path(v[i].second); if (v[i].first == '=') { if (is_file(at / "old" / n)) right = in_place(at / "old" / n, to / n) && right; } else if (!is_file(at / "new" / n)) fs::remove(to / n, e); }
+    setup::Log(done ? "what an update left was taken away" : right ? "an update was ended in the middle: the version before is back" : "an update was ended in the middle, and not every file of the version before could be put back"); if (!right) return true; fs::remove(at / "swap.txt", e); fs::remove_all(at, e); return true;
+}
+std::string place_program(const fs::path& from, const fs::path& to, const std::vector<std::string>& not_ours, setup::StepContext& c) {
+    swap_back(to); std::error_code e; const fs::path at = swap_at(to), exe = program_name() + L".exe"; if (fs::exists(at, e)) return "Couldn't write " + utf8(at) + ".";
+    std::vector<fs::path> names; for (auto& f : files_in(from, false)) { const std::string n = utf8(f.filename()); if (std::none_of(not_ours.begin(), not_ours.end(), [&](auto& x) { return !_stricmp(x.c_str(), n.c_str()) || (x.size() > 1 && x[0] == '*' && n.size() >= x.size() - 1 && !_stricmp(x.c_str() + 1, n.c_str() + n.size() - x.size() + 1)); })) names.push_back(f.filename()); }
+    for (const char* d : { "bin", "tools", "licenses" }) for (auto& f : files_in(from / d, true)) names.push_back(f.lexically_relative(from)); std::stable_partition(names.begin(), names.end(), [&](auto& n) { return _wcsicmp(n.c_str(), exe.c_str()) != 0; });
+    if (names.empty() || _wcsicmp(names.back().c_str(), exe.c_str())) return "The new version is not complete: " + utf8(exe) + " is missing. Unpack the download once more.";
+    uint64_t all = 1, done = 0; for (auto& n : names) all += fs::file_size(from / n, e); std::string plan; std::vector<fs::path> v; auto stopped = [&](const std::string& why) { fs::remove_all(at, e); return why; };
+    for (auto& n : names) {                                            // the copies. Nothing of the installed version is touched here
+        if (c.Cancelled()) return stopped("Stopped."); c.Detail(utf8(n.filename())); const uint64_t bytes = fs::file_size(from / n, e); const bool there = is_file(to / n); if (!there || fs::file_size(to / n, e) != bytes || of_file(1, to / n) != of_file(1, from / n)) {
+            fs::create_directories(far_name((at / "new" / n).parent_path()), e); fs::copy_file(far_name(from / n), far_name(at / "new" / n), fs::copy_options::overwrite_existing, e); if (e) { const std::string why = e.message(); return stopped("Couldn't copy " + utf8(n) + ": " + why + ". Nothing of the installed version was changed."); }
+            if (of_file(1, at / "new" / n) != of_file(1, from / n)) return stopped("Couldn't copy " + utf8(n) + ": the copy is not right. Nothing of the installed version was changed."); plan += (there ? '=' : '+') + utf8(n) + "\n"; v.push_back(n); }
+        done += bytes; c.Progress(0.9 * (double)done / (double)all); }
+    if (v.empty()) { fs::remove_all(at, e); return {}; } if (c.Cancelled()) return stopped("Stopped.");
+    for (auto& n : v) if (is_file(to / n)) { fs::create_directories(far_name((at / "old" / n).parent_path()), e); if (!CreateHardLinkW(far_name(at / "old" / n).c_str(), far_name(to / n).c_str(), nullptr)) { e.clear(); fs::copy_file(far_name(to / n), far_name(at / "old" / n), fs::copy_options::overwrite_existing, e); if (e) return stopped("Couldn't keep a copy of " + utf8(n) + ". Nothing of the installed version was changed."); } }
+    if (!write_file((at / "swap.txt").wstring(), plan)) return stopped("Couldn't write " + utf8(at) + ". Nothing of the installed version was changed."); const char* test = getenv("TMX_TEST_SWAP"); int left = test ? atoi(test) : -1;      // tests: the program is ended after so many moves
+    for (auto& n : v) { if (left == 0) TerminateProcess(GetCurrentProcess(), 9); if (left > 0) left--; fs::create_directories(far_name((to / n).parent_path()), e); if (!in_place(at / "new" / n, to / n)) { const DWORD w = GetLastError(); swap_back(to); return std::format("Couldn't replace {} (Windows error {}). Is the game or its Configuration open? The installed version is as it was.", utf8(n), w); } }
+    fs::remove(at / "swap.txt", e); fs::remove_all(at, e); c.Progress(1); return {};
+}
 void drop_old_layout(const fs::path& to) {                             // up to 0.2.0 these lay beside the program; now they are in bin
     std::error_code e; if (!is_file(to / "bin/tools/code/split/prepare.txt")) return; if (is_file(to / "tools/code/split/prepare.txt")) fs::remove_all(to / "tools", e); if (is_file(to / "licenses/READ-ME-FIRST.txt")) fs::remove_all(to / "licenses", e);
 }

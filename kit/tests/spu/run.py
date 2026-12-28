@@ -4,7 +4,7 @@ from fractions import Fraction as Q
 from pathlib import Path
 import numpy as np
 K = Path(__file__).resolve().parents[2]; sys.path[:0] = [str(Path(__file__).parent), str(K / 'tools/spu'), str(K / 'tools')]; import where; GAME = where.need_game()
-import isa, model, translate
+import game_file, isa, model, translate
 T = GAME / 'build/tests/spu'; CL = where.CLANG_CL
 FLAGS = ['-nologo', '-std:c++20', '-O2', '-EHsc', '-D_CRT_SECURE_NO_WARNINGS', '-DTMX_SPU_EVERY_CHANNEL', '-arch:AVX2', '-clang:-ffp-contract=off', '-clang:-frounding-math']
 CASE = np.dtype([('h', '<u4', 8), ('v', 'V16', 4)]); RESULT = np.dtype([('t', 'V16'), ('others', '<u4'), ('stored', '<u4'), ('at', '<u4'), ('pc', '<u4'), ('fpscr', '<u4'), ('halt', '<u4'), ('channel', '<u4'), ('value', '<u4'), ('interrupts', '<u4'), ('pad', '<u4', 3), ('data', 'V16')])
@@ -12,10 +12,11 @@ PC = 0x1000; STEP_ONLY = isa.BRANCH | translate.IND | {'bisl'} | set(translate.H
 def words():
     f = T / 'words.json'
     if f.exists(): return {k: v for k, v in json.load(open(f)).items()}
-    d = GAME / 'exe/game/spu'; seen = collections.defaultdict(set)
-    for n, p in enumerate(json.load(open(d / 'index.json'))['programs']):
-        s = translate.Program(n, p, d)
-        for a in s.code: seen[s.ins[a].op].add(s.mem[a])
+    seen = collections.defaultdict(set)
+    for d in dict.fromkeys(Path(GAME, x.spu) for x in game_file.of(GAME).programs if x.spu):      # a game may have several programs, each with SPU code of its own
+        for n, p in enumerate(json.load(open(d / 'index.json'))['programs']):
+            s = translate.Program(n, p, d)
+            for a in s.code: seen[s.ins[a].op].add(s.mem[a])
     out = {k: sorted(v) for k, v in seen.items()}; json.dump(out, open(f, 'w')); return out
 def rare():  # what the game does not use but the translator claims to handle, with made-up registers
     g = random.Random(3); out = {}

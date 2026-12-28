@@ -79,7 +79,7 @@ class Program:
         s.closely = hashlib.sha1(b).hexdigest() in CLOSELY and os.environ.get('TMX_SPU_CLOSELY') != '0'
         s.whole = {a: h for (image, sha, a), h in FUNCTIONS.items() if image == p['image'] and hashlib.sha1(b).hexdigest() == sha}
         if s.kind == 0:
-            sh = section_ranges(b) if p['kind'] == 'elf' else None; s.entry = p['entry']; s.pic = p.get('anywhere', False) or p['kind'] == 'module' and p['loads'][0]['at'] < 0x200 and struct.unpack_from('>I', b, 24)[0] < 0x2000      # a module linked for the very beginning is a piece that other SPU code loads wherever it has room; with much empty memory (+18) it is a whole program for an SPU of its own
+            sh = section_ranges(b) if p['kind'] == 'elf' else None; s.entry = p['entry']; s.pic = p['anywhere'] if 'anywhere' in p else p['kind'] == 'module' and p['loads'][0]['at'] < 0x200 and (struct.unpack_from('>I', b, 24)[0] < 0x2000 or struct.unpack_from('>I', b, 32)[0] == 0xC0DEC0DE)      # a module linked for the very beginning is a piece that other SPU code loads wherever it has room; with much empty memory (+18) it is a whole program for an SPU of its own, unless a job manager loads it (C0DEC0DE)
             for l in p['loads']:
                 x = b[l['file']:l['file'] + l['bytes']]; data.append((l['at'], x))
                 for k in range(0, len(x) & ~3, 4):
@@ -715,7 +715,9 @@ class Quick:
             if not soft <= s.soft_in[t]: s.soft_in[t] |= soft; t in todo or todo.append(t)
             if t in s.free:
                 if not lazy <= s.lazy_in[t]: s.lazy_in[t] |= lazy; t in todo or todo.append(t)
-                assert all(st.get(r, facts.NONE)[3] is not None for r in s.assume[t]) or s.f.p.rare, 'an entry'
+                if odd := [] if s.f.p.rare else [r for r in s.assume[t] if st.get(r, facts.NONE)[3] is None]:      # a constant arrives that is no number here (infinity, to compare with): not taken for granted there, the instruction that uses it looks itself
+                    for r in odd: assert facts.known(st.get(r, facts.NONE)), 'an entry'; del s.assume[t][r]; s.want[t].pop(r, None)
+                    t in todo or todo.append(t)
                 continue
             old = s.assume.get(t); new = {}
             if not lazy <= s.lazy_in[t]: s.lazy_in[t] |= lazy; t in todo or todo.append(t)

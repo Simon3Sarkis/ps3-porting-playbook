@@ -60,6 +60,9 @@ LIB(socket) {
     Net hold; auto s = std::make_shared<Socket>(); s->kind = kind; u32 fd = add(s); return fd ? fd : fail(c, N_MFILE);
 }
 LIB(socketclose) { SOCKET(s); sockets.erase(A(0)); close_socket(s); return OK; }
+LIB(sys_net_abort_socket) { SOCKET(s); close_socket(s); return OK; }     // (socket, flags): whoever waits at it goes on with an error; the socket itself is still there until it is closed
+LIB(sys_net_abort_resolver) { return OK; }                              // nobody ever waits for a name: each question is answered at once
+LIB(_sys_net_h_errno_loc) { static u32 at = library_memory.take(16, 16); st32(m + at, 1); return at; }      // why a name was not found: 1, there is no such computer. One word for all threads, it never changes
 LIB(bind) { u32 ip, port; SOCKET(s); if (u32 e = address(m, A(1), A(2), ip, port)) return fail(c, e); if (s->port) return fail(c, N_INVAL); if (ip && !own(ip)) return fail(c, N_ADDRNOTAVAIL); if (port && taken(*s, ip, port)) return fail(c, N_ADDRINUSE); s->ip = ip; s->port = port; name(*s); return OK; }
 LIB(getsockname) { SOCKET(s); if (!A(1) || !A(2)) return fail(c, N_FAULT); put_address(m, A(1), A(2), s->ip, s->port); return OK; }
 LIB(listen) { SOCKET(s); if (!s->stream()) return fail(c, N_OPNOTSUPP); if (s->connected) return fail(c, N_INVAL); name(*s); s->listening = true; s->backlog = std::clamp<s32>((s32)A(1), 1, 128); return OK; }
@@ -107,6 +110,19 @@ static u64 transmit(Ppu& c, u8* m, u32 to, u32 to_size) {             // (socket
 }
 LIB(send) { return transmit(c, m, 0, 0); }
 LIB(sendto) { return transmit(c, m, A(4), A(5)); }
+// The same with a header (socket, header*, flags): { -, address*, its length, -, -, pieces*, how many, -, -, control*, its length, flags }, 48 bytes, and pieces of 16: { -, place, -, length }. Read out of a game's program. Control data does not exist here: its length is set to 0.
+// These two answer the error itself, 80010200 + its number, not -1 like the others: the game's program compares with 80010223 (nothing there yet) and takes everything else for a broken line, 2,000 times a second
+static u64 message(Ppu& c, u8* m, bool out) {
+    const u32 h = A(1); if (!h) return fail(c, N_FAULT); const u32 who = (u32)ld32(m + h + 4), list = (u32)ld32(m + h + 0x14), n = (u32)ld32(m + h + 0x18); if (n > 1024) return fail(c, N_MSGSIZE); if (n && !list) return fail(c, N_FAULT);
+    u64 all = 0; for (u32 i = 0; i < n; i++) { const u32 k = (u32)ld32(m + list + 16 * i + 12); if (k && !ld32(m + list + 16 * i + 4)) return fail(c, N_FAULT); all += k; } if (all > 1 << 20) return fail(c, N_MSGSIZE);
+    const bool one = n == 1; const u32 room = one || !all ? 0 : library_memory.take((u32)all, 16); if (!one && all && !room) return fail(c, N_MSGSIZE); const u32 at = one ? (u32)ld32(m + list + 4) : room;
+    auto pieces = [&](u32 size) { for (u32 i = 0, o = 0; i < n && o < size; i++) { const u32 p = (u32)ld32(m + list + 16 * i + 4), k = std::min((u32)ld32(m + list + 16 * i + 12), size - o); if (out) memcpy(m + room + o, m + p, k); else memcpy(m + p, m + room + o, k); o += k; } };
+    if (out && room) pieces((u32)all); const u64 r3 = c.r[3], r4 = c.r[4], r5 = c.r[5], r6 = c.r[6]; c.r[6] = A(2); c.r[4] = at; c.r[5] = all; const u64 r = out ? transmit(c, m, who, who ? (u32)ld32(m + h + 8) : 0) : receive(c, m, who, who ? h + 8 : 0); c.r[3] = r3; c.r[4] = r4; c.r[5] = r5; c.r[6] = r6;
+    if (!out && (s64)r >= 0) { if (room) pieces((u32)r); st32(m + h + 0x28, 0); st32(m + h + 0x2C, 0); } if (room) library_memory.give(room); return r;
+}
+static u64 told(Ppu& c, u64 r) { return (s64)r < 0 ? (u64)(s64)(s32)(0x80010200u | (u32)ld32(g + errno_at(c))) : r; }
+LIB(sendmsg) { return told(c, message(c, m, true)); }
+LIB(recvmsg) { return told(c, message(c, m, false)); }
 
 // ---- options are kept and given back; those with a meaning here are the time limits, address reuse, broadcast and "do not wait"
 static u32 option_size(u32 level, u32 name) {                         // 0 = no such option
@@ -198,8 +214,9 @@ LIB(cellNetCtlNetStartDialogUnloadAsync) {  // { size, result }. The game has a 
 
 // ---- cellGameUpdate: is there a newer version? The answer is the error status with "not connected". callback(status, error, the game's own)
 static SRWLOCK update_lock = SRWLOCK_INIT; enum : u32 { U_OFF, U_IDLE, U_ASKING, U_ANSWERED, U_ENDING }; static u32 update_state, update_round;
-static u64 update_step(u64 us, u32 callback, u32 user, u32 during, u32 after, u32 status, u64 error) {   // lock held
-    update_state = during; u32 round = update_round; later(us, [=](Ppu& c) { AcquireSRWLockExclusive(&update_lock); bool ok = update_round == round; if (ok) update_state = after; ReleaseSRWLockExclusive(&update_lock); if (ok && callback) guest_call(c, callback, { status, error, user }); }); return OK;
+static u64 update_step(u64 us, u32 callback, u32 user, u32 during, u32 after, u32 status, u64 error, bool block = false) {   // lock held
+    update_state = during; u32 round = update_round; later(us, [=](Ppu& c) { AcquireSRWLockExclusive(&update_lock); bool ok = update_round == round; if (ok) update_state = after; ReleaseSRWLockExclusive(&update_lock); if (!ok || !callback) return; if (!block) { guest_call(c, callback, { status, error, user }); return; }
+        static u32 told; if (!told) told = library_memory.take(80, 16); memset(g + told, 0, 80); st32(g + told, status); st32(g + told + 4, (u32)error); guest_call(c, callback, { told, user }); }); return OK;      // the newer calls (Ex) hand over a block: { status, error, the version there is[8], 0 .. }
 }
 #define UPDATE struct Hold { Hold() { AcquireSRWLockExclusive(&update_lock); } ~Hold() { ReleaseSRWLockExclusive(&update_lock); } } hold
 LIB(cellGameUpdateInit) { UPDATE; if (update_state) return UPDATE_INIT; update_state = U_IDLE; return OK; }
@@ -208,6 +225,11 @@ LIB(cellGameUpdateCheckStartWithoutDialogAsync) { UPDATE; if (!update_state) ret
 LIB(cellGameUpdateCheckStartAsync) {  // ({ size, container }, callback, the game's own); its dialog stays open until it is finished with the next one
     UPDATE; if (!update_state) return UPDATE_NOT_INIT; if (!A(0) || !A(1)) return UPDATE_ADDRESS; if (ld32(m + A(0)) != 8) return UPDATE_SIZE; if (update_state != U_IDLE) return UPDATE_BUSY; return update_step(500000, A(1), A(2), U_ASKING, U_ANSWERED, 3, CTL_NO_NETWORK);
 }
+LIB(cellGameUpdateCheckStartWithoutDialogAsyncEx) { UPDATE; if (!update_state) return UPDATE_NOT_INIT; if (!A(0)) return UPDATE_ADDRESS; if (update_state != U_IDLE) return UPDATE_BUSY; return update_step(200000, A(0), A(1), U_ASKING, U_IDLE, 3, CTL_NO_NETWORK, true); }
+LIB(cellGameUpdateCheckStartAsyncEx) {
+    UPDATE; if (!update_state) return UPDATE_NOT_INIT; if (!A(0) || !A(1)) return UPDATE_ADDRESS; if (ld32(m + A(0)) != 8) return UPDATE_SIZE; if (update_state != U_IDLE) return UPDATE_BUSY; return update_step(500000, A(1), A(2), U_ASKING, U_ANSWERED, 3, CTL_NO_NETWORK, true);
+}
+LIB(cellGameUpdateCheckFinishAsyncEx) { UPDATE; if (!update_state) return UPDATE_NOT_INIT; if (!A(0)) return UPDATE_ADDRESS; if (update_state != U_ANSWERED) return update_state == U_IDLE ? UPDATE_NOT_STARTED : UPDATE_BUSY; return update_step(100000, A(0), A(1), U_ENDING, U_IDLE, 5, OK, true); }
 LIB(cellGameUpdateCheckFinishAsync) { UPDATE; if (!update_state) return UPDATE_NOT_INIT; if (!A(0)) return UPDATE_ADDRESS; if (update_state != U_ANSWERED) return update_state == U_IDLE ? UPDATE_NOT_STARTED : UPDATE_BUSY; return update_step(100000, A(0), A(1), U_ENDING, U_IDLE, 5, OK); }
 
 // ---- cellSsl and cellHttp: the shop's preparations. They only have to start and stop; the shop itself (sceNpCommerce2) finds no network.
@@ -250,6 +272,10 @@ LIB(cellHttpSendRequest) { static bool told; if (!told) log("a request to a web 
 LIB(cellHttpRecvResponse) { if (A(3)) st32(m + A(3), 0); return web_trans(A(0), HTTP_NOT_SENT); }
 LIB(cellHttpResponseGetStatusCode) { return web_trans(A(0), HTTP_NOT_SENT); }
 LIB(cellHttpResponseGetContentLength) { return web_trans(A(0), HTTP_NOT_SENT); }
+LIB(cellHttpUtilEscapeUri) {  // (to*, room, from*, its length, length needed*): everything but letters, digits and - _ . ~ becomes %XX; both lengths with the 0 at the end
+    if (!A(2)) return HTTP_NO_STRING; std::string s; char x[4]; for (u32 i = 0, n = A(3); i < n && m[A(2) + i]; i++) { const u8 k = m[A(2) + i]; if (isalnum(k) || strchr("-_.~", k)) s += (char)k; else { snprintf(x, sizeof x, "%%%02X", k); s += x; } }
+    if (A(4)) st32(m + A(4), (u32)s.size() + 1); if (!A(0)) return OK; if (s.size() >= A(1)) return HTTP_INSUFFICIENT; memcpy(m + A(0), s.c_str(), s.size() + 1); return OK;
+}
 LIB(cellHttpUtilParseUri) {  // ({ scheme*, host*, user*, password*, path*, port, 0 }*, text*, pool*, its size, size needed*): the parts are texts in the pool; the port is 0 if the text names none
     if (!A(1)) return HTTP_NO_STRING; const std::string s = string_at(A(1), 4096); size_t k = s.find("://"); if (k == std::string::npos || !k) return HTTP_BAD_URI; const std::string scheme = s.substr(0, k); k += 3; const size_t slash = std::min(s.find('/', k), s.size()); std::string host = s.substr(k, slash - k), user, pass, path = s.substr(slash); u32 port = 0;
     if (size_t at = host.rfind('@'); at != std::string::npos) { user = host.substr(0, at); host = host.substr(at + 1); if (size_t c2 = user.find(':'); c2 != std::string::npos) { pass = user.substr(c2 + 1); user = user.substr(0, c2); } } if (size_t c2 = host.rfind(':'); c2 != std::string::npos) { port = (u32)atoi(host.c_str() + c2 + 1); host = host.substr(0, c2); } if (host.empty()) return HTTP_BAD_URI;

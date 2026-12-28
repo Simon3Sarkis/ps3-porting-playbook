@@ -56,12 +56,13 @@ void wait_for(HANDLE process, const std::string& file) {              // until i
     WaitForSingleObject(process, INFINITE);
 }
 }
-std::vector<u8> handed_over() { u32 n; std::vector<u8> b; const char* f = child(); if (!f || !read(f, n, b)) b.clear(); if (f) DeleteFileW(wide(f).c_str()); return b; }
+std::vector<u8> handed_over() { u32 n; std::vector<u8> b; const char* f = child(); if (char last[8]; f && GetEnvironmentVariableA("TMX_LAST_USED", last, sizeof last)) log("the program before this one was played with the %s", *last == 'k' ? "keyboard and mouse" : "controller"); if (!f || !read(f, n, b)) b.clear(); if (f) DeleteFileW(wide(f).c_str()); return b; }
 void hand_over(const std::string& path, const void* data, u32 size) {
     const auto& all = game_file().programs; u32 n = 0; while (n < all.size() && all[n].start != path) n++; if (n == all.size()) stop("the game wants to start %s, which is none of its programs in game.txt", path.c_str());
     const char* file = child(); if (!file) finish(0, "the game handed over to another program, and nobody is there to start it"); FILE* f = _wfopen(wide(file).c_str(), L"wb"); const u32 h[3] = { MARK, n, size }; bool ok = f && fwrite(h, 4, 3, f) == 3 && fwrite(data, 1, size, f) == size; if (f) ok &= !fclose(f); if (!ok) stop("the next program of the game cannot be started: %s cannot be written", file);
     if (gpu::window_asked()) finish(0, "the window was closed while the game changed to another program");
     if (FILE* w = _wfopen(wide(std::string(file) + ".window").c_str(), L"wb")) { const std::string at = gpu::window_where(); fwrite(at.data(), 1, at.size(), w); fprintf(w, ";%llu", (unsigned long long)gpu::window()); fclose(w); }      // the next program's window comes to the same place
+    if (char last[8]; GetEnvironmentVariableA("TMX_LAST_USED", last, sizeof last)) if (FILE* w = _wfopen(wide(std::string(file) + ".last").c_str(), L"wb")) { fputs(last, w); fclose(w); }      // keys or pad (input.cpp): the next program shows the right signs from its first card on, before anything is pressed
     curtain_wish();
     log("the game goes on with its program %s, %u bytes are handed over", all[n].name.c_str(), size); finish(HANDED_OVER, "the game goes on with another program");
 }
@@ -77,7 +78,7 @@ int supervise(const std::string& folder) {
        
         if (!CreateProcessW(exe, line.data(), nullptr, nullptr, TRUE, CREATE_SUSPENDED, nullptr, nullptr, &s, &p)) { if (round > 1) return 1; SetEnvironmentVariableW(L"TMX_HANDOVER", nullptr); return -1; }      // then this process plays itself, until the first change
         if (job) AssignProcessToJobObject(job, p.hProcess); AllowSetForegroundWindow(p.dwProcessId); ResumeThread(p.hThread); CloseHandle(p.hThread); DWORD code = 1; wait_for(p.hProcess, file); GetExitCodeProcess(p.hProcess, &code); CloseHandle(p.hProcess); u32 next = 0; std::vector<u8> block;
-        if (code != HANDED_OVER || !read(file, next, block)) { draw_back(); DeleteFileW(wide(file).c_str()); return code == HANDED_OVER ? 1 : (int)(code & 0x7FFFFFFF); } SetEnvironmentVariableW(L"TMX_PROGRAM", wide(game_file().programs[next].name).c_str());
+        if (code != HANDED_OVER || !read(file, next, block)) { draw_back(); DeleteFileW(wide(file).c_str()); return code == HANDED_OVER ? 1 : (int)(code & 0x7FFFFFFF); } SetEnvironmentVariableW(L"TMX_PROGRAM", wide(game_file().programs[next].name).c_str()); { char last[8]{}; const std::wstring f = wide(file + ".last"); if (FILE* w = _wfopen(f.c_str(), L"rb")) { last[fread(last, 1, sizeof last - 1, w)] = 0; fclose(w); DeleteFileW(f.c_str()); } SetEnvironmentVariableA("TMX_LAST_USED", *last ? last : nullptr); }
         if (FILE* w = _wfopen(wide(file + ".window").c_str(), L"rb")) { char at[120]; at[fread(at, 1, sizeof at - 1, w)] = 0; fclose(w); if (char* x = strchr(at, ';')) *x = 0; if (*at) SetEnvironmentVariableA("TMX_WINDOW_AT", at); } DeleteFileW(wide(file + ".window").c_str());
     }
 }

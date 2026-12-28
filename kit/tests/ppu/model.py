@@ -337,6 +337,11 @@ class Run:
         else: self.set_v(d, join([fn(*x) for x in zip(*[(slanes if kind == 's' else lanes)(self.v(s), n) for s in src])], n))
     def vcmp(self, op):
         d, a, b = self.a; k = op[4:]
+        if k == 'bfp':                                                       # between -b and b? The highest bit: not (a <= b); the next: not (a >= -b); not a number: both. CR6: only "all are inside"
+            z = [(0 if 'n' not in (p[0], q[0]) and not less(q, p) else 1 << 31) | (0 if 'n' not in (p[0], q[0]) and not less(p, neg(q)) else 1 << 30) for p, q in zip(*[[Fz(e) for e in lanes(self.v(i), 4)] for i in (a, b)])]
+            self.set_v(d, join(z, 4))
+            if self.rc: self.cr_bits(6, 0, 0, not any(z), 0)
+            return
         if k.endswith('fp'):
             x, y = ([Fz(e) for e in lanes(self.v(i), 4)] for i in (a, b)); ok = lambda p, q: 'n' not in (p[0], q[0]); n = 4
             fn = {'eqfp': lambda p, q: ok(p, q) and same(p, q), 'gefp': lambda p, q: ok(p, q) and not less(p, q), 'gtfp': lambda p, q: ok(p, q) and less(q, p)}[k]

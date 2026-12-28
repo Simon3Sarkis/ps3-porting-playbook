@@ -54,7 +54,10 @@ def lighter(body, t):                                                  # photogr
     from urllib.parse import unquote, urlparse; from urllib.request import url2pathname
     for u in set(re.findall(r'src="(file:[^"]+\.png)"', body)):
         p = Path(url2pathname(urlparse(u).path))
-        if p.stat().st_size > 250000 and (i := Image.open(p)).mode == 'RGB': i.save(q := t / (p.stem + '.jpg'), quality=90, subsampling=0); body = body.replace(u, q.as_uri())
+        if p.stat().st_size > 250000 and (i := Image.open(p)).mode == 'RGB':
+            lit = f'<div class="shot game"><img src="{u}' in body and '_main' not in p.name      # guide.css makes these brighter; a filter in the page would have Edge store them without loss again, so it is done here with the same numbers
+            if lit: i = i.point([min(255, max(0, round((min(255, v * 1.45) - 127.5) * 1.03 + 127.5))) for v in range(256)] * 3)
+            i.save(q := t / (p.stem + ('_lit' if lit else '') + '.jpg'), quality=90, subsampling=0); body = body.replace(u, q.as_uri())
     return body
 def version_of(G):                                                     # of the port: from its game.txt, which lies above GAME_FOLDER; else what launcher/src/version.inc says
     for d in G.parents:
@@ -67,13 +70,17 @@ def make(G, language, draft=False):
     if m := re.search(r'\{menu:\w+\}', body): sys.exit(f'{m[0]}: MENU has no such word')
     body = re.sub(r'\{pic:([\w.]+)\}', lambda m: picture(G, m[1], [], draft), body).replace('{icon}', (G / 'icon.png').as_uri())
     name = f'{w["NAME"]} - Guide' + (f' ({w["LANGUAGE"]})' if language != 'en' else ''); pdf = out / f'{name}.pdf'
+    # a page that is too full is cut at its end without a word (27 December, the last page of 1.0.3): the browser itself says which pages' texts reach their footer
+    look = """<script>document.documentElement.dataset.full=[...document.querySelectorAll('section')].map((s,i)=>{const f=s.querySelector('footer');if(!f)return 0;const e=f.getBoundingClientRect().top;return [...s.querySelectorAll('h1,p,li,tr,.box,.shot')].some(x=>x.getBoundingClientRect().bottom>e+1)?i+1:0}).filter(Boolean).join(' ')||'none'</script>"""
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
-        body = lighter(body, Path(t)); h = Path(t) / 'guide.html'; h.write_text(f'<!doctype html><html lang="{language}"><meta charset="utf-8"><title>{html.escape(w["TITLE"])}</title><style>{(HERE / "guide.css").read_text("utf8")}{w.get("CSS", "")}</style><body>{body}</body></html>', 'utf8'); new = Path(t) / 'guide.pdf'
+        body = lighter(body, Path(t)); h = Path(t) / 'guide.html'; h.write_text(f'<!doctype html><html lang="{language}"><meta charset="utf-8"><title>{html.escape(w["TITLE"])}</title><style>{(HERE / "guide.css").read_text("utf8")}{w.get("CSS", "")}</style><body>{body}{look}</body></html>', 'utf8'); new = Path(t) / 'guide.pdf'
         r = subprocess.run([str(edge), '--headless=new', '--disable-gpu', '--no-first-run', '--disable-extensions', '--disable-background-networking', f'--user-data-dir={Path(t) / "edge"}', '--no-pdf-header-footer', f'--print-to-pdf={new}', h.as_uri()], capture_output=True, timeout=180)
+        d = subprocess.run([str(edge), '--headless=new', '--disable-gpu', '--no-first-run', '--disable-extensions', '--disable-background-networking', '--window-size=1000,1400', f'--user-data-dir={Path(t) / "edge2"}', '--dump-dom', h.as_uri()], capture_output=True, timeout=180).stdout.decode('utf8', 'replace'); m = re.search(r'data-full="([^"]*)"', d); full = m[1] if m else 'nothing was measured'
         if not new.exists(): sys.exit('Edge made no PDF: ' + r.stderr.decode('utf8', 'replace')[-500:])
         pdf.write_bytes(clean(new.read_bytes())); time.sleep(.5)
     pages = out / f'pages_{language}'; shutil.rmtree(pages, ignore_errors=True); r = subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(HERE / 'windows_pdf.ps1'), '-Pdf', str(pdf), '-Out', str(pages), '-Width', '1240'], capture_output=True, text=True)
     got = len(list(pages.glob('*.png'))); print(f'{pdf.name}: {pdf.stat().st_size / 1e6:.1f} MB, {got} pages'); 
+    if full != 'none': sys.exit(f'too full, their texts reach the footer: pages {full}')
     if got != len(P) + 1: sys.exit(f'{len(P) + 1} pages were written and {got} came out: a page is too full. Look at {pages}')
 if __name__ == '__main__':
     a = [x for x in sys.argv[1:] if x != '--draft']

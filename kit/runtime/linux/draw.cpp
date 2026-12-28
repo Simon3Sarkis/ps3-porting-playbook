@@ -15,7 +15,7 @@
 namespace {
 struct Obj { char kind; virtual ~Obj() {} explicit Obj(char k) : kind(k) {} }; struct Bitmap : Obj { int w, h; std::vector<uint32_t> px; Bitmap(int a, int b) : Obj('b'), w(a), h(b), px((size_t)a * b) {} };
 struct Glyph { int x, y, w, h; float step; std::vector<unsigned char> a; }; struct Font : Obj { int height; bool bold; stbtt_fontinfo f{}; float scale = 0, across = 0; int up = 0, line = 0; std::wstring face; std::map<wchar_t, Glyph> glyphs; Font() : Obj('f') {} };
-struct Dc { Bitmap* map = nullptr; Font* font = nullptr; COLORREF colour = 0xFFFFFF; }; std::mutex lock;
+struct Dc { Bitmap* map = nullptr; Font* font = nullptr; COLORREF colour = 0xFFFFFF; }; std::recursive_mutex lock;      // the first text of all makes the plain font while it is held (font_of): with a simple lock the thread stood still for ever at the first notice
 std::string unpacked(const char* s) {                                 // ImGui's form of a font in the source: base 85, then stb's packing (the format is described at stb_decompress in imgui_draw.cpp)
     std::string in; auto digit = [](char c) { return (uint32_t)(c >= '\\' ? c - 36 : c - 35); }; for (size_t n = strlen(s); n >= 5; n -= 5, s += 5) { uint32_t v = 0; for (int k = 4; k >= 0; k--) v = v * 85 + digit(s[k]); for (int k = 0; k < 4; k++) in += (char)(v >> (k * 8)); }
     auto b = [&](size_t i) { return i < in.size() ? (uint32_t)(unsigned char)in[i] : 0u; }; auto n2 = [&](size_t i) { return b(i) << 8 | b(i + 1); }; auto n3 = [&](size_t i) { return b(i) << 16 | n2(i + 1); }; if (in.size() < 16 || (n2(0) << 16 | n2(2)) != 0x57BC0000) return {}; size_t size = n2(8) << 16 | n2(10); std::string o; o.reserve(size);

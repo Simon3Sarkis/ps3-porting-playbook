@@ -50,8 +50,11 @@ struct GameFunctions {
     bool (*in_play)() = nullptr; bool (*paused)() = nullptr;          // pause_self.cpp, only together: one player of this PC is in the middle of the game, and its clock runs; the game's own pause is on
 };
 inline constinit GameFunctions game;
+inline constinit bool second_user = false;          // saves.cpp: a second player on this PC signs in with a user of the console of their own (cellUserInfoSelectUser_ListType): number 2, "Player 2", saved games in home/00000002. Else there is only user 1
+inline constinit bool mixes_surround = false;       // outputs.cpp: the game mixes 5.1 or 7.1 itself (measured: LESSONS.md, "Surround sound"), so it is told how many speakers this PC has. Else it hears "2"
 inline constinit bool time_from_start = false;      // threads.cpp: the console's time base begins with the program (at 60 s), not with this PC. For a game that keeps its time as a float: after days it goes on in steps of 1/32 s, longer than a picture
 std::string what_the_game_brings(u32 taken_over);                       // brings.cpp: one line for the start of the log, so that a list or a function that got lost is seen. taken_over: functions of the table that the game has replaced
+u32 film_playing(std::string* name = nullptr);                          // sail.cpp: a number of its own for the film that runs now through cellSail (0: none), and its file
 constexpr u32 kPlayerPorts = 7;
 inline bool somebody_in_match() { if (game.in_match) for (u32 p = 0; p < kPlayerPorts; p++) if (game.in_match(p)) return true; return false; }
 

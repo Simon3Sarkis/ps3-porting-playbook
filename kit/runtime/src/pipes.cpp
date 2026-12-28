@@ -109,9 +109,10 @@ bool link(Pipe& p, const State& s, std::span<const TextureKind, kTextures> kinds
 }
 
 // ---- the list
+static std::atomic<u32> no_vertex, no_fragment, no_key, not_possible;     // why a state of the list was not made
 void prepare_recipe(const Recipe& r, Place& w, VkPipelineCache cache) {
-    PipeKey k; TextureKind kinds[kTextures]; const Program *v = nullptr, *f = nullptr; if (r.vertex || r.fragment) { auto i = by_code[0].find(r.vertex), j = by_code[1].find(mixed(r.fragment, r.control)); if (i == by_code[0].end() || j == by_code[1].end()) return; v = i->second; f = j->second; }
-    if (!key_of(r, v, f, w.s, w.text.text, kinds, k)) return; std::span<const TextureKind, kTextures> all(kinds); Pipe* p = v ? entry(k, part(vertex_parts, k.vertex, true, [&] { return translate_vertex(w.s); }), part(fragment_parts, k.fragment, false, [&] { return translate_fragment(w.s, all); })) : entry(k, clear_vs, clear_fs); make_exact(*p, cache); if (p->exact != Pipe::IMPOSSIBLE) pipe_stats.prepared++;          // two states may be one pipeline
+    PipeKey k; TextureKind kinds[kTextures]; const Program *v = nullptr, *f = nullptr; if (r.vertex || r.fragment) { auto i = by_code[0].find(r.vertex), j = by_code[1].find(mixed(r.fragment, r.control)); if (i == by_code[0].end() || j == by_code[1].end()) { (i == by_code[0].end() ? no_vertex : no_fragment)++; return; } v = i->second; f = j->second; }
+    if (!key_of(r, v, f, w.s, w.text.text, kinds, k)) { no_key++; return; } std::span<const TextureKind, kTextures> all(kinds); Pipe* p = v ? entry(k, part(vertex_parts, k.vertex, true, [&] { return translate_vertex(w.s); }), part(fragment_parts, k.fragment, false, [&] { return translate_fragment(w.s, all); })) : entry(k, clear_vs, clear_fs); make_exact(*p, cache); if (p->exact != Pipe::IMPOSSIBLE) pipe_stats.prepared++; else not_possible++;          // two states may be one pipeline
 }
 void prepare_general(General& g, Place& w, VkPipelineCache cache) { place_program(w.s, *g.program, w.text.text); general_registers(w.s, *g.program, g.clip); if (general(g, !g.program->fragment, w.s, cache)) pipe_stats.prepared++; }
 u32 clip_outputs(const Program& p) { for (size_t i = 0; i < p.text.size(); i += 16) { const u8* w = &p.text[i]; u32 d = (u32)w[12] << 24 | w[13] << 16 | w[14] << 8 | w[15]; if ((d >> 2 & 31) == 5 && d >> 13 & 0xE) return 1; } return 0; }          // writes a distance to the first user clip plane
@@ -123,7 +124,7 @@ void number_programs(Place& s) {
 // Some games keep their programs without Cg's head, so nothing says where one begins. The states name them by their numbers: whatever is still missing is looked for at every place of the game's own programs where one could begin
 // A game that packs its files can say where they lie (kPlaces, made by tools/program_places.py): those places are looked at first, and nothing is searched if they have everything.
 // (as the whole search takes seconds, what was in none of the files is noted and not looked for again until the files change). `step` is asked while it goes on and may say false: stop; then nothing is kept
-bool programs_added;
+bool programs_added; size_t own_programs;                               // own_programs: how many of `programs` are the game's files'; behind them lie those met in play
 bool find_bare(u32 threads, const std::function<bool()>& step) {
     std::unordered_set<u64> vertex; std::unordered_map<u64, std::vector<u32>> fragment; for (const Recipe& r : recipes) { if (r.vertex && !by_code[0].count(r.vertex)) vertex.insert(r.vertex); if (r.fragment && !by_code[1].count(mixed(r.fragment, r.control))) { auto& v = fragment[r.fragment]; if (std::find(v.begin(), v.end(), r.control) == v.end()) v.push_back(r.control); } }
     const size_t all = vertex.size() + fragment.size(); if (!all || program_files.empty()) return false; auto t = Clock::now(); std::vector<std::vector<u8>> files; u64 mark = mixed(0x42415245 ^ std::size(kPlaces), 0x504C4143); std::atomic<bool> stop{ false };
@@ -148,7 +149,7 @@ bool find_bare(u32 threads, const std::function<bool()>& step) {
 void fill(u32 threads = 2, const std::function<bool()>& step = {}) {                                                         // the list and the programs become work
     if (mode == PLAIN) { std::lock_guard l(work_lock); filled = true; work_there.notify_all(); return; } auto s = std::make_unique<Place>(); s->s.memory = &s->text;
     number_programs(*s); if (find_bare(threads, step)) number_programs(*s);
-    if (std::vector<u32> w; stored("programs_met", w)) { auto old = unpack_programs(w); if (!old.empty()) { { Write l; const size_t had = met.size(); for (auto& p : old) { programs.push_back(p); met.push_back(std::move(p)); } std::rotate(met.begin(), met.begin() + (ptrdiff_t)had, met.end()); } number_programs(*s); log("shaders: %zu programs more, met in play before", met.size()); } }
+    own_programs = programs.size(); if (std::vector<u32> w; stored("programs_met", w)) { auto old = unpack_programs(w); if (!old.empty()) { { Write l; const size_t had = met.size(); for (auto& p : old) { programs.push_back(p); met.push_back(std::move(p)); } std::rotate(met.begin(), met.begin() + (ptrdiff_t)had, met.end()); } number_programs(*s); log("shaders: %zu programs more, met in play before", met.size()); } }
     std::deque<std::function<void(Place&)>> all; if (mode != GENERAL) for (const Recipe& r : recipes) all.push_back([&r](Place& w) { prepare_recipe(r, w, device.cache); });
     if (libraries) for (int f = 0; f < 2; f++) for (auto& [code, p] : by_code[f]) for (u32 clip = 0; clip <= (f ? 0 : clip_outputs(*p)); clip++) { place_program(s->s, *p, s->text.text); general_registers(s->s, *p, clip); General* g = general_of(f ? fragment_number(s->s) : mixed(vertex_number(s->s), clip), p, clip); all.push_back([g](Place& w) { prepare_general(*g, w, device.cache); }); }
     std::lock_guard l(work_lock); for (auto& x : all) jobs.push_back(std::move(x)); filled = true; work_there.notify_all();
@@ -198,7 +199,7 @@ void work(bool stays) {
         Pipe* p = nullptr; std::function<void(Place&)> job; { std::unique_lock l(work_lock); work_there.wait(l, [&] { return ending || !wanted.empty() || !jobs.empty() || (filled && !stays); }); if (ending) return; if (!wanted.empty()) { p = wanted.front(); wanted.pop_front(); } else if (!jobs.empty()) { job = std::move(jobs.front()); jobs.pop_front(); } else return; busy++; }
         if (p) { if (make_exact(*p, cache_for_draws()) && p->now != p->linked) pipe_stats.swapped++; } else job(*w);
         bool last; { std::lock_guard l(work_lock); last = !--busy && filled && jobs.empty() && !pipe_stats.ready_after; if (last) pipe_stats.ready_after = std::chrono::duration<double>(Clock::now() - began).count(); }
-        if (last && !ending && !preparing) { log("shaders: %llu of %zu pipelines and general parts are ready, %.2f s after the start%s", pipe_stats.prepared.load(), recipes.size() + generals.size(), pipe_stats.ready_after, step_done ? "" : " (they were not prepared before)"); if ((!step_done || programs_added) && !programs.empty() && libraries) { if (save(device.cache, "pipelines")) store("ready", stamp()); } }
+        if (last && !ending && !preparing) { if (no_vertex + no_fragment + no_key + not_possible) log("shaders: of %zu states these are not ready and will be made while somebody plays: no vertex program %u, no fragment program %u, no key %u, impossible %u", recipes.size(), no_vertex.load(), no_fragment.load(), no_key.load(), not_possible.load()); log("shaders: %llu of %zu pipelines and general parts are ready, %.2f s after the start%s", pipe_stats.prepared.load(), recipes.size() + generals.size(), pipe_stats.ready_after, step_done ? "" : " (they were not prepared before)"); if ((!step_done || programs_added) && !programs.empty() && libraries) { if (save(device.cache, "pipelines")) store("ready", stamp()); } }
         work_there.notify_all();
     }
 }
@@ -228,12 +229,25 @@ static void meet(const Recipe& r, const State& s) {                   // a state
     for (int f = 0; f < 2; f++) { const u64 code = f ? r.fragment : r.vertex; if (!code) continue; const u64 number = f ? mixed(code, r.control) : code, note = mixed(number, f ? 2 : 1); { Read l; if (by_code[f].count(number) || met_numbers.count(note)) continue; }
         Program p{}; p.fragment = f != 0; p.head[10] = (u8)f; if (f) for (int b = 0; b < 4; b++) p.head[24 + b] = (u8)(r.control >> (24 - b * 8)); const bool got = raw_program(s, f != 0, code, p.text) && !p.text.empty(); Write l; met_numbers.insert(note); if (got) { met.push_back(std::move(p)); met_new = true; } }
 }
+// TMX_LATE_TELL=1 (tests): a pipeline that a draw needs and that is not there: is its state in the list, and if not, in which bytes does it differ from the nearest one with the same two programs
+static void late_tell(const Recipe& r, const Pipe& p) {
+    static const bool on = getenv("TMX_LATE_TELL") != nullptr; if (!on || p.now || (!r.vertex && !r.fragment)) return;
+    Read l; if (known.count(r)) { log("late: state %016llX %016llX is in the list, pipeline %s", r.vertex, r.fragment, p.exact == Pipe::NOTHING ? "not made" : p.exact == Pipe::MAKING ? "being made" : "impossible"); return; }
+    const Recipe* best = nullptr; int least = 1000; u32 v = 0, f = 0; for (auto& x : recipes) { v += x.vertex == r.vertex; f += x.fragment == r.fragment; if (x.vertex != r.vertex || x.fragment != r.fragment) continue; int n = 0; for (size_t i = 0; i < sizeof r / 4; i++) n += ((const u32*)&x)[i] != ((const u32*)&r)[i]; if (n < least) least = n, best = &x; }
+    std::string t; if (best) for (size_t i = 0; i < sizeof r / 4; i++) if (((const u32*)best)[i] != ((const u32*)&r)[i]) { char b[48]; snprintf(b, sizeof b, " word %zu %X->%X", i, ((const u32*)best)[i], ((const u32*)&r)[i]); t += b; } log("late: state %016llX %016llX is not in the list (%u with this vertex program, %u with this fragment program)%s%s", r.vertex, r.fragment, v, f, best ? ", nearest:" : ", never together", t.c_str());
+}
+// The list knows a game's scene in 8 bits. Behind scene_place (gpu.h) it lies in floats while HDR or a colour is wanted: the same states once more with that target, made behind the game as soon as it is wanted for the first time
+static std::deque<Recipe> in_floats_too; static std::atomic<bool> floats_asked;
+void pipes_in_floats() {
+    if (scene_place == ~0u || mode == PLAIN || floats_asked.exchange(true)) return; std::vector<const Recipe*> now; { Write l; for (const Recipe& r : recipes) if (r.vertex && r.fragment && r.formats[0] == VK_FORMAT_B8G8R8A8_UNORM && !r.formats[1]) { Recipe x = r; x.formats[0] = VK_FORMAT_R16G16B16A16_SFLOAT; x.curve |= 0x10000; if (known.count(x)) continue; in_floats_too.push_back(x); now.push_back(&in_floats_too.back()); } }
+    { std::lock_guard l(work_lock); for (const Recipe* r : now) jobs.push_back([r](Place& w) { prepare_recipe(*r, w, cache_for_draws()); }); } work_there.notify_all(); if (!now.empty()) log("shaders: %zu states once more for a scene in floats", now.size());
+}
 static Pipe* learnt(Pipe* p, const Recipe& r) { p->asked = true; Write w; if (known.insert(r).second) { learned.push_back(r); pipe_stats.learned++; } return p; }
 static Pipe* at_once(Pipe* p) {                                       // the draw waits
     if (p->now || p->exact == Pipe::IMPOSSIBLE || ending) return p; Ticks t{ chip_stats.making }; if (make_exact(*p, cache_for_draws())) { pipe_stats.late++; chip_stats.pipelines++; } else p->exact.wait(Pipe::MAKING); return p;
 }
 Pipe* pipe_of(const PipeKey& k, const State& s, std::span<const TextureKind, kTextures> kinds, VertexPart* vs, FragmentPart* fs) {
-    Pipe* p = entry(k, vs, fs); if (!p->asked) { const Recipe r = recipe_of(k, s, kinds); meet(r, s); learnt(p, r); } if (p->now) return p;
+    Pipe* p = entry(k, vs, fs); if (!p->asked) { const Recipe r = recipe_of(k, s, kinds); late_tell(r, *p); meet(r, s); learnt(p, r); } if (p->now) return p;
     if (p->exact != Pipe::IMPOSSIBLE && link(*p, s, kinds)) { if (mode != GENERAL && p->exact == Pipe::NOTHING) { std::lock_guard l(work_lock); wanted.push_back(p); work_there.notify_one(); } return p; } return at_once(p);
 }
 Pipe* clear_pipe(PipeKey k) { k.vertex = k.fragment = 0; Pipe* p = entry(k, clear_vs, clear_fs); if (!p->asked) { static const TextureKind none[kTextures]{}; static const State empty{}; learnt(p, recipe_of(k, empty, none)); } return at_once(p); }
@@ -257,7 +271,7 @@ static void finish() {
 static void drop() {
     VkDevice d = device.device; for (auto& [k, p] : pipes) { if (p->now != p->linked) vkDestroyPipeline(d, p->now, nullptr); vkDestroyPipeline(d, p->linked, nullptr); } for (auto& [k, p] : outputs) vkDestroyPipeline(d, p, nullptr); for (auto& [k, g] : generals) vkDestroyPipeline(d, g->made, nullptr); for (VkPipeline& p : inputs) { vkDestroyPipeline(d, p, nullptr); p = VK_NULL_HANDLE; } vkDestroyPipeline(d, nothing.made, nullptr); nothing.made = VK_NULL_HANDLE; nothing.tried = false;
     for (auto& [k, v] : vertex_parts) vkDestroyShaderModule(d, v->module.made, nullptr); for (auto& [k, f] : fragment_parts) vkDestroyShaderModule(d, f->module.made, nullptr); vkDestroyShaderModule(d, clear_vs->module.made, nullptr); vkDestroyShaderModule(d, clear_fs->module.made, nullptr); delete clear_vs; delete clear_fs; vkDestroyPipelineLayout(d, clears, nullptr); vkDestroyPipelineCache(d, late_cache, nullptr); late_cache = VK_NULL_HANDLE;
-    near_vertex = {}; near_fragment = {}; pipes.clear(); outputs.clear(); generals.clear(); vertex_parts.clear(); fragment_parts.clear(); programs.clear(); met.clear(); met_numbers.clear(); met_new = false; by_code[0].clear(); by_code[1].clear(); recipes.clear(); known.clear(); learned.clear(); wanted.clear(); jobs.clear();
+    near_vertex = {}; near_fragment = {}; pipes.clear(); outputs.clear(); generals.clear(); vertex_parts.clear(); fragment_parts.clear(); programs.clear(); in_floats_too.clear(); floats_asked = false; met.clear(); met_numbers.clear(); met_new = false; by_code[0].clear(); by_code[1].clear(); recipes.clear(); known.clear(); learned.clear(); wanted.clear(); jobs.clear();
 }
 void pipes_stop() { if (!clears) return; finish(); log("shaders: %llu prepared; %llu pipelines were made while a draw waited, %llu joined out of general parts and %llu of them replaced; %llu programs translated for draws, %llu states learned", pipe_stats.prepared.load(), pipe_stats.late.load(), pipe_stats.linked.load(), pipe_stats.swapped.load(), pipe_stats.translated.load(), pipe_stats.learned.load()); if (made_by_draws() != saved_at) save_now(); drop(); clears = VK_NULL_HANDLE; halted = false; }
 // TMX_PIPE_TRACE=FILE: a line for every picture: its number, how long after the one before (ms), how much of that a draw waited for pipelines, for translating programs, for joining general parts (ms), pipelines made meanwhile, joined, exact ones that took over
@@ -275,6 +289,7 @@ bool pipes_prepare(u32 threads, const std::function<bool(u32, u32)>& step, std::
     programs = std::move(f.programs); if (!programs.empty()) store("programs", pack_programs(programs)); bool on = true; fill(threads, [&] { return on = on && step(0, 0); }); if (!on) { drop(); clears = VK_NULL_HANDLE; return false; } if (programs.empty()) { if (trouble) *trouble = "No shaders were found in the game's files."; drop(); clears = VK_NULL_HANDLE; return false; }
     u32 all = (u32)jobs.size(), done = 0; bool go = step(0, all); for (u32 i = 0; i < threads; i++) pool.emplace_back(work, false); Clock::time_point saved = Clock::now(); auto pause = std::chrono::milliseconds(700);
     while (go && done < all) { Sleep(50); { std::lock_guard l(work_lock); done = all - (u32)(jobs.size() + busy); } go = step(done, all); if (done < all && Clock::now() - saved > pause) { auto t = Clock::now(); save(device.cache, "pipelines"); saved = Clock::now(); pause = std::max(pause, std::chrono::duration_cast<std::chrono::milliseconds>((saved - t) * 12)); } }          // stopped or killed in between: the next time goes on from the last file. The file grows, so the pauses do too: writing never takes more than a twelfth of the time
-    finish(); if (save(device.cache, "pipelines") && go) store("ready", stamp()); drop(); clears = VK_NULL_HANDLE; return go;
+    finish(); programs.erase(programs.begin() + (ptrdiff_t)std::min(own_programs, programs.size()), programs.end()); if (save(device.cache, "pipelines") && go) store("ready", stamp());      // the mark is compared at a start, before those met in play are added: with them in it the step was never done
+    drop(); clears = VK_NULL_HANDLE; return go;
 }
 }

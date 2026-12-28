@@ -36,13 +36,13 @@ struct SpuMfc { u32 lsa, eah, eal, size, tag, tag_mask, tag_update, stalled, ato
 struct Spu {
     V r[128];
     u8* ls; u32 bias, depth, fpscr, srr0; bool int_enabled, opened;                // opened: interrupts were shut and an instruction has just let them in
-    struct { const SpuProgram* program; u32 bias, lo, hi; u64 used; } loaded[16]; u32 loaded_count; u64 clock;   // lo, hi: what is left of it in local store, others may have overwritten its beginning or end
+    struct { const SpuProgram* program; u32 bias, lo, hi; u64 used; } loaded[64]; u32 loaded_count; u64 clock;   // lo, hi: what is left of it in local store, others may have overwritten its beginning or end
     SpuUntil* until; u32 nested, resume;                                    // runs inside the outermost; where that one goes on after kUnwind
     void* thread;                                                           // the runtime's own
     u32 at, wait; u64 interpreted; u32 interpreted_at, patience;            // last channel instruction; instructions that were not translated. wait, patience: loops that go
     SpuMfc mfc;                                                             // round in the plain version of a function before it tries the quick one again
 };
-static_assert(sizeof(Spu) == 2704 && offsetof(Spu, mfc) == 2656 && offsetof(Spu, interpreted) == 2640);   // the runtime and spu.lib may have been compiled at different times
+static_assert(sizeof(Spu) == 4240 && offsetof(Spu, mfc) == 4192 && offsetof(Spu, interpreted) == 4176);   // the runtime and spu.lib may have been compiled at different times
 
 // ---- provided by the runtime
 u32 spu_read_channel(Spu& c, u8* ls, u32 channel);                          // blocks where the console would

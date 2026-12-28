@@ -83,6 +83,9 @@ static string text_of(const Told& t) {
     if (t.kind == Told::SAVE) return "{\"t\":\"save_loaded\",\"frame\":" + std::to_string(t.frame) + "}\n"; return "{\"t\":\"casual\",\"reason\":" + in_quotes(t.word) + "}\n";
 }
 static string hello() { return "{\"t\":\"hello\",\"sdk\":1,\"console\":" + in_quotes(who.console) + ",\"memory\":false" + (who.game.empty() ? "" : ",\"game\":" + in_quotes(who.game)) + (who.version.empty() ? "" : ",\"version\":" + in_quotes(who.version)) + "}\n"; }
+static string names() {                                                // "native_list". Their points are made from an Xbox 360's: up to 10 are 5, up to 25 are 10, up to 50 are 25, more are 50
+    if (who.names.empty()) return ""; string s = "{\"t\":\"native_list\",\"achievements\":[", between; for (auto& n : who.names) { s += between + "{\"id\":" + std::to_string(n.number) + ",\"title\":" + in_quotes(n.title) + ",\"description\":" + in_quotes(n.detail) + ",\"gamerscore\":" + std::to_string(n.points <= 5 ? 10 : n.points * 2) + "}"; between = ","; } return s + "]}\n";
+}
 static string news() { std::lock_guard l(guard); string s; for (auto& t : told) if (!t.sent) { t.sent = true; s += text_of(t); } return s; }
 static void say(const string& s) { if (who.say) who.say(s.c_str()); }
 string word_of(const string& s, const string& key) {
@@ -98,7 +101,7 @@ static void heard(const string& s, string& answer) {
 static void talk() {
     for (int misses = 0; running;) {
         if (!line->open(session)) { if (!misses++) say(line->refused ? "the launcher has named its line in a way that is not taken here: it does not hear of trophies" : "the launcher does not answer yet"); line->rest(misses < TRIES ? AGAIN : SELDOM); continue; }
-        misses = 0; string came, goes = hello(), answer; { std::lock_guard l(guard); for (auto& t : told) if (t.kind == Told::TROPHY) t.sent = false; } on_line = true; say("connected with the launcher"); bool skip = false;
+        misses = 0; string came, goes = hello() + names(), answer; { std::lock_guard l(guard); for (auto& t : told) if (t.kind == Told::TROPHY) t.sent = false; } on_line = true; say("connected with the launcher"); bool skip = false;
         while (running) {
             goes += news(); if (!line->step(came, goes, -1)) break;
             for (size_t e; (e = came.find('\n')) != string::npos; came.erase(0, e + 1)) { if (!skip) heard(came.substr(0, e), answer); skip = false; } if (came.size() > LONGEST) { came.clear(); skip = true; } goes += answer; answer.clear(); }

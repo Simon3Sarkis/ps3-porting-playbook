@@ -35,10 +35,14 @@ static void hush() { for (u32 p = 0; p < PORTS; p++) input::rumble(p, 0, 0); }
 // "20:lx-=25/3": a stick that is pushed only so many percent (a stick that drifts, a game's own dead zone).
 // "20:p2=cross" is a second player, who is there from the start when the text (not a file) has such a press. The file is looked at every 100 ms, with TMX_PRESS_MS=8 every 8: for a player outside the game that has to aim.
 struct Press { double from, to; PadInput input; u32 port; int percent = 100; }; static std::vector<Press> presses; struct Move { double at; float right, down; }; static std::vector<Move> moves; static const char* press_text = getenv("TMX_PRESS");
+// "20:key=W/0.5" is a key of the keyboard (a letter, a digit, or the number of a code of Windows, 0x10 and up: key=0x20 is Space, key=2 the right mouse button), and "20:hand=300=-50" the way of the mouse as Windows would tell it: both go through the whole input layer, settings and all
+struct Fed { double from, to; int code, stage; float right, down; }; static std::vector<Fed> fed;
 static void add_presses(const std::string& s, double since) {
     for (size_t a = 0, b; a < s.size(); a = b + 1) {
         b = std::min(s.find_first_of(", \r\n", a), s.size()); std::string x = s.substr(a, b - a), n = x; if (x.empty()) continue; double at = 0, held = 0.2; if (size_t k = n.find(':'); k != n.npos) { at = atof(n.c_str()); n = n.substr(k + 1); } if (size_t k = n.find('/'); k != n.npos) { held = atof(n.c_str() + k + 1); n.resize(k); }
         if (float r, d; sscanf(n.c_str(), "mouse=%f=%f", &r, &d) == 2) { moves.push_back({ since + at, r, d }); continue; }
+        if (float r, d; sscanf(n.c_str(), "hand=%f=%f", &r, &d) == 2) { fed.push_back({ since + at, 0, 0, 0, r, d }); continue; }
+        if (n.starts_with("key=") && n.size() > 4) { fed.push_back({ since + at, since + at + held, n.size() == 5 && isalpha((u8)n[4]) ? toupper(n[4]) : (int)strtol(n.c_str() + 4, nullptr, 0), 0, 0, 0 }); continue; }
         u32 port = 0; if (n.starts_with("p2=")) { port = 1; n.erase(0, 3); }
         int percent = 100; if (size_t k = n.find('='); k != n.npos) { percent = std::clamp(atoi(n.c_str() + k + 1), 0, 100); n.resize(k); }
         if (int i = pad_input_named(n); i >= 0) presses.push_back({ since + at, since + at + held, (PadInput)i, port, percent }); else log("TMX_PRESS: %s is not known", x.c_str());
@@ -48,17 +52,26 @@ static std::atomic<u32> send_mask; static u32 sending; static double send_until;
 void pads_send(PadInput i) { send_mask |= 1u << i; }
 static std::atomic<u32> guard_mask, guard_seen; static std::atomic<double> guard_until; static u32 guard_held;       // guard_held: for two ports, 16 bits each
 void pads_guard(u32 mask) { guard_mask = mask; guard_until = seconds() + 0.3; } u32 pads_guarded() { const u32 s = guard_seen.exchange(0); return seconds() < guard_until + 0.7 ? s : 0; }      // nobody asked for a second: another page stood there (EXIT GAME?), and what was pressed then is not for now
+static void read_text();
 static void read_presses() {
+    read_text(); if (fed.empty()) return; input::test_keys(); const double t = seconds();
+    for (auto& f : fed) { if (!f.code) { if (t >= f.from) input::feed_mouse((int)f.right, (int)f.down), f.from = 1e30; continue; } if (f.stage == 0 && t >= f.from) input::feed_key(f.code, true), f.stage = 1; else if (f.stage == 1 && t >= f.to) input::feed_key(f.code, false), f.stage = 2; }
+    std::erase_if(fed, [](const Fed& f) { return f.stage == 2 || f.from > 1e29; });
+}
+static void read_text() {
     static bool first = true; static u64 next; static long seen; if (!press_text) return; if (*press_text != '@') { if (first) add_presses(press_text, 0); first = false; return; } u64 now = micros(); static const u64 every = [] { const char* t = getenv("TMX_PRESS_MS"); int k = t ? atoi(t) : 0; return (u64)(k > 0 ? k : 100) * 1000; }(); if (now < next) return; next = now + every;
-    if (FILE* f = fopen(press_text + 1, "rb")) { std::string s; fseek(f, 0, SEEK_END); long n = ftell(f); if (n > seen) { s.resize(n - seen); fseek(f, seen, SEEK_SET); s.resize(fread(s.data(), 1, s.size(), f)); size_t end = s.rfind('\n'); s.resize(end == s.npos ? 0 : end + 1); seen += (long)s.size(); } fclose(f); add_presses(s, seconds()); }   // whole lines only
+    static FILE* f; if (!f) f = fopen(press_text + 1, "rb");      /* stays open: opening it 60 times a second cost 25 ms again and again while somebody wrote to it (a virus scanner looks at each opening), and 340 "hitches" of the game were this test's own */
+    if (f) { std::string s; fseek(f, 0, SEEK_END); long n = ftell(f); if (n > seen) { s.resize(n - seen); fseek(f, seen, SEEK_SET); s.resize(fread(s.data(), 1, s.size(), f)); size_t end = s.rfind('\n'); s.resize(end == s.npos ? 0 : end + 1); seen += (long)s.size(); } add_presses(s, seconds()); }   // whole lines only
 }
 // A pretended DualSense that is plugged into this PC, for automatic runs: TMX_PLUG="26:start,40:r2/0.3" (as TMX_PRESS; "40:r2=35/2" pulls the trigger 35 % of its way). Its presses go the whole way of a real one: through SDL, the player's own buttons, and the page that asks for a new button.
 // What the game sends back to its triggers stands in the log. The window counts as in front.
 static const char* const plug_text = getenv("TMX_PLUG");
 static void plug(u32 port) {
-    static const int kCode[16] = { 4, 7, 8, 6, 11, 14, 12, 13, -1, -2, 9, 10, 3, 1, 0, 2 }; SetThreadDescription(GetCurrentThread(), L"pretended controller"); const u32 id = input::pretend(input::DUALSENSE); if (!id) { log("TMX_PLUG: no pretended controller"); return; }
+    static const int kCode[16] = { 4, 7, 8, 6, 11, 14, 12, 13, -1, -2, 9, 10, 3, 1, 0, 2 }; SetThreadDescription(GetCurrentThread(), L"pretended controller"); u32 id = input::pretend(input::DUALSENSE); if (!id) { log("TMX_PLUG: no pretended controller"); return; }
     std::vector<Press> own; { Lock l; std::swap(own, presses); add_presses(plug_text, 0); std::swap(own, presses); } std::erase_if(own, [&](const Press& x) { return x.port != port; }); u32 was = 0; u8 gave[16]{}; u32 effects = 0; std::string told;
+    float away = 0, back = 0; u32 whose = 0; if (const char* e = getenv("TMX_PLUG_AWAY")) sscanf(e, "%u:%f:%f", &whose, &away, &back);      // "2:60:66": the second player's falls asleep at 60 s and is there again at 66 s, as one without a cable does
     for (;; Sleep(4)) {
+        if (whose == port + 1 && back > away && seconds() > away) { input::pretend_gone(id); while (seconds() < back) Sleep(4); id = input::pretend(input::DUALSENSE); away = back = 0; was = 0; std::fill(std::begin(gave), std::end(gave), (u8)0); if (!id) return; }
         const double now = seconds(); u32 is = 0; u8 give[16]{}; for (auto& x : own) if (now >= x.from && now < x.to) { is |= 1u << x.input; if (x.input < 16) give[x.input] = (u8)(x.percent * 255 / 100); }
         for (u32 i = 0; i < 16; i++) if (give[i] != gave[i]) input::pretend_button(id, kCode[i] < 0 ? input::PAD_L2 + (kCode[i] == -2) : input::PAD_CODE + kCode[i], gave[i] = give[i]);
         for (u32 a = 0; a < 4; a++) if ((is ^ was) >> (16 + 2 * a) & 3) input::pretend_stick(id, (int)a, is >> (16 + 2 * a) & 1 ? -32768 : is >> (17 + 2 * a) & 1 ? 32767 : 0); was = is;

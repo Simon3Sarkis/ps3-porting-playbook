@@ -14,7 +14,9 @@
 #pragma comment(lib, "bcrypt.lib")
 namespace fs = std::filesystem; using rex::ui::setup::StepContext;
 namespace tmx::ui {
-const std::vector<Parcel>& update_parcels() { static const std::vector<Parcel> none; return none; }
+const std::vector<Parcel>& update_parcels() {                         // game.txt, [update] from_maker: one address for each package, in the same order; else none, and the player brings them
+    static const std::vector<Parcel> all = [] { std::vector<Parcel> v; auto& g = game_file(); if (g.from_maker.size() != g.packages.size()) return v; auto keep = [](std::string s) { return (new std::string(std::move(s)))->c_str(); };
+        for (size_t i = 0; i < g.packages.size(); i++) { const std::string& u = g.from_maker[i].url; const std::string& n = g.packages[i].version; v.push_back({ keep("Update " + n.substr(n[0] == '0')), u.c_str(), keep(u.substr(u.rfind('/') + 1)), g.packages[i].bytes, g.from_maker[i].sha256.c_str() }); } return v; }(); return all; }
 // One build that this port was tested with, not "the newest": a program that nobody has looked at is not started
 const Parcel kRpcs3Parcel = { "RPCS3", "https://github.com/RPCS3/rpcs3-binaries-win/releases/download/build-127867be7ace3eb40b2bdc0ac0b2e75bfedce18b/rpcs3-v0.0.44-20783-127867be_win64_msvc.7z", "rpcs3.7z", 36659823, "86704603ad1889da591bed5cfa05b57631681e931db2b3482f176e7be6fde79d" };
 const Parcel kSystemParcel = { "PS3 system software 4.93", "http://dus01.ps3.update.playstation.net/update/ps3/image/us/2026_0318_a2b60b6ac1d2e49e230144345616927c/PS3UPDAT.PUP", "PS3UPDAT.PUP", 206197916, "158471fd834f8ea8036136b6aab43cd86c7ba73d79ca30e0af3c0fe0001cf365" };

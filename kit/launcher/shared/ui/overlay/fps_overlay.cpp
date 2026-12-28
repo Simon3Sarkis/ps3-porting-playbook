@@ -9,7 +9,8 @@
  * time); Windows (GetSystemTimes for CPU use, the process's working set for RAM); DXGI's video
  * memory info for the adapter the game uses (VRAM); NVML loaded from the NVIDIA driver at run
  * time (GPU use, temperature, power); HWiNFO's shared memory when the player runs HWiNFO with
- * "Shared Memory Support" (CPU temperature and power). Anything missing shows "-". The values
+ * "Shared Memory Support", MSI Afterburner's shared memory and Windows' own energy counters (CPU
+ * temperature and power; cpu_sensors.h). What this PC does not give is left out. The values
  * are read on a thread of the overlay's own, a few times a second; the render thread only
  * copies them.
  *
@@ -23,6 +24,7 @@
  */
 #include "fps_overlay.h"
 #include "overlay_text.h"
+#include "cpu_sensors.h"
 
 #ifdef _WIN32
 #pragma comment(lib, "dxgi.lib")
@@ -396,12 +398,15 @@ class Sampler {
         s.gpu_watts = float(value) / 1000.0f;
       }
     }
-    float temp, watts;
+    float temp = -1000.0f, watts = -1.0f, ab_temp = -1000.0f, ab_watts = -1.0f;
     if (hwinfo_.Read(temp, watts)) {
       hwinfo_seen_ = true;
-      s.cpu_temp = temp;
-      s.cpu_watts = watts;
+    } else {
+      temp = -1000.0f;
+      watts = -1.0f;
     }
+    afterburner_.Read(ab_temp, ab_watts);
+    rex::ui::overlay_sensors::Choose(temp, watts, energy_.Watts(), ab_temp, ab_watts, s.cpu_temp, s.cpu_watts);
     return s;
   }
 #endif
@@ -424,6 +429,8 @@ class Sampler {
   Nvml nvml_;
   bool nvml_tried_ = false;
   HwInfo hwinfo_;
+  rex::ui::overlay_sensors::Afterburner afterburner_;
+  rex::ui::overlay_sensors::EnergyMeter energy_;
 #endif
   uint64_t last_idle_ = 0, last_total_ = 0;
   std::thread thread_;  // last: starts after the members above exist
@@ -580,6 +587,11 @@ void PerfOverlay::Draw(ImDrawList* list, const FrameStats& stats, ImmediateDrawe
     rows.push_back({Upper("CPU", up), pct(s.cpu_percent), deg(s.cpu_temp), watts(s.cpu_watts)});
     rows.push_back({Upper("GPU", up), pct(s.gpu_percent), deg(s.gpu_temp), watts(s.gpu_watts)});
     rows.push_back({Upper("RAM", up), gb(s.ram_gb), Upper("VRAM", up), gb(s.vram_gb)});
+    for (int r = 0; r < 2; ++r) {      // a value that this PC doesn't give: nothing, instead of a "-" (the person the port is for, 27 December 2026)
+      for (int c = 2; c < 4; ++c) {
+        if (rows[r].cells[c] == "-") rows[r].cells[c].clear();
+      }
+    }
     for (const Row& r : rows) {
       for (int c = 0; c < 4; ++c) {
         col_w[c] = std::max(col_w[c], body_font.Width(r.cells[c]));
@@ -592,7 +604,7 @@ void PerfOverlay::Draw(ImDrawList* list, const FrameStats& stats, ImmediateDrawe
       line_pieces.push_back({rows[r].cells[0] + " ", true, false, wide});
       line_pieces.push_back({rows[r].cells[1]});
       for (int c = 2; c < 4; ++c) {
-        if (rows[r].cells[c] != "-") {  // a value this PC doesn't give is left out of the line
+        if (!rows[r].cells[c].empty()) {  // a value this PC doesn't give is left out of the line
           line_pieces.push_back({rows[r].cells[c], false, false, col_gap});
         }
       }

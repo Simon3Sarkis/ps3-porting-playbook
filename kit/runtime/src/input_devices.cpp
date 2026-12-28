@@ -3,6 +3,7 @@
 #include "input_haptics.h"
 #include <SDL3/SDL.h>
 #include <atomic>
+#include <cstdlib>
 typedef unsigned __int64 QWORD;                                         // NEXTRAWINPUTBLOCK needs it and no Windows header has it
 
 namespace tmx::input {
@@ -93,8 +94,11 @@ static void take(int k, double t) {  // what the controller does now
 // Real haptics (haptics.h). Which way there is for this controller: 0 none, 1 the coils of a DualSense on its cable, 2 the tones of a Switch controller
 static std::atomic<bool> pretends{ false };                           // a test has made up a controller: the coils of a real one on this PC are none of its business
 static bool one_wired;                                                 // exactly one DualSense hangs on a cable, looked at before each round: with a second one nobody knows whose sound output it is, so both keep their motors
+// A test never shakes, clicks or pushes in anybody's hands, whatever its script has forgotten (the person the port is for, 27 December 2026: the Steam Deck lies beside them while it is tested). Players never have these variables. TMX_FEEL=1: a test that is about just that
+static const bool hands_off = [] { auto there = [](const char* n) { const char* e = getenv(n); return e && *e; }; const char* f = getenv("TMX_FEEL"); return (there("TMX_SECONDS") || there("TMX_PRESS") || there("TMX_TAPE")) && !(f && *f == '1'); }();
 static int way_of(const Device& i, int how) { if (!how || i.port < 0 || i.twin) return 0; if (i.kind == DUALSENSE) return !i.wireless && one_wired && line_there() ? 1 : 0; return i.kind == SWITCH_PRO || i.kind == JOYCON_PAIR || i.kind == JOYCON_LEFT || i.kind == JOYCON_RIGHT ? 2 : 0; }
 static void haptic(int k, double t) {
+    if (hands_off) return;
     Open& o = open_pads[k]; Device info; int how, strength; uint8_t small, large; bool still; { Lock l; const Slot& s = slots[k]; info = s.info; how = config.haptics; strength = config.haptics_strength; small = s.small; large = s.large; still = over || !front || paused_by_us || lesson.on || !s.there; }
     const int way = o.refused && info.kind != DUALSENSE ? 0 : way_of(info, how); if (way != o.way) { if (o.way == 2 && !way) { Uint8 p[HD_PACKET]; Feeling::Tones none[2]{}; hd_packet(none, p); SDL_SendGamepadEffect(o.pad, p, sizeof p); } o.way = way; o.feeling.quiet(); Lock l; slots[k].fresh = true; }      // the motors begin or end now
     if (!way || t - o.haptic_at < (way == 2 ? 0.03 : 0.008)) return; const float dt = (float)std::min(t - o.haptic_at, .1); o.haptic_at = t; Happens h; if (!still && how == (int)Haptics::FULL && host.happens) host.happens((uint32_t)info.port, h);
@@ -104,10 +108,10 @@ static void haptic(int k, double t) {
     tell(o.feeling); Feeling::Tones two[2]{}; if (!still) o.feeling.tones(two, dt, (Haptics)how, strength / 100.f); Uint8 p[HD_PACKET]; hd_packet(two, p); const bool moves = !hd_rests(p); if ((moves || o.tones) && !over && !SDL_SendGamepadEffect(o.pad, p, sizeof p)) { o.refused = true; say("haptics: \"%s\" does not take them (%s), its motors are used", info.name.c_str(), SDL_GetError()); } o.tones = moves;
 }
 // One DualSense on a cable that plays: its sound output is asked for. Two of them: input_haptics.cpp says so and leaves them alone
-static void haptic_line() { int wired = 0, mine = 0; bool wanted; { Lock l; wanted = config.haptics && !over; for (auto& s : slots) if (s.there && s.info.kind == DUALSENSE && !s.info.wireless && !s.info.twin) wired++, mine += s.info.port >= 0; } one_wired = wired == 1; line_want(wanted && one_wired && mine && !pretends); }
+static void haptic_line() { int wired = 0, mine = 0; bool wanted; { Lock l; wanted = config.haptics && !over && !hands_off; for (auto& s : slots) if (s.there && s.info.kind == DUALSENSE && !s.info.wireless && !s.info.twin) wired++, mine += s.info.port >= 0; } one_wired = wired == 1; line_want(wanted && one_wired && mine && !pretends); }
 static void give(int k, double t) {  // motors, light
     Open& o = open_pads[k]; uint8_t small, large; uint32_t rgb; int port, strength, motors, colour; Device info; { Lock l; Slot& s = slots[k]; bool renew = o.moving && t - o.sent_at > 0.5; if (over || (!s.fresh && !renew)) return; s.fresh = false; info = s.info; small = s.small; large = s.large; rgb = s.rgb; port = info.port; strength = config.rumble; motors = config.trigger_motors; colour = config.light; }
-    if (port < 0 || o.way) small = large = 0; auto low = (Uint16)(large * 257 * strength / 100), high = (Uint16)(small ? 65535 * strength / 100 : 0);   // left motor heavy and slow, right one light and fast, as on the console
+    if (port < 0 || o.way || hands_off) small = large = 0; auto low = (Uint16)(large * 257 * strength / 100), high = (Uint16)(small ? 65535 * strength / 100 : 0);   // left motor heavy and slow, right one light and fast, as on the console
     bool moving = low || high; if (moving || o.moving) { SDL_RumbleGamepad(o.pad, low, high, moving ? 1000 : 0); if (info.trigger_rumble) SDL_RumbleGamepadTriggers(o.pad, motors ? low : 0, motors ? low : 0, moving && motors ? 1000 : 0); o.sent_at = t; } o.moving = moving; o.low = low; o.high = high;   // one second at most without us
     if (port != o.port_sent) { SDL_SetGamepadPlayerIndex(o.pad, port); o.port_sent = port; }
     if (info.light) { static const uint32_t kPlayer[4] = { 0x000040, 0x400000, 0x004000, 0x200020 }, kColour[8] = { 0, 0xFF0000, 0x00FF00, 0x0000FF, 0xFFC000, 0xFF4000, 0x8000FF, 0xFFFFFF }; uint32_t c = rgb != 0xFFFFFFFF ? rgb : colour >= 0 ? kColour[colour & 7] : kPlayer[std::max(port, 0) & 3]; if (c != o.rgb_sent) { SDL_SetGamepadLED(o.pad, (Uint8)(c >> 16), (Uint8)(c >> 8), (Uint8)c); o.rgb_sent = c; } }
@@ -115,7 +119,7 @@ static void give(int k, double t) {  // motors, light
 }
 
 static void feel(int k, double t) {                                   // the triggers of a DualSense (input_triggers.h). Sent when something changes, and not too often: by radio every packet takes its time
-    Open& o = open_pads[k]; Device info; int strength; uint32_t job[2] = {}; { Lock l; const Slot& s = slots[k]; if (!s.there || !s.info.adaptive_triggers) return; info = s.info; strength = !front || s.info.port < 0 || s.info.twin || paused_by_us || lesson.on ? 0 : config.adaptive;
+    Open& o = open_pads[k]; Device info; int strength; uint32_t job[2] = {}; { Lock l; const Slot& s = slots[k]; if (hands_off || !s.there || !s.info.adaptive_triggers) return; info = s.info; strength = !front || s.info.port < 0 || s.info.twin || paused_by_us || lesson.on ? 0 : config.adaptive;
         for (int side = 0; side < 2; side++) for (int i = 0; i < 16; i++) for (int c : config.pad[i]) if (c == PAD_L2 + side) job[side] |= 1u << i; }      // the player may have given the triggers other jobs: then those are felt there, and nothing of L2 or R2
     if (!strength && !o.touched) { memset(o.press_at, 0, 2); memset(o.let_at, 0, 2); return; } if (!strength || !host.triggers) o.feel = {}; else if (t - o.feel_at >= 0.01) { o.feel_at = t; o.feel = {}; host.triggers((uint32_t)info.port, o.feel); }
     uint8_t b[2 * FEEL_BYTES]; for (int side = 0; side < 2; side++) { Feel f; for (int i = 0; i < 16 && f.kind == Feel::LOOSE; i++) if (job[side] >> i & 1) f = i == L2 ? o.feel.left : i == R2 ? o.feel.right : o.feel.other[i]; feel_bytes(f, strength, b + side * FEEL_BYTES); const bool waits = f.counts && strength && f.kind != Feel::LOOSE; o.press_at[side] = (uint8_t)(waits ? (f.kind == Feel::SHOT ? std::min<int>(f.to, 8) : std::min<int>(f.from, 8)) * 10 : 0); o.let_at[side] = (uint8_t)(waits ? std::max(0, std::min<int>(f.from, 8) * 10 - 5) : 0); }

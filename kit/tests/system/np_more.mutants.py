@@ -1,0 +1,1 @@
+[('np', 'SIGNALING(sceNpSignalingDestroyCtx, false, SIGNALING_CTX_NOT_FOUND)', 'SIGNALING(sceNpSignalingDestroyCtx, false, OK)', 'npmore'), ('np', 'LIB(sceNpUtilBandwidthTestAbort) { NpLock l; return bandwidth_on ? (u64)OK : NP_NOT_INITIALIZED; }', 'LIB(sceNpUtilBandwidthTestAbort) { return OK; }', 'npmore')]

@@ -178,9 +178,14 @@ struct Film {                                                         // what th
     bool begin() { const sail::Avi& a = d->avi; if (!file.open(d->uri)) return false; const sail::Stream& v = video(); pictures.start(a.width, a.height, v.tag ? v.tag : v.handler); if (has_sound = d->sound >= 0; has_sound) { const sail::Stream& s = a.stream[(size_t)d->sound]; if (s.tag != 0x55) stop("a film has sound of kind %X, which is not written yet (MP3 is 55)", s.tag); sound.start(s.frequency, s.channels); } length = (double)v.length * v.scale / v.rate; rewind(); return true; }
     void rewind() { file.seek(d->avi.movie); number = shown = 0; ended = false; waiting.clear(); }
     void add(Player& p, std::vector<u8>&& x, LONGLONG n) { const sail::Stream& v = video(); const double t = (double)n * v.scale / v.rate; shown = std::max(shown, (u32)n + 1); std::lock_guard l(p.lock); p.last_due = offset + (double)(n + 1) * v.scale / v.rate; p.pictures.push_back({ std::move(x), offset + t, (u64)(t * 90000) }); }
+#ifdef _WIN32
+    static constexpr size_t kNothing = 8;                             // a piece of 8 bytes says "no new picture" (DivX packs two into the piece before it). Windows' decoder has given both already
+#else
+    static constexpr size_t kNothing = 0;                             // libavcodec keeps the second one back until this piece comes: left out, the film behind a menu fell into blocks (Steam Deck, 27 December 2026)
+#endif
     bool step(Player& p) {                                             // one piece of work; false: there is enough ahead
         size_t ready; double ahead; { std::lock_guard l(p.lock); ready = p.pictures.size(); ahead = (double)p.samples.size() / 2 / RATE; }
-        if (ready < 6 && !waiting.empty()) { std::vector<u8> x = std::move(waiting.front()); waiting.pop_front(); if (x.size() > 8 && !pictures.picture(x.data(), (u32)x.size(), number, [&](std::vector<u8>&& y, LONGLONG n) { add(p, std::move(y), n); })) log("film: picture %u is damaged", number); number++; return true; }
+        if (ready < 6 && !waiting.empty()) { std::vector<u8> x = std::move(waiting.front()); waiting.pop_front(); if (x.size() > kNothing && !pictures.picture(x.data(), (u32)x.size(), number, [&](std::vector<u8>&& y, LONGLONG n) { add(p, std::move(y), n); })) log("film: picture %u is damaged", number); number++; return true; }
         if (ended) { if (ready >= 6) return false; bool again; { std::lock_guard l(p.lock); again = p.repeat; if (!again && !p.all_read) { p.all_read = true; } else if (!again) return false; } pictures.end([&](std::vector<u8>&& y, LONGLONG n) { add(p, std::move(y), n); }); if (again) { offset += length; pictures.flush(); rewind(); return true; } return true; }
         if (!waiting.empty() && (!has_sound || ahead > 0.4)) return false;
         u8 h[12]; if (file.read(h, 8) != 8) { ended = true; return true; } u32 id = sail::letters(h), n = sail::le32(h + 4), stream; bool wave;
@@ -192,6 +197,9 @@ struct Film {                                                         // what th
 };
 }
 static void quiet(Player& p) { std::lock_guard l(p.lock); p.samples.clear(); p.pictures.clear(); p.heard = p.since = p.last_due = 0; p.since_at = 0; p.all_read = false; p.asked_at = 0; }
+static std::mutex now_lock; static std::string now_name; static u32 now_number, films_begun;      // the film that runs, for skipping it (skip.h) and whoever wants to know
+u32 film_playing(std::string* name) { std::lock_guard l(now_lock); if (name) *name = now_name; return now_number; }
+static void film_now(const Descriptor* d) { std::lock_guard l(now_lock); now_name = d ? d->uri : ""; now_number = d ? ++films_begun : 0; }
 static void run_player(Thread& t, std::shared_ptr<Player> p) {
     Ppu& c = t.cpu; std::unique_ptr<Film> film;
     for (;;) {
@@ -204,16 +212,16 @@ static void run_player(Thread& t, std::shared_ptr<Player> p) {
                 if (auto k = find(adapters, p->graphics)) { if (k->width != a.width || k->height != a.height || k->buffers.empty()) { if (!k->allocate) stop("cellSail: a graphics adapter without memory of its own is not written yet"); st32(g + film->file.result, 0); const u32 size = a.width * a.height * 4; for (u32 i = 0; i < 16; i += 4) st32(g + film->file.result + i, 0);
                         const s32 n = (s32)guest_call(c, k->allocate, { k->arg, size, 4, film->file.result }); if (n < 1) { log("film: the game has no memory for pictures of %u bytes (%d)", size, n); film.reset(); r = SAIL_MEMORY; break; } std::lock_guard l(p->lock); k->buffers.clear(); for (s32 i = 0; i < std::min(n, 4); i++) k->buffers.push_back(rd(film->file.result + (u32)i * 4)); k->width = a.width; k->height = a.height; } }
                 p->session++; for (int i = 0; i < 12 && film->step(*p); i++) {} change(c, *p, OPENED); break; }
-            case CLOSE_STREAM: film.reset(); quiet(*p); change(c, *p, CLOSED); break;
-            case START: if (!film) { r = SAIL_STATE; break; } while (film->step(*p)) { std::lock_guard l(p->lock); if (p->pictures.size() >= 2) break; } change(c, *p, RUNNING); break;
-            case STOP: if (film) { quiet(*p); film->pictures.flush(); film->sound.flush(); film->offset = 0; film->rewind(); } change(c, *p, film ? OPENED : CLOSED); break;
+            case CLOSE_STREAM: film_now(nullptr); film.reset(); quiet(*p); change(c, *p, CLOSED); break;
+            case START: if (!film) { r = SAIL_STATE; break; } while (film->step(*p)) { std::lock_guard l(p->lock); if (p->pictures.size() >= 2) break; } film_now(film->d.get()); change(c, *p, RUNNING); break;
+            case STOP: film_now(nullptr); if (film) { quiet(*p); film->pictures.flush(); film->sound.flush(); film->offset = 0; film->rewind(); } change(c, *p, film ? OPENED : CLOSED); break;
             }
             if (r) log("film: order %u failed (%08X)", o.command, (u32)r); say(c, *p, CALL_DONE, o.command, r, o.user); continue;
         }
-        if (over) { log("film: the end"); quiet(*p); film->offset = 0; film->pictures.flush(); film->sound.flush(); film->rewind(); change(c, *p, OPENED); continue; }
+        if (over) { log("film: the end"); film_now(nullptr); quiet(*p); film->offset = 0; film->pictures.flush(); film->sound.flush(); film->rewind(); change(c, *p, OPENED); continue; }
         if (runs && film && film->step(*p)) continue; std::unique_lock l(p->lock); if (p->orders.empty() && !p->leave) p->news.wait_for(l, std::chrono::milliseconds(runs ? 3 : 100));
     }
-    film.reset(); { std::lock_guard l(p->lock); p->gone = true; } p->news.notify_all();
+    film_now(nullptr); film.reset(); { std::lock_guard l(p->lock); p->gone = true; } p->news.notify_all();
 }
 static u64 order(u32 at, u32 command, u64 user) { auto p = find(players, at); if (!p) return SAIL_BAD; { std::lock_guard l(p->lock); p->orders.push_back({ command, user }); } p->news.notify_all(); return OK; }
 

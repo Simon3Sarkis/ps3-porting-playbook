@@ -2,10 +2,12 @@
 
 How to turn a PlayStation 3 game **that you own** into a native PC program by static recompilation: the tools we made for it, the order of the steps, how to tell that a step is finished, and the mistakes that cost us the most time.
 
-It comes from two ports made with our own tools:
+It comes from our own ports. Two are released:
 
 1. **Twisted Metal (2012)**, source: [twisted-metal-2012-pc-recomp](https://github.com/Simon3Sarkis/twisted-metal-2012-pc-recomp). The game's PowerPC and SPU code is translated to C++ ahead of time. The system layer and the Vulkan renderer were written for the project. It is not based on RPCS3 or ps3recomp. The setup window, pause menu and overlay started from the ReXGlue SDK.
-2. **A second, unreleased port**, made with the same tools. It showed which lessons were general and which were not.
+2. **Killzone HD**, source: [killzone-hd-pc-recomp](https://github.com/Simon3Sarkis/killzone-hd-pc-recomp), made with the same tools.
+
+Other ports are being made with it now. They show which lessons are general and which are not.
 
 If you use another toolkit, most of the guides still apply: the hard parts are waiting, timing, testing and the picture, not the translation.
 
@@ -28,7 +30,8 @@ If you use another toolkit, most of the guides still apply: the hard parts are w
 
 **Honest first:** this is not a button that turns a disc into a PC game. Each game needs work of its own, usually a lot of it.
 
-- **Since the evening of 25 December 2026 it holds what both ports have learned.** Twisted Metal 1.0.0 translates with it to exactly the same program and plays; the second port runs with it at the same speed as with its own copy. HDR, the upscalers and photo mode were tested in Twisted Metal itself, not yet again from this toolkit, and nobody independent has reviewed the joined toolkit yet.
+- **27 December 2026: six faults cured that another user of this toolkit found** ([jeremybris](https://github.com/jeremybris), top of [`kit/docs/CHANGES.md`](kit/docs/CHANGES.md)). If you already have a port made with it: build the tools again, translate again and compile again, because one of them is in the translator. Not measured yet: what that costs on a Steam Deck. The cure for Intel cards was only tried with a stand-in for the driver.
+- **Since the evening of 25 December 2026 it holds what our ports have learned.** Twisted Metal 1.0.0 translates with it to exactly the same program and plays; the second port runs with it at the same speed as with its own copy. HDR, the upscalers and photo mode were tested in Twisted Metal itself, not yet again from this toolkit, and nobody independent has reviewed the joined toolkit yet.
 - Without a game, the sources compile and the tests that need no game pass. Nothing is drawn without a real game.
 - **Steam Deck and Linux:** the standalone setup is in `kit/linux_setup` ([how it works](kit/docs/LINUX_SETUP.md)). It installed our first game on a real Steam Deck from an empty folder, without a Windows PC. On another Linux only Ubuntu 24.04 was tried, without a real graphics card. The Linux side of the game program itself is still in Twisted Metal's source (`steam-deck/`).
 - Some menu, controller and setup files still carry things of Twisted Metal. [`kit/docs/STILL_OF_TM.md`](kit/docs/STILL_OF_TM.md) lists them all, and what a game can't do yet.
@@ -111,7 +114,7 @@ And one that costs nothing: **let a person play early.** In one evening the firs
 
 ## How far to trust this
 
-- The numbers come from one PC (Ryzen 9 9950X3D, RTX 4090) and one Steam Deck, and from two games. Your game will differ.
+- The numbers come from one PC (Ryzen 9 9950X3D, RTX 4090) and one Steam Deck, and from a few games. Your game will differ.
 - "(our conclusion)" marks what we believe but have not proven.
 - Neither port is finished. Where something is still open, it says so.
 - Most of the code and these texts were written by AI (Claude, through Claude Code), directed and played by a human. See [WORKING_WITH_AI.md](WORKING_WITH_AI.md).
@@ -127,6 +130,7 @@ This repository holds tools and texts only: no game files (single instruction wo
 ## Thanks
 
 - [K2XPC](https://github.com/dodoflump/K2XPC), the Killzone 2 port, for showing that a PS3 game can run this way with a renderer of its own. We took ideas, not code.
+- [jeremybris](https://github.com/jeremybris), who ported other games with this toolkit, found six faults in it and described each one so well that we could show it here before curing it.
 - [RPCS3](https://rpcs3.net), [envytools](https://github.com/envytools/envytools) and the [nouveau](https://nouveau.freedesktop.org) project, whose public descriptions of the hardware made this possible.
 - The [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk), with parts of [Xenia](https://github.com/xenia-project/xenia), where the setup window, pause menu and overlay of our ports come from.
 

@@ -14,7 +14,7 @@ static const char* const kRisky[] = { "monitor" }; static bool risky(const strin
 static const char kNotSaved[] = "The settings cannot be saved: settings.ini is write-protected or another program holds it.";
 // Six pages as in the port's other games: where the rows of each page of the table go. A page of the table that is not known here goes to SYSTEM, so nothing is ever lost
 static const char* const kPages[] = { "DISPLAY", "GRAPHICS", "COLOUR", "SOUND", "CONTROLS", "KEYS", "BUTTONS", "SYSTEM" };
-static string page_of(const pc::Row& r) { if (r.key == "overlay" || r.key == "language" || r.key == "pause_background" || r.key == "skip_intro") return "SYSTEM"; if (r.page == "Display" || r.page == "Performance") return "DISPLAY"; if (r.page == "Graphics" || r.page == "Effects") return "GRAPHICS"; if (r.page == "Colour") return "COLOUR"; if (r.page == "Audio") return "SOUND"; if (r.page == "Controls") return "CONTROLS"; if (r.page == "Keys") return "KEYS"; if (r.page == "Buttons") return "BUTTONS"; return "SYSTEM"; }
+static string page_of(const pc::Row& r) { if (r.key == "overlay" || r.key == "language" || r.key == "notify_updates" || r.key == "pause_background" || r.key == "skip_intro") return "SYSTEM"; if (r.page == "Display" || r.page == "Performance") return "DISPLAY"; if (r.page == "Graphics" || r.page == "Effects") return "GRAPHICS"; if (r.page == "Colour") return "COLOUR"; if (r.page == "Audio") return "SOUND"; if (r.page == "Controls") return "CONTROLS"; if (r.page == "Keys") return "KEYS"; if (r.page == "Buttons") return "BUTTONS"; return "SYSTEM"; }
 static string title_of(const string& page) { return page == "KEYS" ? "KEYBOARD AND MOUSE" : page == "BUTTONS" ? "CONTROLLER BUTTONS" : page; }
 static vector<pc::Row> rows_of(const string& page) { vector<pc::Row> v; for (auto& r : pc::rows()) if (page_of(r) == page) v.push_back(r); return v; }
 string brief(const string& value, size_t most) {
@@ -85,7 +85,7 @@ Did Book::go(What w, const string& page) { stack.push_back({ w, page, w == EXIT 
 Did Book::ask_save(Then t) { then = t; return go(SAVE); }
 Did Book::more_line(const string& id) {
     if (id == "saves" && pc::unsaved()) return ask_save(STAY);       // this page may restart the game: first what is to become of the changes
-    const string to = out.more_ok && !id.empty() ? out.more_ok(id) : ""; if (to.empty()) { build(); return id.empty() ? Did::NOTHING : Did::CHANGED; } if (to == "<") return back(); if (to == "=") return leave_for(RESTART); if (to == "?") return begin(RESTART); stack.push_back({ MORE, to, out.more ? out.more(to, match).focus : 0 }); build(); return Did::OPENED;
+    const string to = out.more_ok && !id.empty() ? out.more_ok(id) : ""; if (to.empty()) { build(); return id.empty() ? Did::NOTHING : Did::CHANGED; } if (to == "<") return back(); if (to == "=") return leave_for(RESTART); if (to == "?") return begin(RESTART); if (to == "!") return begin(RENEW); stack.push_back({ MORE, to, out.more ? out.more(to, match).focus : 0 }); build(); return Did::OPENED;
 }
 Did Book::back() {
     const What w = stack.back().what; if (w == KEEP || w == CHECK || w == RESTARTS) return answer(false); if (w == SAVE) { stack.pop_back(); build(); return Did::WENT_BACK; }       // neither yes nor no: the page stays as it is
@@ -98,7 +98,7 @@ Did Book::leave_all() {
     if (stack.empty()) return Did::LEFT; let_go(); if (stack.back().what == KEEP) answer(false); if (stack.back().what == SAVE) { then = LEAVE; return Did::NOTHING; } if (pc::unsaved()) return ask_save(LEAVE); back_out(); return Did::LEFT;
 }
 Did Book::begin(Kind k) { asked = k; if (match || k != RESTART) return go(SURE); return pc::unsaved() ? ask_save(GO_ON) : leave_for(k); }      // what closes the game: first whether, then the changes
-Did Book::leave_for(Kind k) { auto& f = k == RESTART ? out.restart : k == SETUP ? out.setup_again : k == UPDATE ? out.add_update : out.shaders_again; if (f) f(); return Did::CHANGED; }
+Did Book::leave_for(Kind k) { auto& f = k == RESTART ? out.restart : k == SETUP ? out.setup_again : k == UPDATE ? out.add_update : k == RENEW ? out.renew : out.shaders_again; if (f) f(); return Did::CHANGED; }
 Did Book::answer(bool yes) {
     What w = stack.back().what;
     if (w == SAVE) {

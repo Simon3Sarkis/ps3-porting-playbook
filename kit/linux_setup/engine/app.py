@@ -5,12 +5,13 @@
   setup.sh --prepare ..            the same as --install for RecompLauncher: "progress 0.40 text" lines, no entries in menu and Steam, only what was given
   setup.sh --look --folder F       what is there and what is missing, as JSON
   setup.sh --repair [T]            the window, or with --install as text: every file is read, and what is wrong is made again
+  setup.sh --new-version raw | get [--text]      asks for a newer version of the port and installs it (newer.py)
   setup.sh --first-save USER PACK  the saved game of a PC version, when there is none yet (start.sh)
 Ends with 0: done, 1: something did not work, 2: stopped, 3: something is missing"""
 import json, os, re, shutil, subprocess, sys, threading, time, traceback
 from pathlib import Path
 HERE = Path(__file__).resolve().parent; BIN = HERE.parent; sys.path[:0] = [str(HERE), str(BIN / 'game')]
-import build, desk, fetch, find, game, ps3, rpcs3, words
+import build, desk, fetch, find, game, newer, ps3, rpcs3, words
 from words import _, size
 words.load([HERE, BIN / 'game'], game.TITLE)
 try: import saves
@@ -86,7 +87,7 @@ def say_lines(f, s):                                                   # for --l
         l = f.get(k)
         if l is not None: r[k] = dict(state=l.state, text=l.text, more=l.more, at=str(l.at) if l.at else None)
     return r | dict(note=f.get('note', ''), folders=f.get('folders', 0), to=str(s.to()), over=build.listed(s.to()).get('version'), lacks=s.lacks(), could_get=s.missing())
-STEPS = dict(rpcs3='Getting RPCS3 ready', update='Unpacking the update', decrypt='Decrypting', translate='Translating the game', compile='Compiling the game for this device', disc='Copying the game', finish='Putting everything in its place', shaders='Preparing the graphics')
+STEPS = dict(get='Getting the new version', rpcs3='Getting RPCS3 ready', update='Unpacking the update', decrypt='Decrypting', translate='Translating the game', compile='Compiling the game for this device', disc='Copying the game', finish='Putting everything in its place', shaders='Preparing the graphics')
 def one(k, p):                                                         # the line for a single thing that was chosen by hand
     p = Path(p); f = find.Finder(game, p if p.is_dir() else p.parent, only_here=True, deep=3)
     if k == 'game': l = f.disc(p) if p.is_file() or (p / 'PS3_GAME').is_dir() else f.look()['game']
@@ -121,10 +122,18 @@ def text(a):
         print(f'installed into {to} in {time.time() - t:.0f} s'); return 0
     except build.No as e: log(f'No: {e}'); print(e); return 1
     except (ps3.Stopped, KeyboardInterrupt): log('stopped'); print('stopped'); return 2
+def new_version_as_text(a):
+    to = Path(a[a.index('--to') + 1]) if '--to' in a else BIN.parent
+    try: s = newer.bring(to, lambda step, share, detail, left: print(f'{share * 100:5.1f} %  {detail}', flush=True), lambda: False)
+    except build.No as e: print(e); return 1
+    os.execve(str(s), [str(s), '--install', '--here', '--folder', str(s.parent.parent), '--to', str(to), '--no-steam'], desk.outside())
 def main():
     a = sys.argv[1:]; os.umask(0o022)
     if a[:1] == ['--help']: print(__doc__); return 0
     if a[:1] == ['--first-save']: saves and saves.first(a[1], a[2]); return 0
+    if a[:2] == ['--new-version', 'raw']: code, b = newer.raw(); sys.stdout.buffer.write(b); sys.stdout.flush(); return code
+    if BIN.parent.parent.name == 'unpacked' and '--to' in a and not newer.hold(a[a.index('--to') + 1]): print(_('A setup is working on a new version already.')); return 1      # this is the setup of a new version, started by the one before
+    if a[:1] == ['--new-version'] and '--text' in a: return new_version_as_text(a)
     if '--install' in a or '--look' in a or '--prepare' in a: return text(a)
     import pages; return pages.main(a)
 if __name__ == '__main__':

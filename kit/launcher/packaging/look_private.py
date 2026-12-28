@@ -47,10 +47,12 @@ def read_pictures(files):
         n, o = Path(t) / 'names.txt', Path(t) / 'out.json'; n.write_text('\n'.join(map(str, files)), 'utf8'); r = subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(HERE / 'guide/windows_pdf.ps1'), '-Read', str(n), '-Out', str(o)], capture_output=True, text=True)
         if r.returncode or not o.exists(): sys.exit('the pictures could not be read: ' + r.stderr[-400:])
         return {k: v or '' for k, v in json.loads(o.read_text('utf8')).items()}
-def look(paths, also, pictures=True, person=None):
-    who = person if person is not None else names(); where = places(also); found, seen, read, temp = [], 0, [], tempfile.TemporaryDirectory()
+def pages(also, more=()): return {m[1].lower() for a in also for f in [Path(a) / 'game.txt'] if f.is_file() for m in [re.search(r'(?m)^page = ([\w.-]+/[\w.-]+)', f.read_text('utf8'))] if m} | {x.lower() for x in more}      # the public page of the port, which "Check for updates" has to ask: exactly this address may stand in the program, with the name in it; the name alone or anywhere else may not
+def look(paths, also, pictures=True, person=None, more=()):
+    known = pages(also, more); who = person if person is not None else names(); where = places(also); found, seen, read, temp = [], 0, [], tempfile.TemporaryDirectory()
     def text(at, s, strict=True):                                     # words of a person, as words: "Ann" in "Annex" does not count
         low = s.lower()
+        for x in known: low = re.sub(r'(?<![\w.-])' + re.escape(x) + r'(?![\w.-])', ' ', low)
         for x in who:
             if strict and re.search(r'(?<![^\W_])' + re.escape(x.lower()) + r'(?![^\W_])', low): found.append(f'{at}: the name "{x}"')
         for x in where:
@@ -81,8 +83,8 @@ def look(paths, also, pictures=True, person=None):
     for p, n in read: s = said.get(str(p), ''); text(n + ', read in the picture', s); found.extend(f'{n}, read in the picture: a folder, {x}' for x in set(PLACE.findall(s)))
     temp.cleanup(); return sorted(set(found)), seen, len(read)
 if __name__ == '__main__':
-    sys.stdout.reconfigure(encoding='utf-8'); a = sys.argv[1:]; also = [a.pop(i + 1) for i in [k for k, x in enumerate(a) if x == '--also'][::-1]]; pictures = '--no-pictures' not in a; a = [x for x in a if not x.startswith('--')]
+    sys.stdout.reconfigure(encoding='utf-8'); a = sys.argv[1:]; also = [a.pop(i + 1) for i in [k for k, x in enumerate(a) if x == '--also'][::-1]]; more = [a.pop(i + 1) for i in [k for k, x in enumerate(a) if x == '--page'][::-1]]; pictures = '--no-pictures' not in a; a = [x for x in a if not x.startswith('--')]
     if not a: sys.exit(__doc__)
-    bad, files, pics = look(a, also, pictures)
+    bad, files, pics = look(a, also, pictures, more=more)
     for b in bad: print('TELLS:', b)
     print(f'{files} files and {pics} pictures looked at, {len(bad)} places tell something about the person or the PC'); sys.exit(bool(bad))

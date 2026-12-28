@@ -25,6 +25,8 @@ rule link
 '''
 for s in src: n += f'build {B}/{s.stem}.obj: cc {s.as_posix().replace(":", "$:")}\n'
 for s in libs: n += f'build {B}/{s.parent.name}_{s.stem}.obj: lib {s.as_posix()}\n'
+lib = Path(os.environ.get('TMX_SPU_OUT', 'build/spu')) / 'spu.lib'; late = [f for f in Path('generated/spu').glob('*') if lib.exists() and f.suffix in ('.cpp', '.h') and f.stat().st_mtime > lib.stat().st_mtime]
+if late: print(f'WARNING: {len(late)} files of the SPU programs are newer than {lib.as_posix()}, which is only linked here: tools/build_spu.py first, or the program runs OLD SPU code')
 n += f'build {B}/tmx.exe: link ' + ' '.join([f'{B}/{s.stem}.obj' for s in src] + [f'{B}/{s.parent.name}_{s.stem}.obj' for s in libs]) + ''.join(f' {os.environ.get("TMX_GAME_OUT", "build/game")}/{Path(p.code).name}.lib' for p in G.programs) + f' {os.environ.get("TMX_SPU_OUT", "build/spu")}/spu.lib\n'
 (O / 'build.ninja').write_text(n, newline='\n')
 env = dict(os.environ)

@@ -176,7 +176,7 @@ S Emitter::op31(u32 w) {
     case 339: switch (b << 5 | a) { case 1: return D + " = (tmx::u64)c.so << 31 | (tmx::u64)c.ov << 30 | (tmx::u64)c.ca << 29;"; case 8: return D + " = c.lr;"; case 9: return D + " = c.ctr;"; case 256: return D + " = c.vrsave;"; } return "";
     case 467: switch (b << 5 | a) { case 1: return "c.so = " + D + " >> 31 & 1; c.ov = " + D + " >> 30 & 1; c.ca = " + D + " >> 29 & 1;"; case 8: return "c.lr = " + D + ";"; case 9: return "c.ctr = " + D + ";"; case 256: return "c.vrsave = (tmx::u32)" + D + ";"; } return "";
     case 371: return (b << 5 | a) == 268 ? D + " = tmx::timebase();" : (b << 5 | a) == 269 ? D + " = tmx::timebase() >> 32;" : S();
-    case 598: return w >> 21 & 3 ? "TM_BARRIER;" : "TM_BARRIER; _mm_mfence(); TM_BARRIER;"; case 854: return "TM_BARRIER;"; // lwsync and eieio order nothing that x64 does not
+    case 598: return "TM_BARRIER; _mm_mfence(); TM_BARRIER;"; case 854: return "TM_BARRIER;"; // eieio orders nothing that x64 does not. lwsync need not keep a load behind an earlier store either, but the system's SPURS library counts on it (tests/ppu/barrier_test.py)
     case 1014: return "memset(m + (" + ea + " & ~127u), 0, 128);";
     case 54: case 86: case 246: case 278: case 982: case 342: case 374: case 822: return ";";     // cache hints
     }
@@ -375,6 +375,7 @@ static bool is_store(u32 w) {
     return o == 31 && (x == 151 || x == 183 || x == 215 || x == 247 || x == 407 || x == 439 || x == 149 || x == 181 || x == 150 || x == 214 || x == 662 || x == 660 || x == 918 || x == 663 || x == 695 || x == 727 || x == 759 || x == 983 || x == 1014 || x == 725
         || x == 135 || x == 167 || x == 199 || x == 231 || x == 487);
 }
+static std::set<u32> split_waits;                                       // heads of waiting loops whose halves lie apart
 static bool only_reads(const Program& p, const Function& f) {           // no store, no call, no barrier, no clock, nothing left to others
     if (p.hooks.count(f.start) || f.start == p.set_jump || f.start == p.long_jump) return false;
     for (u32 a : f.code) {
@@ -383,6 +384,20 @@ static bool only_reads(const Program& p, const Function& f) {           // no st
     }
     return !f.code.empty();
 }
+// The instructions of the loop that the jump from `last` back to `head` closes, along the jumps and not in the order of the memory: everything that comes to `last` without passing `head`. A compiler likes to put the waiting half of a loop at the end of the function, behind code that has nothing to do with it.
+// (27 December 2026: such a wait was not seen as one, the compiler here read the value once and made an endless jump of the rest; a slower PC stood still at the first menu.) Empty: more than `most`, that is no waiting loop
+static std::vector<u32> round(const std::map<u32, std::vector<u32>>& from, u32 head, u32 last, size_t most = 128) {
+    std::set<u32> in{ head, last }; std::vector<u32> todo; if (last != head) todo.push_back(last);
+    while (!todo.empty()) { const u32 a = todo.back(); todo.pop_back(); if (auto i = from.find(a); i != from.end()) for (u32 b : i->second) if (in.insert(b).second) { if (in.size() > most) return {}; todo.push_back(b); } }
+    return { in.begin(), in.end() };
+}
+static std::map<u32, std::vector<u32>> comes_from(const Program& p, const Function& f) {
+    std::map<u32, std::vector<u32>> r; for (u32 a : f.code) {
+        const u32 w = p.im.w(a); bool on = true; if (is_jump(w) && !is_call(w)) { if (f_op(w) != 19) if (const u32 t = jump_target(a, w); t >= f.start && std::binary_search(f.code.begin(), f.code.end(), t)) r[t].push_back(a); on = !jump_always(w); }
+        if (on && std::binary_search(f.code.begin(), f.code.end(), a + 4)) r[a + 4].push_back(a);
+    }
+    return r;
+}
 static std::set<u32> waiting_loads(const Program& p, const Function& f, std::set<u32>* through = nullptr, size_t* loops = nullptr) {
     std::set<u32> r; for (u32 a : f.code) {
         u32 w = p.im.w(a); if (!is_jump(w) || w & 1 || f_op(w) == 19) continue; u32 t = jump_target(a, w); if (t > a || t < f.start) continue;
@@ -390,6 +405,12 @@ static std::set<u32> waiting_loads(const Program& p, const Function& f, std::set
         for (auto k = i; k != e; ++k) { u32 x = p.im.w(*k); store |= is_store(x); if (is_call(x)) { u32 to = f_op(x) == 18 ? jump_target(*k, x) : 0; if (to && p.only_read.count(to)) readers.insert(to); else call = true; } }
         if (!call && (!store || e - i <= 16)) { r.insert(i, e); if (through) through->insert(readers.begin(), readers.end()); if (loops) *loops += !readers.empty(); }
     }
+    if (p.careful_waits) { std::map<u32, std::vector<u32>> from; for (u32 a : f.code) {
+        u32 w = p.im.w(a); if (!is_jump(w) || w & 1 || f_op(w) == 19) continue; u32 t = jump_target(a, w); if (t > a || t < f.start || r.count(a) || !std::binary_search(f.code.begin(), f.code.end(), t)) continue;
+        if (from.empty()) from = comes_from(p, f); const std::vector<u32> in = round(from, t, a); if (in.empty()) continue; bool call = false, store = false; std::set<u32> readers;
+        for (u32 k : in) { u32 x = p.im.w(k); store |= is_store(x); if (is_call(x)) { u32 to = f_op(x) == 18 ? jump_target(k, x) : 0; if (to && p.only_read.count(to)) readers.insert(to); else call = true; } }
+        if (!call && (!store || in.size() <= 16)) { r.insert(in.begin(), in.end()); if (through) through->insert(readers.begin(), readers.end()); if (loops) { *loops += !readers.empty(); split_waits.insert(t); } }
+    } }
     return r;
 }
 size_t find_waits(Program& p) {

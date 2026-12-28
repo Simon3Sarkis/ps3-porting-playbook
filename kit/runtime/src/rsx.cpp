@@ -14,6 +14,7 @@
 #include <atomic>
 #include <thread>
 #include "rsx.h"
+#include "relay.h"
 #include "hdr.h"
 #include <chrono>
 #include <immintrin.h>
@@ -48,7 +49,7 @@ static void make_table() {
     mark(0x02BC, 0x02FC, 0);                                                                       // window clip rectangles: see scissor()
     mark(0x1428, 0x1428, 0); mark(0x1450, 0x1454, 0); mark(0x1710, 0x1718, 0);                           // vertex caches: vertices are copied at every draw
     mark(0x17CC, 0x17CC, ACTS); mark(0x1804, 0x1804, 0); mark(0x1838, 0x1838, 0);                        // counting of passed pixels, zcull statistics, smooth polygons
-    mark(0x1D64, 0x1D64, 0); mark(0x1D7C, 0x1D7C, FRAGMENT); mark(0x1D80, 0x1D84, 0); mark(0x1DA4, 0x1DA8, 0); mark(0x1DB4, 0x1DB8, 0);   // compression, zcull, clip identifiers, line stipple
+    mark(0x1D64, 0x1D64, 0); mark(0x1D7C, 0x1D7C, FRAGMENT); mark(0x1D80, 0x1D84, 0); mark(0x1DA4, 0x1DA8, 0); mark(0x1DB4, 0x1DB8, 0); mark(0x1438, 0x1438, 0); mark(0x1EA4, 0x1EAC, 0);   // compression, zcull (also emptying it and its limits), clip identifiers, line stipple
     mark(0x1D98, 0x1D9C, 0); mark(0x1E94, 0x1E94, VERTEX); mark(0x1EC0, 0x1ECC, 0); mark(0x1EF8, 0x1EF8, 0); mark(0x1FC4, 0x1FC4, 0); mark(0x1FE8, 0x1FE8, 0); mark(0x1FEC, 0x1FEC, FRAGMENT); mark(0x1FF8, 0x1FF8, VERTEX);      // which branches of a vertex program are taken
    
     mark(0x1D6C, 0x1D74, ACTS); mark(0x0068, 0x006C, ACTS); mark(0x0104, 0x0104, ACTS);                  // labels and notifications are written by gcm.cpp
@@ -115,7 +116,7 @@ struct Chip {
     struct Set { u64 hash; VkDescriptorSet set; VkBuffer buffer; u32 used, first; }; std::vector<Set> sets; std::vector<VkDescriptorImageInfo> pictures; u32 set_count, set_used; VkBuffer set_buffer; u64 set_gone; bool new_pictures; struct Pool { VkDescriptorPool pool; u64 number; }; std::vector<Pool> pools; u32 pool;
     VertexBlock vblock; s32 formats[kAttributes]; bool values_old; FragmentBlock fblock, fsent; u32 fsent_constants; bool fblock_ok; VkBuffer fblock_buffer;
     // queries
-    VkQueryPool queries; u32 next_slot, ready_chunk = ~0u; s32 active = -1; std::vector<u32> span; u64 span_number; std::unordered_map<u32, Report> reports; enum { ALWAYS, NEVER, ASK } condition; u32 condition_slot; VkBuffer condition_buffer; VkDeviceMemory condition_memory; struct Asked { u32 report, where; }; std::vector<Asked> asked;
+    VkQueryPool queries; u32 next_slot, ready_chunk = ~0u; s32 active = -1; std::vector<u32> span; u64 span_number; std::unordered_map<u32, Report> reports; enum { ALWAYS, NEVER, ASK } condition; u32 condition_slot; VkBuffer condition_buffer; VkDeviceMemory condition_memory; u64 begun, carried; struct Asked { u32 report, where; }; std::vector<Asked> asked;
     PFN_vkCmdBeginConditionalRenderingEXT begin_condition; PFN_vkCmdEndConditionalRenderingEXT end_condition;
     // transfers
     std::vector<u32> words; struct Region { u32 offset, bytes; }; std::vector<Region> to_cpu; std::vector<u8> scratch;   // to_cpu: main memory the chip wrote since the CPU was last told
@@ -218,16 +219,28 @@ static void send_dynamic(Chip& c, VkCommandBuffer b, const Dynamic& d, bool all)
 }
 
 // ---- counted pixels
-static void send(Chip& c) { render_end(); c.recorded = false; submit(); }
+static void send(Chip& c, std::source_location from = std::source_location::current()) { render_end(from); c.recorded = false; submit(); }
 static bool resolve(Chip& c, Report& r, bool wait) {
     if (r.known) return true; if (wait) { if (r.number >= recording_number()) send(c); wait_done(r.number); } else if (!is_done(r.number)) return false;
     u64 sum = 0, x; for (u32 k : r.slots) { x = 0; if (vkGetQueryPoolResults(device.device, c.queries, k, 1, 8, &x, 8, VK_QUERY_RESULT_64_BIT)) return false; sum += x; } r.value = sum; r.known = r.ever = true; return true;
 }
-static void begin_query(Chip& c, VkCommandBuffer b) { c.active = (s32)c.next_slot; vkCmdBeginQuery(b, c.queries, c.next_slot, c.can.occlusionQueryPrecise ? VK_QUERY_CONTROL_PRECISE_BIT : 0); c.span.push_back(c.next_slot); c.span_number = recording_number(); c.next_slot = (c.next_slot + 1) % kSlots; chip_stats.queries++; }
+static void begin_query(Chip& c, VkCommandBuffer b) { c.active = (s32)c.next_slot; vkCmdBeginQuery(b, c.queries, c.next_slot, c.can.occlusionQueryPrecise ? VK_QUERY_CONTROL_PRECISE_BIT : 0); c.span.push_back(c.next_slot); c.span_number = recording_number(); c.next_slot = (c.next_slot + 1) % kSlots; c.begun++; chip_stats.queries++; }
 static void end_query(Chip& c) { if (c.active >= 0) { vkCmdEndQuery(commands(), c.queries, (u32)c.active); c.active = -1; } }
 static void room_for_query(Chip& c) {                                 // before the pass begins: a chunk is reset when the first query needs it, which is not allowed inside
     u32 k = c.next_slot / kChunk; if (k == c.ready_chunk) return; for (auto& [o, r] : c.reports) if (!r.known && std::any_of(r.slots.begin(), r.slots.end(), [&](u32 x) { return x / kChunk == k; })) resolve(c, r, true);
     render_end(); vkCmdResetQueryPool(commands(), c.queries, k * kChunk, kChunk); c.ready_chunk = k;
+}
+// The answers of the chip go into the buffer that conditional drawing looks at. A copy is not allowed inside a pass, so it ends the pass, and a pass costs the card 0.01 ms in 4K: a game that asks about 400 boxes and then draws 400 things had 400 passes more,
+// half of the card's time. So everything that was counted and not carried over yet goes along at once, and the next conditions find their answer there. begun: how many counts were begun in all (slot = begun % kSlots), carried: up to which of them the buffer has them.
+// Slots of a chunk that was reset (room_for_query) and not used since would never be ready: what lies further back than the ring without one chunk is left out; whoever still needs such an answer was resolved before the reset
+static void carry_answers(Chip& c, u32 at) {
+    static const bool one = getenv("TMX_ONE_ANSWER") != nullptr;      // test: as before, each by itself
+    const u64 age = (c.begun - 1 - at) % kSlots, which = c.begun - 1 - age; if (!one && which < c.carried) return;
+    render_end(); VkCommandBuffer b = commands(); u64 from = one ? which : std::max(c.carried, c.begun > kSlots - kChunk ? c.begun - (kSlots - kChunk) : 0), to = one ? which + 1 : c.begun; if (which < from) from = which;
+    VkBufferMemoryBarrier2 m{ VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2 }; m.srcQueueFamilyIndex = m.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED; m.buffer = c.condition_buffer; m.size = VK_WHOLE_SIZE; VkDependencyInfo d{ VK_STRUCTURE_TYPE_DEPENDENCY_INFO }; d.bufferMemoryBarrierCount = 1; d.pBufferMemoryBarriers = &m;
+    for (u64 k = from; k < to;) { const u32 first = (u32)(k % kSlots), n = (u32)std::min<u64>(to - k, kSlots - first); vkCmdCopyQueryPoolResults(b, c.queries, first, n, c.condition_buffer, first * 4, 4, VK_QUERY_RESULT_WAIT_BIT); k += n; }
+    m.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT; m.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT; m.dstStageMask = VK_PIPELINE_STAGE_2_CONDITIONAL_RENDERING_BIT_EXT; m.dstAccessMask = VK_ACCESS_2_CONDITIONAL_RENDERING_READ_BIT_EXT; vkCmdPipelineBarrier2(b, &d);
+    if (!one) c.carried = to; c.recorded = true; chip_stats.carried++;
 }
 static void set_condition(Chip& c, u32 x) {
     c.condition = Chip::ALWAYS; if (x >> 24 != 2) { if (x >> 24 != 1) ONCE("rsx: condition for drawing %X is not known", x); return; }
@@ -235,11 +248,9 @@ static void set_condition(Chip& c, u32 x) {
     if (!resolve(c, r, false)) {
         if (r.slots.empty()) { c.condition = Chip::NEVER; return; }
         if (r.slots.size() == 1 && c.begin_condition) {               // the chip looks for itself: no waiting
-            render_end(); VkCommandBuffer b = commands(); u32 at = r.slots[0]; vkCmdCopyQueryPoolResults(b, c.queries, at, 1, c.condition_buffer, at * 4, 4, VK_QUERY_RESULT_WAIT_BIT); c.recorded = true;
-            VkBufferMemoryBarrier2 m{ VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2 }; m.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT; m.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT; m.dstStageMask = VK_PIPELINE_STAGE_2_CONDITIONAL_RENDERING_BIT_EXT; m.dstAccessMask = VK_ACCESS_2_CONDITIONAL_RENDERING_READ_BIT_EXT; m.srcQueueFamilyIndex = m.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED; m.buffer = c.condition_buffer; m.offset = at * 4; m.size = 4;
-            VkDependencyInfo d{ VK_STRUCTURE_TYPE_DEPENDENCY_INFO }; d.bufferMemoryBarrierCount = 1; d.pBufferMemoryBarriers = &m; vkCmdPipelineBarrier2(b, &d); c.condition = Chip::ASK; c.condition_slot = at; return;
+            const u32 at = r.slots[0]; step_mark("answers for the card itself"); carry_answers(c, at); c.condition = Chip::ASK; c.condition_slot = at; return;
         }
-        chip_stats.waits++; if (!resolve(c, r, true)) return;
+        chip_stats.waits++; snprintf(pass_why, sizeof pass_why, "condition: %u parts, number %d of %d", (u32)r.slots.size(), (int)(recording_number() - r.number), (int)c.next_slot); if (!resolve(c, r, true)) return;
     }
     c.condition = r.value ? Chip::ALWAYS : Chip::NEVER;
 }
@@ -375,7 +386,7 @@ static void scene_light_too(Chip& c, State& s, u32 used) {
     const VkImageView scene = c.unit[which].image.imageView; const Bound was = c.bound; const u32 what = c.what; leave_pass(c); c.bound.colour[0] = target; if (other) for (u32 m = used & 0xFFFF; m; m &= m - 1) if (VkDescriptorImageInfo& u = c.unit[std::countr_zero(m)].image; u.imageView == scene) { u.imageView = light.imageView; u.imageLayout = light.imageLayout; }
     c.new_pictures = true; c.dirty |= STATE; const bool made = draw(c, s, true); leave_pass(c); c.bound = was; c.what = what; light_stepped(step, c.bound, made); c.new_pictures = true; c.unit_bound = 0; c.dirty |= TARGETS | STATE;
 }
-static bool draw(Chip& c, State& s, bool again) {
+static u64 steps_base; static bool draw(Chip& c, State& s, bool again) {
     static const bool test = getenv("TMX_SLOW_DRAW") || getenv("TMX_SKIP_DRAW"); if (test) { bool skip = false; draw_test(skip); if (skip) { chip_stats.draws++; return true; } }
     if (c.parts.empty() && c.inline_data.empty() && c.inline_indices.empty()) return false; chip_stats.draws++; if (c.condition == Chip::NEVER) { chip_stats.skipped++; return false; }
     if (!targets(c, s, looks_at_depth(s), s(0x324) & 0x1010101) || !shaders(c, s)) { chip_stats.lost++; return false; } send_early(c);
@@ -393,7 +404,9 @@ static bool draw(Chip& c, State& s, bool again) {
         keep = !fresh(c) && c.fblock_ok && n == c.fsent_constants && !memcmp(c.fblock.constants, c.fsent.constants, n * 16) && !memcmp(c.fblock.texture_scale, c.fsent.texture_scale, tail);
         r = room(vertices + indices + up(sizeof(VertexBlock)) + (keep ? 0 : up(sizeof(FragmentBlock))), align); if (keep && r.buffer != c.fblock_buffer) { c.fblock_ok = false; continue; } if (!keep || !fresh(c)) break;
     }
-    write_vertices(s, c.geo, c.inline_data, r.data); u64 at = vertices; if (indices) { memcpy(r.data + at, c.geo.as_shorts ? (const void*)c.geo.shorts.data() : c.geo.indices.data(), index_bytes); at += indices; } u64 index_at = r.offset + vertices;
+    // TMX_COPIES=1: large pieces out of main memory are copied by the recorder (relay.h). Only there: the chip itself writes into graphics memory all the time
+    static const bool later = [] { const char* e = getenv("TMX_COPIES"); return e && *e == '1'; }(); if (later && c.inline_data.empty()) for (auto& p : c.geo.pieces) if (!p.shelf && p.space == MAIN && p.bytes >= 1024) if (const u8* from = s.memory->at(MAIN, p.offset, p.bytes)) { relay_copy(r.data + p.to, from, p.bytes); p.shelf = ~0ull; }
+    write_vertices(s, c.geo, c.inline_data, r.data); if (later) for (auto& p : c.geo.pieces) if (p.shelf == ~0ull) p.shelf = 0; u64 at = vertices; if (indices) { memcpy(r.data + at, c.geo.as_shorts ? (const void*)c.geo.shorts.data() : c.geo.indices.data(), index_bytes); at += indices; } u64 index_at = r.offset + vertices;
     {   // shaders count from the beginning of the buffer
         u64 moved[kAttributes]; for (u64& x : moved) x = r.offset; for (auto& p : c.geo.pieces) if (p.shelf) for (u32 a = 0; a < kAttributes; a++) if (p.attributes >> a & 1) moved[a] = p.shelf - p.to; for (u32 a = 0; a < kAttributes; a++) c.vblock.attribute[a][0] = (s32)((u64)(long long)c.geo.attribute[a][0] + moved[a]);
     }
@@ -427,13 +440,14 @@ static bool draw(Chip& c, State& s, bool again) {
     if (c.condition == Chip::ASK) { VkConditionalRenderingBeginInfoEXT i{ VK_STRUCTURE_TYPE_CONDITIONAL_RENDERING_BEGIN_INFO_EXT }; i.buffer = c.condition_buffer; i.offset = c.condition_slot * 4; c.begin_condition(b, &i); }
     if (all) c.sent_index_buffer = VK_NULL_HANDLE;                    // also when this draw has no indices: the next one must not take it for bound
     const auto paint = [&] { if (c.geo.indexed) { const VkBuffer indices_in = c.geo.ready ? shelf_memory().buffer : r.buffer; const VkIndexType type = c.geo.as_shorts ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32; if (indices_in != c.sent_index_buffer || type != c.sent_index_type) { vkCmdBindIndexBuffer(b, indices_in, 0, type); c.sent_index_buffer = indices_in; c.sent_index_type = type; } vkCmdDrawIndexed(b, c.geo.count, 1, (u32)((c.geo.ready ? c.geo.got.at : index_at) / (c.geo.as_shorts ? 2 : 4)), c.geo.as_shorts ? -(s32)c.geo.lowest : 0, 0); } else vkCmdDraw(b, c.geo.count, 1, 0, 0); };
+    if (static const bool each = getenv("TMX_STEP_DRAWS") != nullptr; each) { char t[160]; snprintf(t, sizeof t, "draw %4u: %6u corners, program %llX %llX, colour %X %ux%u, report %u, condition %d", (u32)(chip_stats.draws - steps_base), c.geo.count, (unsigned long long)c.vertex_now, (unsigned long long)c.fragment_now, s(0x210), c.bound.width, c.bound.height, s(0x17CC) & 1, (int)c.condition); step_mark(t); }
     paint(); if (flat.right >= 0) { vkCmdSetViewport(b, 0, 1, &second); vkCmdSetScissor(b, 0, 1, &second_part); paint(); c.sent.from = -1; c.sent.scissor[2] = -1; }
     if (moves_on && scene_draw(c, s) && s(0xA74) & 1 && s(0xA70) & 1 && !c.vs->info.textures && c.inline_data.empty())      // the scene: a target with two samples a pixel
     { if (!c.vs->place.known) vertex_place(s, c.vs->place); if (!c.vs->way_asked) moves_seen_first(c.vs); scene_depth = c.bound.depth; for (u32 i = 0; i < 4; i++) { scene_view[i] = c.vblock.clip_scale[i]; scene_view[i + 4] = c.vblock.clip_offset[i]; } scene_view[4] -= shifted(c, 0); scene_view[5] -= shifted(c, 1);
         moves_note(s, c.vs->place, c.vertex_now, c.vs->info.attributes, c.indexed, c.parts, { c.vs, r.buffer, c.sent_index_buffer, c.offsets[0], (u32)c.geo.topology, c.sent.cull, c.sent.front, c.geo.count, (u32)((c.geo.ready ? c.geo.got.at : index_at) / (c.geo.as_shorts ? 2 : 4)), c.geo.as_shorts ? -(s32)c.geo.lowest : 0, (u8)c.geo.as_shorts, c.geo.indexed, c.geo.restart }, c.vblock); if (std::abs(scene_view[0]) < 0.99f || std::abs(scene_view[1]) < 0.99f) scene_halves = true; }
     else if (moves_on && scene_waits() && c.bound.width == 1280 && c.bound.height == 720 && s(0xA74) & 1 && s(0xA70) & 1 && (std::abs(c.vblock.clip_scale[0]) < 0.99f || std::abs(c.vblock.clip_scale[1]) < 0.99f)) scene_halves = true;      // two players: the next picture is not drawn small either
     if (c.condition == Chip::ASK) c.end_condition(b);
-    if (again) return true; if (scene_two_samples && !light_target) scene_light_too(c, s, used); after_drawing(c, c.what, c.sent.scissor); if (chip_watch) chip_watch(0, c.bound); if (hdr::active) light_too(c, s, used); return true;
+    if (again) return true; if (scene_two_samples && !light_target) scene_light_too(c, s, used); after_drawing(c, c.what, c.sent.scissor); if (scene_place != ~0u && scene_over_due(c.bound)) { leave_pass(c); scene_over_white(c.bound); c.new_pictures = true; c.unit_bound = 0; c.dirty |= TARGETS | STATE; } if (chip_watch) chip_watch(0, c.bound); if (hdr::active) light_too(c, s, used); return true;
 }
 
 // ---- clears
@@ -516,7 +530,7 @@ static void scaled_copy(Chip& c, State& s) {                          // NV3089
 
 // ---- the interface
 void chip_start(State& s, const Settings& settings) {
-    make_table(); if (chip) { delete chip; chip = nullptr; } if (!device.device && !device_start(settings)) return; chip = new Chip{}; Chip& c = *chip; c.s = &s; c.state = ~0ull; before_render_end = pass_ends;
+    make_table(); if (chip) { delete chip; chip = nullptr; } if (!device.device && !device_start(settings)) return; chip = new Chip{}; Chip& c = *chip; pass_counter = &chip_stats.draws; c.s = &s; c.state = ~0ull; before_render_end = pass_ends;
     VkPhysicalDeviceFeatures2 f{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 }; vkGetPhysicalDeviceFeatures2(device.physical, &f); pipes_start(); c.can = f.features; c.limits = device.properties.limits;       // surfaces.cpp turns on everything the chip can
     VkQueryPoolCreateInfo q{ VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO }; q.queryType = VK_QUERY_TYPE_OCCLUSION; q.queryCount = kSlots; vkCreateQueryPool(device.device, &q, nullptr, &c.queries); make_none(c);
     c.begin_condition = (PFN_vkCmdBeginConditionalRenderingEXT)vkGetDeviceProcAddr(device.device, "vkCmdBeginConditionalRenderingEXT"); c.end_condition = (PFN_vkCmdEndConditionalRenderingEXT)vkGetDeviceProcAddr(device.device, "vkCmdEndConditionalRenderingEXT");
@@ -650,10 +664,11 @@ void chip_answers(State&, void (*tell)(u32 where, u64 samples)) {
     if (last > last_done()) { chip_stats.waits++; if (last >= recording_number()) send(c); wait_done(last); }
     for (auto& q : list) { auto i = c.reports.find(q.report & 0xFFFFFF); u64 n = 0; if (q.report >> 24 == 1 && i != c.reports.end()) { resolve(c, i->second, true); n = pixels_of(i->second); } tell(q.where, n); }
 }
+bool chip_owes_answers() { return chip && !chip->asked.empty(); }
 bool chip_asked(u32 report) { return chip && std::any_of(chip->asked.begin(), chip->asked.end(), [&](auto& q) { return !((q.report ^ report) & 0xFFFFFF); }); }
 void chip_ask(u32 report, u32 where) { if (chip) chip->asked.push_back({ report, where }); }
-bool chip_scene_finished(Space space, u32 offset, u32 pitch, u32 width, u32 height) { if (!chip) return false; Chip& c = *chip; leave_pass(c); end_query(c); const bool done = scene_finished(space, offset, pitch, width, height); c.recorded = true; changed_outside(c); return done; }
+bool chip_scene_finished(Space space, u32 offset, u32 pitch, u32 width, u32 height) { if (!chip) return false; Chip& c = *chip; leave_pass(c); end_query(c); const bool done = scene_finished(space, offset, pitch, width, height); if (auto* p = photo::hooks.load(std::memory_order_relaxed); p && c.s) p->flat(*c.s);      /* what is drawn into this picture from here on are signs */ c.recorded = true; changed_outside(c); return done; }
 void chip_flip(State& s, const Shown& shown) {
-    if (!chip) return; Chip& c = *chip; chip_before_label(s); leave_pass(c); end_query(c); show(shown); c.recorded = false; changed_outside(c); chip_stats.frames++; moves_picture(); shelf_flip(); mirror_flip(); pipes_flip();
+    if (!chip) return; Chip& c = *chip; chip_before_label(s); leave_pass(c); end_query(c); show(shown); c.recorded = false; changed_outside(c); chip_stats.frames++; steps_frame(); steps_base = chip_stats.draws; if (static bool told; !told) if (const u32 j = far_jump) { told = true; log("shaders: a vertex program jumps behind place 512 (%u to %u)", j >> 16, j & 0xFFFF); } moves_picture(); shelf_flip(); mirror_flip(); pipes_flip();
 }
 }

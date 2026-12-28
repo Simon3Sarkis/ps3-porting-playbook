@@ -42,6 +42,7 @@ SYS(325, memory_container_destroy) { AcquireSRWLockExclusive(&blocks_lock); auto
 // The older numbers of the two above. That they are the same calls is from memory; a game's use of them fits (341: where the number goes, bytes; 342: the number)
 SYS(341, memory_container_create_old) { return sys_memory_container_create(c, m); }
 SYS(342, memory_container_destroy_old) { return sys_memory_container_destroy(c, m); }
+SYS(343, memory_container_get_size) { AcquireSRWLockShared(&blocks_lock); auto i = containers.find(A(1)); u32 all = i == containers.end() ? 0 : i->second.size, left = all ? all - i->second.at : 0; ReleaseSRWLockShared(&blocks_lock); if (!all) return ESRCH_; st32(m + A(0), all); st32(m + A(0) + 4, left); return OK; }      // { size, still free }
 SYS(330, mmapper_allocate_address) { u64 size = A64(0); u32 align = A64(2) ? (u32)A64(2) : 0x10000000; if (!size || size & 0xFFFFFFF || size > 0x70000000) return EALIGN_; u32 at = mapped_memory.take((u32)size, align, false); if (!at) return ENOMEM_; st32(m + A(3), at); return OK; }
 SYS(348, memory_allocate) { u32 page = page_of(A64(1)), n = A(0); if (!n || n & (page - 1)) return EALIGN_; if (!charge(n)) return ENOMEM_; u32 at = user_memory.take(n, page); if (!at) return ENOMEM_; st32(m + A(2), at); return OK; }
 SYS(350, memory_allocate_from_container) {

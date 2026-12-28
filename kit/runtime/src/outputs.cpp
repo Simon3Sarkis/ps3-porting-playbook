@@ -1,4 +1,5 @@
 // What the console is connected to: one 1280x720 screen at 59.94 Hz and stereo sound. The game draws in 720p; larger pictures are the renderer's business.
+#include "game.h"
 #include "rt.h"
 #include "sound.h"
 namespace tmx::rt {
@@ -23,7 +24,7 @@ LIB(cellAudioOutGetNumberOfDevice) { return A(0) == 0 ? 1 : 0; }
 LIB(cellAudioOutGetDeviceInfo) { if (A(0) > 1) return 0xFFFFFFFF8002B242ull; if (A(0) == 1 || A(1)) return 0xFFFFFFFF8002B244ull; u8* p = m + A(2); memset(p, 0, 12 + 16 * 8); p[1] = 1; p[2] = 1; st16(p + 4, 1000); p[6] = 1; put_sound_mode(p + 12); return OK; }
 LIB(cellAudioOutGetState) { if (A(0) > 1) return 0xFFFFFFFF8002B242ull; if (A(0) == 1 || A(1)) return 0xFFFFFFFF8002B244ull; u8* p = m + A(2); memset(p, 0, 16); put_sound_mode(p + 8); return OK; }      // { state 0 = on, coding, 6 bytes, mode }
 LIB(cellAudioOutGetConfiguration) { if (A(0)) return 0xFFFFFFFF8002B244ull; u8* p = m + A(1); memset(p, 0, 16); p[0] = sound_out == 2 ? 2 : 8; return OK; }      // { channels, coding, 10 bytes, mix-down (32 bits) }
-LIB(cellAudioOutGetSoundAvailability) { return A(0) == 0 && A(1) == 0 ? 2 : 0; }  // linear PCM, two channels
+LIB(cellAudioOutGetSoundAvailability) { return A(0) == 0 && A(1) == 0 ? mixes_surround ? sound_channels() : 2 : 0; }  // linear PCM, two channels
 // Two channels without mix-down: the console plays the first two and nothing else. The surround mixer that the games use for their films puts the whole stereo mix there and once more on 4 and 5, in one game 4.6 ms later: added up here, voices
 // sounded as if spoken through a tube. A recording of a PS3 has no trace of that second one
 LIB(cellAudioOutConfigure) { u8* p = m + A(1); sound_out = p[0] == 2 && !ld32(p + 4) ? 2 : SOUND_CHANNELS; log("sound: %u channels, encoder %u, mix-down %X", p[0], p[1], (u32)ld32(p + 4)); return OK; }

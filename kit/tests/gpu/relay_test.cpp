@@ -68,11 +68,23 @@ static void calls(u32 seed, u32 count) {
         case 43: if (!n(20)) { u32 m = n(4); VkPresentInfoKHR w{}; w.pImageIndices = &m; const size_t was = told.size(); (void)was; CHECK(vkQueuePresentKHR(nullptr, &w) == VK_SUCCESS); CHECK(told.back().starts_with("present")); } else if (!n(20)) { vkDeviceWaitIdle(nullptr); CHECK(told.back().starts_with("idle")); } break;
     }
 }
+// Vertices that the recorder copies: whole, before what was sent after them, and behind relay_copied the game may write there again
+static std::vector<u8> seen_at_submit; static const u8* watch_at; static size_t watch_bytes; static VkResult VKAPI_PTR look_at_submit(VkQueue, uint32_t, const VkSubmitInfo2*, VkFence) { if (watch_at) seen_at_submit.assign(watch_at, watch_at + watch_bytes); return VK_SUCCESS; }
+static void copies() {
+    std::mt19937 r(5); std::vector<u8> from(1 << 20), to(1 << 20), want; fakes(); fail_at = -1; relay_copy(to.data(), from.data(), 64); CHECK(!relay_copies()); vkQueueSubmit2 = look_at_submit; relay_start(nullptr); u32 open = 0;
+    for (u32 round = 0; round < 400; round++) {
+        for (u8& x : from) x = (u8)r(); std::fill(to.begin(), to.end(), (u8)0); want.assign(to.size(), 0); u32 place = 0; const u32 n = 1 + r() % 40; for (u32 i = 0; i < n; i++) { const u32 bytes = 1 + r() % 20000, a = r() % (u32)(from.size() - bytes); if (place + bytes > to.size()) break; relay_copy(to.data() + place, from.data() + a, bytes); memcpy(want.data() + place, from.data() + a, bytes); place += bytes; }
+        open += relay_copies(); const bool send = round % 2; if (send) { watch_at = to.data(); watch_bytes = to.size(); VkSubmitInfo2 w{}; VkCommandBufferSubmitInfo d{}; w.commandBufferInfoCount = 1; w.pCommandBufferInfos = &d; vkQueueSubmit2(nullptr, 1, &w, VK_NULL_HANDLE); }
+        relay_copied(); CHECK(!relay_copies()); std::fill(from.begin(), from.end(), (u8)0xEE); CHECK(to == want); if (send) { vkDeviceWaitIdle(nullptr); CHECK(seen_at_submit == want); watch_at = nullptr; }
+    }
+    CHECK(open > 20); relay_stop(); CHECK(relay_stats.copies > 4000);
+}
 int main() {
     _putenv("TMX_RELAY=1"); u64 lines = 0; for (u32 seed = 1; seed <= 3; seed++) {
         const char* batch[] = { "TMX_RELAY_BATCH=1", "TMX_RELAY_BATCH=32", "TMX_RELAY_BATCH=512" }; _putenv(batch[seed % 3]); fakes(); auto before = vkCmdDraw; told.clear(); calls(seed, 20000); std::vector<std::string> straight = std::move(told); told.clear(); relay_start(nullptr); CHECK(vkCmdDraw != before && !vkCmdBindVertexBuffers); calls(seed, 20000); relay_stop(); CHECK(vkCmdDraw == before); CHECK(told.size() == straight.size());
         size_t i = 0; while (i < told.size() && i < straight.size() && told[i] == straight[i]) i++; if (i < straight.size()) { wrong++; printf("WRONG: seed %u, call %zu: %.200s\n   instead of %.200s\n", seed, i, i < told.size() ? told[i].c_str() : "nothing", straight[i].c_str()); } lines += told.size(); CHECK(relay_stats.packets > 20000 && (seed % 3 || relay_stats.drains > 3));
     }
+    copies();
     // the card is lost: whoever calls next hears of it
     fakes(); sent = 0; fail_at = 1; relay_start(nullptr); VkSubmitInfo2 w{}; VkCommandBufferSubmitInfo d{}; w.commandBufferInfoCount = 1; w.pCommandBufferInfos = &d; CHECK(vkQueueSubmit2(nullptr, 1, &w, VK_NULL_HANDLE) == VK_SUCCESS); (void)vkQueueSubmit2(nullptr, 1, &w, VK_NULL_HANDLE); vkDeviceWaitIdle(nullptr); CHECK(vkQueueSubmit2(nullptr, 1, &w, VK_NULL_HANDLE) == VK_ERROR_DEVICE_LOST); VkSemaphoreWaitInfo s{}; CHECK(vkWaitSemaphores(nullptr, &s, 0) == VK_ERROR_DEVICE_LOST); u32 m = 0; VkPresentInfoKHR p{}; p.pImageIndices = &m; CHECK(vkQueuePresentKHR(nullptr, &p) == VK_ERROR_DEVICE_LOST); relay_stop();
     printf("relay: %llu calls compared, %u wrong\n", lines, wrong); return wrong != 0;

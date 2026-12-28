@@ -1,4 +1,5 @@
 // The input layer with pretended controllers, keys and a mouse: what goes in at one end against what the game gets at the other. Nothing here touches a real device or a window.
+#include <thread>
 #include "input.h"
 #include "input_double.h"
 #include "input_haptics.h"
@@ -116,6 +117,13 @@ static void feedback() {  // motors, lamps, triggers
     }
 }
 static std::atomic<uint32_t> blows_{ 0 };
+static void still() {  // a start with TMX_SECONDS is a test: nothing shakes, clicks or pushes, whatever the settings say (build_test.py starts this one with it; without it there is nothing to see here)
+    if (!getenv("TMX_SECONDS")) return; host.happens = [](uint32_t, Happens& h) { h.blows = blows_ += 1; h.blow = 1; };
+    for (Kind k : { XBOX_ONE, DUALSENSE, SWITCH_PRO }) {
+        uint32_t id = plug(k); auto back = [&] { return pretend_feedback(id); }; CHECK(soon([&] { return back().player == 0; })); CHECK(set("vibration", "100") && set("trigger_motors", "on") && set("adaptive_triggers", "strong") && set("haptics", "full"));
+        for (int i = 0; i < 30; i++) { rumble(0, 1, 255); Sleep(20); rumble(0, i & 1, 200); Sleep(20); CHECK(back().low == 0 && back().high == 0 && back().left_trigger == 0 && back().right_trigger == 0 && back().effect.empty()); } unplug(id);
+    } host.happens = nullptr;
+}
 static void fine() {  // real haptics: the tones for a Switch controller instead of its motors, who keeps the motors, and that it ends
     host.happens = [](uint32_t port, Happens& h) { if (port == 0) h.blows = blows_, h.blow = 1, h.side = 1; };
     auto asleep = [](const std::vector<uint8_t>& e) { static const uint8_t rest[4] = { 0, 1, 0x40, 0x40 }; return e.size() == HD_PACKET && e[0] == 0x10 && !memcmp(e.data() + 2, rest, 4) && !memcmp(e.data() + 6, rest, 4); };
@@ -146,11 +154,19 @@ static void players() {  // hot plugging and places
     // back again: the old place while somebody is player 1, else player 1
     a = plug(DUALSENSE, "one"); b = plug(SWITCH_PRO, "two"); c = plug(XBOX_ONE, "three"); CHECK(port_of(c) == 2); unplug(c); unplug(b); c = plug(XBOX_ONE, "three"); CHECK(port_of(c) == 2); b = plug(SWITCH_PRO, "two"); CHECK(port_of(b) == 1); unplug(b); unplug(a); unplug(c); c = plug(XBOX_ONE, "three"); CHECK(port_of(c) == 0); unplug(c);
 }
+static void apart() {  // two people, one at the keyboard and one with the only controller
+    uint32_t a = plug(DUALSENSE); CHECK(port_of(a) == 0 && connected() == 1); pretend_button(a, PAD_CODE, 255); CHECK(soon([&] { return pressed(pad(0)) == 1 << CROSS; })); pretend_button(a, PAD_CODE, 0); CHECK(soon([&] { return resting(pad(0)); })); CHECK(pictures(0) == PLAYSTATION);
+    seats_apart(true); seats_apart(true); CHECK(port_of(a) == 1 && port_of(0) == 0 && connected() == 3 && pads_there() == 1); const uint32_t n = presses_seen(); feed_key('W', true); feed_key('W', true); CHECK(presses_seen() == n + 1); CHECK(pressed(pad(0)) == 1 << SQUARE && resting(pad(1))); feed_key('W', false); CHECK(soon([&] { return resting(pad(0)); }));
+    pretend_button(a, PAD_CODE, 255); CHECK(soon([&] { return pressed(pad(1)) == 1 << CROSS; })); CHECK(resting(pad(0))); CHECK(pictures(0) == KEYBOARD && pictures(1) == PLAYSTATION); pretend_button(a, PAD_CODE, 0); CHECK(soon([&] { return resting(pad(1)); })); CHECK(soon([&] { return pretend_feedback(a).player == 1; }));
+    seats_apart(false); CHECK(port_of(a) == 0 && connected() == 1); pretend_button(a, PAD_CODE, 255); CHECK(soon([&] { return pressed(pad(0)) == 1 << CROSS; })); pretend_button(a, PAD_CODE, 0); feed_key('W', true); CHECK(soon([&] { return pressed(pad(0)) == 1 << SQUARE; })); feed_key('W', false); CHECK(pictures(0) == KEYBOARD);      // alone again: both are player 1
+    uint32_t b = plug(XBOX_ONE); CHECK(port_of(a) == 0 && port_of(b) == 1); seats_apart(true); CHECK(port_of(a) != 0 && port_of(b) == 1 && connected() == 7); seats_apart(false); CHECK(port_of(a) == 0 && port_of(b) == 1 && connected() == 3);      // two controllers: as they were
+    seats_apart(true); unplug(b); unplug(a); a = plug(SWITCH_PRO, "never seen before"); CHECK(port_of(a) == 1); seats_apart(false); CHECK(port_of(a) == 0); unplug(a); CHECK(connected() == 1);      // one that was plugged in while two played
+}
 static void lost() {  // the controller that is played with is pulled out: the game has to hear of it, a keyboard player not
     uint32_t a = plug(XBOX_360); auto tap = [&](uint32_t id) { pretend_button(id, PAD_CODE, 255); Sleep(20); pretend_button(id, PAD_CODE, 0); Sleep(20); pad(); }; auto gone = [&](uint32_t id) { unplug(id); for (int i = 0; i < 4; i++) { CHECK(connected() == 1); CHECK(pressed(pad()) == 1 << START); } CHECK(pressed(pad()) == 0); };   // Start first, so that the match stands still
     Sleep(800); tap(a); CHECK(connected() == 1 && pictures(0) == XBOX); gone(a); CHECK(connected() == 0); CHECK(pictures(0) == XBOX); Sleep(50); CHECK(connected() == 0); feed_mouse(5, 5); CHECK(connected() == 0);   // a push against the table is nobody
     feed_key('W', true); CHECK(connected() == 1); CHECK(pressed(pad()) == 1 << SQUARE); feed_key('W', false); CHECK(pictures(0) == KEYBOARD); a = plug(XBOX_360); Sleep(800); tap(a); gone(a); CHECK(connected() == 0); a = plug(XBOX_360); CHECK(connected() == 1); unplug(a); CHECK(pressed(pad()) == 0); CHECK(connected() == 1);   // back again; and one that nobody has touched since
-    a = plug(DUALSENSE); Sleep(800); tap(a); Sleep(800); feed_key('W', true); feed_key('W', false); pad(); unplug(a); CHECK(pressed(pad()) == 0); CHECK(connected() == 1);   // the keys were used last: a controller that goes to sleep disturbs nobody
+    a = plug(DUALSENSE); Sleep(800); tap(a); Sleep(800); CHECK(!keys_were_last(0)); feed_key('W', true); feed_key('W', false); CHECK(keys_were_last(0)); pad(); unplug(a); CHECK(pressed(pad()) == 0); CHECK(connected() == 1);   // the keys were used last: a controller that goes to sleep disturbs nobody
     a = plug(DUALSENSE); uint32_t b = plug(XBOX_360); Sleep(800); tap(b); tap(a); unplug(b); CHECK(connected() == 1); Sleep(800); tap(a); gone(a); CHECK(connected() == 0); feed_mouse(100, 0); CHECK(connected() == 1);   // the second player's has nothing to do with the keys
     a = plug(DUALSENSE); Sleep(800); tap(a); gone(a); CHECK(connected() == 0); CHECK(set("keyboard_player", "off") && set("keyboard_player", "player 1")); CHECK(connected() == 1);   // given the port anew
     a = plug(XBOX_360); Sleep(800); tap(a); where_ = IN_MENU; unplug(a); CHECK(pressed(pad()) == 0 && connected() == 0); where_ = IN_CAR; CHECK(pressed(pad()) == 0);   // a menu already stands still
@@ -197,6 +213,10 @@ static void which() {  // whose pictures
     Sleep(800); CHECK(pictures() == KEYBOARD); pretend_stick(p, 0, 0); Sleep(20); CHECK(pictures() == KEYBOARD); first_ = 1; CHECK(pictures() == XBOX); first_ = -1; CHECK(set("pictures", "nintendo")); CHECK(pictures() == NINTENDO && pictures(1) == NINTENDO); CHECK(set("pictures", "auto")); unplug(p); unplug(x); CHECK(pictures(1) == PLAYSTATION);
     CHECK(!strcmp(label(PLAYSTATION, CROSS), "Cross") && !strcmp(label(XBOX, CROSS), "A") && !strcmp(label(NINTENDO, CROSS), "B") && !strcmp(label(XBOX, L2), "LT") && !strcmp(label(NINTENDO, SQUARE), "Y"));
     CHECK(set("nintendo_labels", "on")); CHECK(!strcmp(label(NINTENDO, CROSS), "A") && !strcmp(label(NINTENDO, SQUARE), "X")); uint32_t s = plug(SWITCH_PRO); pretend_button(s, PAD_CODE + 1, 255); CHECK(soon([&] { return pressed(pad()) == 1 << CROSS; })); pretend_button(s, PAD_CODE + 1, 0); pretend_button(s, PAD_CODE + 3, 255); CHECK(soon([&] { return pressed(pad()) == 1 << SQUARE; })); unplug(s);
+}
+static void before_() {  // a game of several programs: what was used last in the program before this one counts until something is used here. A tester read "press START" on the first card although he plays with the keys: his controller was plugged in
+    stop(); SetEnvironmentVariableA("TMX_LAST_USED", "keys"); begin(); uint32_t p = plug(DUALSENSE); CHECK(pictures() == KEYBOARD && pictures(0) == KEYBOARD); Sleep(800); pretend_button(p, PAD_CODE, 255); Sleep(12); pretend_button(p, PAD_CODE, 0); CHECK(soon([] { return pictures() == PLAYSTATION; })); char b[8]; CHECK(soon([&] { return GetEnvironmentVariableA("TMX_LAST_USED", b, sizeof b) == 3 && !strcmp(b, "pad"); })); unplug(p);
+    stop(); SetEnvironmentVariableA("TMX_LAST_USED", nullptr); begin(); p = plug(DUALSENSE); CHECK(pictures() == PLAYSTATION); Sleep(800); feed_key('W', true); feed_key('W', false); CHECK(soon([] { return pictures() == KEYBOARD; })); CHECK(soon([&] { return GetEnvironmentVariableA("TMX_LAST_USED", b, sizeof b) == 4 && !strcmp(b, "keys"); })); unplug(p); SetEnvironmentVariableA("TMX_LAST_USED", nullptr);
 }
 static void actions() {  // each key in each scheme. What the game does with each button was read from its code (0x819A0, 0x822E0, 0x82C90)
     static const struct { int key; int press[3]; } k[] = {  // classic, dual stick, race; two buttons = a | b << 8, sticks from 16 on
@@ -394,8 +414,14 @@ static void cost() {
     uint32_t a = plug(DUALSENSE), b = plug(XBOX_360); pad(); LARGE_INTEGER f, x, y; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&x); for (int i = 0; i < 20000; i++) pad(i & 1); QueryPerformanceCounter(&y); double us = (y.QuadPart - x.QuadPart) * 1e6 / f.QuadPart / 20000; FILETIME c, e, k0, u0, k1, u1; GetProcessTimes(GetCurrentProcess(), &c, &e, &k0, &u0); Sleep(4000); GetProcessTimes(GetCurrentProcess(), &c, &e, &k1, &u1);
     auto t = [](FILETIME v) { return (double)((uint64_t)v.dwHighDateTime << 32 | v.dwLowDateTime) / 1e7; }; double cpu = (t(k1) + t(u1) - t(k0) - t(u0)) / 4 * 100; printf("  one look of the game: %.2f us; the thread with two pretended controllers: %.2f %% of one core\n", us, cpu); CHECK(us < 20); CHECK(cpu < 5); unplug(a); unplug(b);
 }
+static void asks_back() {  // a game that asks the input layer something while it is asked itself where its players are. After the mouse has led, a fresh key asks that with the lock held: the game stood still for good (found in a review, 27 December 2026). A thread of its own, so that a mistake ends the test instead of holding it
+    static auto was = host.where; host.where = [](uint32_t p) { key_held((Target)R2); return was(p); }; where_ = IN_AIM; static std::atomic<int> at; at = 0;
+    std::thread t([] { pad(); feed_mouse(200, 0); at = 1; pad(); feed_key('W', true); at = 2; pad(); feed_key('W', false); feed_mouse(-200, 0); feed_key('Q', true); at = 3; pad(); key_held((Target)R2); feed_key('Q', false); at = 4; });
+    for (int i = 0; i < 300 && at != 4; i++) Sleep(10); if (at != 4) { printf("asks_back  BAD: it stands still after step %d\n1 tests, 1 mistakes\n", at.load()); fflush(stdout); TerminateProcess(GetCurrentProcess(), 1); }
+    t.join(); host.where = was; where_ = IN_CAR;
+}
 static void again() { for (int i = 0; i < 3; i++) { uint32_t id = plug(DUALSHOCK_4); rumble(0, 1, 255); soon([&] { return pretend_feedback(id).low > 0; }); stop(); CHECK(connected() == 1); CHECK(pretend_feedback(id).low == 0); pretend_gone(id); CHECK(start()); } }
 int main(int n, char** a) {
-    setvbuf(stdout, nullptr, _IONBF, 0); static const struct { const char* name; void (*f)(); } tests[] = { { "older", older }, { "kinds", kinds }, { "adaptive", adaptive }, { "the_end", the_end }, { "pressure", pressure }, { "plain", plain }, { "feedback", feedback }, { "fine", fine }, { "players", players }, { "lost", lost }, { "held", held }, { "prompts", prompts }, { "quick", quick }, { "hands", hands_ }, { "letgo", letgo }, { "which", which }, { "actions", actions }, { "steering", steering }, { "turbo", turbo }, { "mouse", mouse }, { "aim", aim }, { "own", own_keys_of_a_game }, { "motion", motion }, { "binding", binding }, { "pointer", pointer }, { "two", two }, { "twin", twin }, { "taught", taught }, { "waits", waits }, { "goes_on", goes_on }, { "family", family }, { "by_itself", by_itself }, { "cost", cost }, { "again", again } };
+    setvbuf(stdout, nullptr, _IONBF, 0); static const struct { const char* name; void (*f)(); } tests[] = { { "older", older }, { "kinds", kinds }, { "adaptive", adaptive }, { "the_end", the_end }, { "pressure", pressure }, { "plain", plain }, { "feedback", feedback }, { "fine", fine }, { "still", still }, { "players", players }, { "apart", apart }, { "lost", lost }, { "held", held }, { "prompts", prompts }, { "quick", quick }, { "hands", hands_ }, { "letgo", letgo }, { "which", which }, { "before", before_ }, { "actions", actions }, { "steering", steering }, { "turbo", turbo }, { "mouse", mouse }, { "aim", aim }, { "own", own_keys_of_a_game }, { "motion", motion }, { "binding", binding }, { "pointer", pointer }, { "two", two }, { "twin", twin }, { "taught", taught }, { "waits", waits }, { "goes_on", goes_on }, { "family", family }, { "by_itself", by_itself }, { "asks_back", asks_back }, { "cost", cost }, { "again", again } };
     int all = 0; for (auto& t : tests) { bool want = n < 2; for (int i = 1; i < n; i++) want |= !strcmp(a[i], t.name); if (!want) continue; running = t.name; begin(); int was = bad; t.f(); printf("%-10s %s\n", t.name, bad == was ? "good" : "BAD"); all++; } stop(); printf("%d tests, %d mistakes\n", all, bad); return bad ? 1 : 0;
 }

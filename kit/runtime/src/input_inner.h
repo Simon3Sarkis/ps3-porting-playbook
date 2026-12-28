@@ -13,7 +13,10 @@
 #include <cstring>
 namespace tmx::input {
 extern SRWLOCK lock;                                                  // guards everything below
-struct Lock { Lock() { AcquireSRWLockExclusive(&lock); } ~Lock() { ReleaseSRWLockExclusive(&lock); } };
+// A thread that has it already may take it once more. The game is asked where its players are with the lock held (key_event, uses of where_of), and what a game does there may ask back (key_held): a lock of Windows
+// that is taken twice by one thread waits for ever. Seen in a review, 27 December 2026: mouse moved, then a key: the game stood still for good
+inline thread_local int lock_depth = 0;
+struct Lock { Lock() { if (!lock_depth++) AcquireSRWLockExclusive(&lock); } ~Lock() { if (!--lock_depth) ReleaseSRWLockExclusive(&lock); } Lock(const Lock&) = delete; Lock& operator=(const Lock&) = delete; };
 constexpr int PAD_CODES = CODES - PAD_CODE;                           // SDL's buttons by number, then the two triggers
 
 struct Slot {                                                         // a controller of Windows. The thread writes what it does, read() takes it

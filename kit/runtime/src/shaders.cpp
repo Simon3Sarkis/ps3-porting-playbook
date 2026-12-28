@@ -15,6 +15,7 @@
 #include <intrin.h>
 
 namespace tmx::rt::gpu {
+std::atomic<u32> far_jump{ 0 };                                       // a jump behind place 512 was met (from << 16 | to): rsx.cpp says it in the log
 namespace {
 using std::string;
 constexpr u32 kVersion = 1;                                           // of the store: raise it when the compiler or its settings change (other GLSL finds other files by itself)
@@ -205,7 +206,7 @@ struct VertexWords {                                                  // one ins
     u32 bits(int word, int low, int count) const { return w[word] >> low & ((1u << count) - 1); }
     u32 vector() const { return bits(1, 22, 5); } u32 scalar() const { return bits(1, 27, 5); } bool end() const { return w[3] & 1; }
     u32 source(int k) const { return k == 0 ? (w[1] & 0xFF) << 9 | w[2] >> 23 : k == 1 ? w[2] >> 6 & 0x1FFFF : (w[2] & 63) << 11 | w[3] >> 21; }
-    u32 target() const { return bits(2, 0, 6) << 3 | bits(3, 29, 3); }
+    u32 target() const { return (bits(0, 23, 1) << 9 | bits(2, 0, 6) << 3 | bits(3, 29, 3)) % kProgram; }      // the tenth bit lies in the first word: without it a jump to 514 went to 2, and a light of 530 instructions ran in circles until its steps were used up
     bool jump() const { u32 s = scalar(); return s == S_BRA || s == S_BRI || s == S_BRB; } bool call() const { u32 s = scalar(); return s == S_CAL || s == S_CLI || s == S_CLB; }
     u32 test() const { return bits(0, 10, 3); }
 };
@@ -220,7 +221,7 @@ struct VertexTranslator {
 
     void reach() {                                                    // which instructions can run
         std::vector<u32> todo{ s(0x1EA0) % kProgram }; while (!todo.empty()) { u32 pc = todo.back(); todo.pop_back(); for (; pc < kProgram && !reached[pc]; pc++) { reached[pc] = true; last = std::max(last, (int)pc); VertexWords i = at(pc); bool always = i.test() == 7 && i.scalar() != S_BRB && i.scalar() != S_CLB;
-            if (i.jump() || i.call()) todo.push_back(i.target()); calls |= i.call() || i.scalar() == S_RET; if (i.end() || (always && (i.jump() || i.scalar() == S_RET))) break; } }
+            if (i.jump() || i.call()) { todo.push_back(i.target()); if (i.target() >= 512) far_jump = pc << 16 | i.target(); } calls |= i.call() || i.scalar() == S_RET; if (i.end() || (always && (i.jump() || i.scalar() == S_RET))) break; } }
     }
     Source operand(const VertexWords& i, int k) {
         u32 x = i.source(k), index = x >> 2 & 63; Source r; for (int j = 0; j < 4; j++) r.swizzle[j] = x >> (14 - 2 * j) & 3; r.negative = x >> 16 & 1; r.absolute = i.bits(0, 21 + k, 1); string a;
@@ -273,7 +274,7 @@ struct VertexTranslator {
         }
         for (auto& a : out) for (auto& b : out) { if (&a == &b) continue; if (a.to > b.from && b.to > a.from && !(a.from <= b.from && b.to <= a.to) && !(b.from <= a.from && a.to <= b.to)) return false;     // overlap without nesting
             if (a.otherwise && b.from < a.otherwise && b.to > a.otherwise && b.from > a.from) return false; if (!a.loop && b.loop && b.from == a.from) return false; }
-        return (u32)last < 512;
+        return true;
     }
     void structured(const std::vector<Region>& all) {
         struct Open { u32 end, otherwise; bool loop; }; std::vector<Open> open;
@@ -651,7 +652,7 @@ bool raw_program(const State& s, bool fragment, u64 code, std::vector<u8>& text)
     if (bare_code(d.data(), d.size(), false, n) != code) return false; if (start) for (u32 i = 0; i < n / 16; i++) { VertexWords x{ s.program[start + i] }; if (x.jump() || x.call()) return false; } d.resize(n); text = std::move(d); return true;
 }
 u64 bare_code(const u8* p, size_t bytes, bool fragment, size_t& length) {      // the same walks over a file
-    Hash h(fragment ? 6 : 5); u32 far_end = 0; const u32 slots = (u32)std::min<size_t>(bytes / 16, fragment ? kLongest - 1 : 512); length = 0;
+    Hash h(fragment ? 6 : 5); u32 far_end = 0; const u32 slots = (u32)std::min<size_t>(bytes / 16, fragment ? kLongest - 1 : kProgram); length = 0;
     for (u32 slot = 0; slot < slots;) {
         __m128i x = _mm_loadu_si128((const __m128i*)(p + slot * 16)); if (_mm_testz_si128(x, x)) return 0; bool last;
         if (fragment) { FragmentWords i; _mm_storeu_si128((__m128i*)i.w, _mm_shuffle_epi8(x, _mm_set_epi8(14, 15, 12, 13, 10, 11, 8, 9, 6, 7, 4, 5, 2, 3, 0, 1))); slot++; h.words(i.w); if (i.has_constant()) slot++; far_end = std::max(far_end, farthest(i)); last = (i.end() || (i.op() == F_RET && i.bits(1, 18, 3) == 7)) && slot > far_end; }

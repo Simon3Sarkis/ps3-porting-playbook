@@ -59,7 +59,7 @@ class Install:
     # ---- what is there already
     def use_update(self): return bool(self.parts.get('update')) or (not self.parts.get('game') and self.old_part('data/game/update/PARAM.SFO')) or (self.g.UPDATE and self.had.get('game') == self.g.UPDATE)
     def old_part(self, name): return name not in self.bad and name in self.had.get('files', {}) and (self.to / name).is_file()
-    def have_disc(self): return self.have('data/game/disc/', self.g.DISC_FILES)
+    def have_disc(self): return self.have('data/game/disc/', len(getattr(self.g, 'DISC_NEEDED', ())) or self.g.DISC_FILES)
     def have(self, prefix, least=1):                                   # asked often: ten thousand files are looked at once only
         k = (prefix, id(self.had), len(self.bad)); c = self.__dict__.setdefault('_seen', {})
         if k not in c: c[k] = self.have_now(prefix, least)
@@ -214,6 +214,7 @@ class Install:
             (where, name), a, b, to, sha, kind = x; out = self.work / to; self.tell(i / len(E))
             if out.is_file() and hashlib.sha1(out.read_bytes()).hexdigest() == sha: continue
             if old: data = (self.to / 'data' / to).read_bytes()
+            elif kind == 'data': data = self.source(where, name)       # a file of the system software that is not encrypted (the console's MP3 decoder)
             else: data = self.rp.decrypt(self.source(where, name), a, b)
             if kind == 'library':
                 k, data = ps3.library(data, sha)
@@ -308,7 +309,10 @@ class Install:
         if self.have_disc(): T += [(None, n, v) for n, v in old.items() if n.startswith('data/game/disc/')]
         else:
             d = disc = self.open_disc(l); names = [n for n in d.files if not n.startswith('PS3_UPDATE/')]
-            if len(names) < self.g.DISC_FILES: raise No(_('Your copy of the disc is not complete: it has {a} of {b} files.', a=len(names), b=self.g.DISC_FILES))
+            # DISC_NEEDED: the files the game cannot do without, named. A game without this list is judged by the number of files, and copying tools add files of their own to some copies
+            need = getattr(self.g, 'DISC_NEEDED', ()); gone = next((n for n in need if not d.find(n)), None)
+            if gone: raise No(_('The copy is damaged or not complete: {f} is missing.', f=gone))
+            if not need and len(names) < self.g.DISC_FILES: raise No(_('Your copy of the disc is not complete: it has {a} of {b} files.', a=len(names), b=self.g.DISC_FILES))
             T += [((d, n), 'data/game/disc/' + n, [d.bytes(n)]) for n in names]
         if u: T += [((None, u / p.relative_to(u)) if u != self.to / 'data/game/update' else None, 'data/game/update/' + p.relative_to(u).as_posix(), [p.stat().st_size]) for p in below(u)]
         note = self.work / 'copied.txt'; seen = {}

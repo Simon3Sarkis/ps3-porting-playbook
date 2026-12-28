@@ -3,7 +3,7 @@
 For tests: PORT_SCRIPT=FILE, a line each: page NAME (waits for it), press ID, key NAME, pad NAME, click ID, snap FILE, size W H, point X Y, wait SECONDS, close"""
 import json, os, queue, shutil, signal, subprocess, sys, threading, time, traceback
 from pathlib import Path
-import app, build, desk, find, game, ps3, rpcs3
+import app, build, desk, find, game, newer, ps3, rpcs3
 from app import BIN, D, Setup, log
 from words import _, size
 def minutes(s):
@@ -30,7 +30,7 @@ class Window:
 class Pages:
     def __init__(self, a):
         after = lambda n: a[a.index(n) + 1] if n in a and a.index(n) + 1 < len(a) and not a[a.index(n) + 1].startswith('--') else None; self.installed = (BIN.parent / 'start.sh').is_file(); to = after('--to') or (str(BIN.parent) if self.installed else None)
-        self.s = Setup(after('--folder') or app.folder_first(), to, repair='--repair' in a); self.w = Window(); self.page = ''; self.task = None; self.flag = False; self.shown = None; self.to_steam = D.can_steam(); self.over = False; self.play = False; self.leave = False; self.hand = ''; self.note = ''; self.awake = None
+        self.s = Setup(after('--folder') or app.folder_first(), to, repair='--repair' in a); self.w = Window(); self.page = ''; self.task = None; self.flag = False; self.shown = None; self.to_steam = D.can_steam(); self.over = False; self.play = False; self.leave = False; self.hand = ''; self.note = ''; self.awake = None; self.newer = '--new-version' in a; self.now = '--now' in a; self.goes = None
     # ---- showing
     def show(self, name, items, buttons=(), back='', sub='', focus='', title=None, **k):
         d = dict(page=name, title=(title or game.TITLE).upper(), sub=sub, items=items, buttons=[dict(id=i, text=t.upper(), main=m, on=o) for i, t, m, o in buttons], back=back, focus=focus, words=dict(choose=_('CHOOSE'), back=_('BACK'))) | k; self.page = name
@@ -81,6 +81,7 @@ class Pages:
         def then(how, what):
             if self.s.found is None: self.s.found = dict(game=find.Line(more=game.WHAT_TO_BRING(), text=_('{GAME} was not found here.')), rpcs3=find.Line(text=_('RPCS3 was not found.')), system=find.Line(text=_('The PS3 system software was not found.')), update=find.Line(text=_('Update {v} was not found.', v=game.UPDATE)) if game.UPDATE else None, note='')
             if how == 'no': self.note = what
+            if self.now and self.s.is_update() and not self.s.lacks() and not D.running(): self.now = False; self.install(); return      # out of "Check for updates": the player has agreed already
             self.main_page()
         self.start('look', lambda: self.s.look(tell, self.stop), then)
     def progress(self, title, m):
@@ -89,6 +90,14 @@ class Pages:
             names = [n for n in STEPS if self.plan.get(n)]; k = names.index(s) if s in names else -1
             for i, n in enumerate(names): I.append(dict(t='row', id='', state='ok' if i < k else 'busy' if i == k else 'none', name=_(STEPS[n]).upper(), text='', more='', act=''))
         self.show('work', I, [('stop', _('Stop'), False, True)], 'stop', self.sub)
+    # ---- a newer version of the port (newer.py). The player has said yes in the game; the new version's own setup goes on from here (--now)
+    def bring_newer(self):
+        self.title = _('Getting the new version of {GAME}'); self.sub = _('It can be stopped. Saved games and settings stay.'); self.work = None; self.keep_awake(True)
+        def then(how, what):
+            self.keep_awake(False)
+            if how == 'ok': self.goes = what; self.over = True; return
+            self.newer = False; T = [_('The update was not installed'), _('Stopped.') if how == 'stopped' else what, _('Your game is as it was.')]; self.ask('done', T, [('close', _('Close'), False, True), ('play', _('Play'), True, True)], 'close')
+        self.start('newer', lambda: newer.bring(self.s.to(), self.tell, self.stop), then); self.progress(self.title, dict(step='get', share=0, detail='', left=None))
     def ask_stop(self): self.ask('stop?', [_('Stop now?'), _('What is done stays. The next time it goes on from here.')], [('goon', _('Go on'), False, True), ('stopnow', _('Stop'), True, True)], 'goon')
     def install(self):
         s = self.s; to = s.to_chosen = s.to()                              # from now on this place and no other
@@ -234,7 +243,8 @@ class Pages:
     def run(self):
         self.last = None; self.plan = None; self.work = None; self.title = self.sub = ''
         if f := os.environ.get('PORT_SCRIPT'): threading.Thread(target=self.script, args=(f,), daemon=True).start()
-        self.look()
+        if self.newer: self.bring_newer()
+        else: self.look()
         while not self.over:
             e = self.w.q.get()
             if 'gone' in e:
@@ -263,6 +273,7 @@ def main(a):
     p = Pages(a)
     try: r = p.run()
     finally: p.keep_awake(False)
+    if p.goes: os.execve(str(p.goes), [str(p.goes), '--folder', str(p.goes.parent.parent), '--to', str(p.s.to()), '--now'], desk.outside())
     if p.play:                                                         # the game takes the place of the setup: started from Steam, Steam goes on counting it as the same
-        s = str(p.s.to() / 'start.sh'); os.execve(s, [s], desk.outside())
+        newer.let_go(); s = str(p.s.to() / 'start.sh'); os.execve(s, [s], desk.outside())
     return r

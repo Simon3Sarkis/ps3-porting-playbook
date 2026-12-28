@@ -37,14 +37,15 @@ static Now now; static std::vector<Draw> draws; struct Clear { std::vector<VkCle
 static u8 ring[16 << 20]; static std::vector<u8> shelf_bytes; static bool shelf_on; static u64 ring_at, number = 1, done, state_count = 1; static bool new_commands_in_room, slow_gpu; static float scale_x = 1, scale_y = 1; static bool parts_fail, lose_targets; static u32 last_components; static std::vector<Blit> blits; static std::vector<std::array<u32, 8>> copies;
 static Image images[6]; static std::string text(const char* f, ...) { char t[300]; va_list a; va_start(a, f); vsnprintf(t, sizeof t, f, a); va_end(a); return t; }
 template <class T> static T handle(u64 x) { return (T)(uintptr_t)x; }
+static std::vector<std::pair<u32, u32>> copied;
 static void new_buffer() { Now n; n.in_pass = false; now = n; state_count++; }
 static u32 count(const char* start) { u32 n = 0; for (auto& c : calls) n += c.rfind(start, 0) == 0; return n; }
 
 namespace tmx::rt::gpu {
 Device device; void (*before_render_end)();
-bool device_start(const Settings&) { device.device = handle<VkDevice>(1); return true; } void device_stop() {}
+bool device_start(const Settings&) { device.device = handle<VkDevice>(1); return true; } void device_stop(bool) {}
 VkCommandBuffer commands() { return handle<VkCommandBuffer>(77); }
-void render_end() { if (now.in_pass) { if (before_render_end) before_render_end(); CHECK(now.query < 0); now.in_pass = false; calls.push_back("render_end"); } }
+char pass_why[96]; const u64* pass_counter; void render_end(std::source_location) { if (now.in_pass) { if (before_render_end) before_render_end(); CHECK(now.query < 0); now.in_pass = false; calls.push_back("render_end"); } }
 u64 submit() { render_end(); calls.push_back("submit"); new_buffer(); if (!slow_gpu) done = number; return number++; }
 std::atomic<bool> card_lost; void (*answers_halt)(); bool done_within(u64 n, u32) { return n <= done; }
 void wait_done(u64 n) { calls.push_back(text("wait %llu", n)); CHECK(n < number); done = std::max(done, n); } u64 last_done() { return done; } bool is_done(u64 n) { return n <= done; }
@@ -76,6 +77,7 @@ bool geometry(const State& s, u32 p, bool with, std::span<const Primitive> parts
     memcpy(got_format, &s.reg[0x1740 >> 2], sizeof got_format); memcpy(got_current, &s.reg[0x1C00 >> 2], sizeof got_current); got_primitive = p; got_indexed = with; got_parts.assign(parts.begin(), parts.end()); got_inline.assign(inl.begin(), inl.end()); got_indices.assign(ini.begin(), ini.end()); memset(g.attribute, 0, sizeof g.attribute); memset(g.current, 0, sizeof g.current);
     g.topology = wanted_topology; g.indexed = with_indices; g.restart = restart; g.count = 3; g.indices = { first_of_indices, first_of_indices + 1, first_of_indices + 2 }; g.pieces = pieces; g.keep = g.ready = false; if (shelf_indices && g.find) { g.keep = true; g.got.key[0] = (u64)index_key << 32 | 3; g.got.key[1] = 5; g.got.low = 1; g.got.high = 2; if ((g.ready = g.find(g.got))) { g.indices.clear(); g.count = g.got.count; } } g.attribute[2][1] = 36; g.current[3][2] = 0.5f; g.first_index = 11; g.vertex_bytes = piece_bytes; for (auto [a, x] : attribute_at) g.attribute[a][0] = (s32)x; return true;
 }
+void relay_copy(void* to, const void* from, size_t bytes) { memcpy(to, from, bytes); }
 void write_vertices(const State& s, const Geometry& g, std::span<const u32>, u8* to) { if (g.pieces.empty() || std::any_of(g.pieces.begin(), g.pieces.end(), [](auto& p) { return !p.shelf; })) memset(to, 0x5A, g.vertex_bytes); for (auto& p : g.pieces) if (!p.shelf) memcpy(to + p.to, s.memory->at(p.space, p.offset, p.bytes), p.bytes); } void viewport(const State&, u32 w, u32 h, VertexBlock& v) { v.clip_scale[0] = (float)w; v.clip_scale[1] = (float)h; }
 }
 
@@ -119,7 +121,7 @@ static void vulkan() { _putenv("TMX_PIPES=plain"); _putenv("TMX_PIPES_WAIT=1"); 
     FAKE(vkCmdClearAttachments, VkCommandBuffer, u32 n, const VkClearAttachment* a, u32 m, const VkClearRect* r) { CHECK(now.in_pass && m == 1); clears.push_back({ { a, a + n }, *r }); };
     FAKE(vkCmdBeginQuery, VkCommandBuffer, VkQueryPool, u32 q, VkQueryControlFlags f) { CHECK(now.in_pass && now.query < 0 && f); now.query = (s32)q; calls.push_back(text("begin %u", q)); }; FAKE(vkCmdEndQuery, VkCommandBuffer, VkQueryPool, u32 q) { CHECK(now.in_pass && now.query == (s32)q); now.query = -1; calls.push_back(text("end %u", q)); };
     FAKE(vkCmdResetQueryPool, VkCommandBuffer, VkQueryPool, u32 a, u32 n) { CHECK(!now.in_pass); resets.push_back({ a, n }); };
-    FAKE(vkCmdCopyQueryPoolResults, VkCommandBuffer, VkQueryPool, u32 a, u32 n, VkBuffer, VkDeviceSize at, VkDeviceSize, VkQueryResultFlags f) { CHECK(!now.in_pass && n == 1 && at == a * 4 && f == VK_QUERY_RESULT_WAIT_BIT); calls.push_back(text("copy_query %u", a)); };
+    FAKE(vkCmdCopyQueryPoolResults, VkCommandBuffer, VkQueryPool, u32 a, u32 n, VkBuffer, VkDeviceSize at, VkDeviceSize, VkQueryResultFlags f) { CHECK(!now.in_pass && n && a + n <= 8192 && at == a * 4 && f == VK_QUERY_RESULT_WAIT_BIT); calls.push_back(text("copy_query %u", a)); copied.push_back({ a, n }); };
     FAKE(vkGetQueryPoolResults, VkDevice, VkQueryPool, u32 a, u32, size_t, void* to, VkDeviceSize, VkQueryResultFlags) -> VkResult { u64 v = query_value.count(a) ? query_value[a] : 0; memcpy(to, &v, 8); return VK_SUCCESS; };
 }
 
@@ -288,6 +290,12 @@ static void test_queries() {
     begin("a pass ends inside a count"); m(0x17C8, 1); m(0x17CC, 1); draw_one(); render_end(); draw_one(); m(0x1800, 0x01002000); query_value[0] = 5; query_value[1] = 7; chip_report(state, 1, v); IS(v, 12); scale_x = scale_y = 2; m(0x210, 0x99000); next_bound.colour[0] = &images[1]; m(0x17C8, 1); draw_one(); m(0x1800, 0x01002010); query_value[2] = 400; chip_report(state, 1, v); IS(v, 100); m(0x17C8, 1); m(0x1800, 0x01002020); chip_report(state, 1, v); IS(v, 0); m(0x17C8, 1); draw_one(); m(0x1800, 0x01002030); query_value[3] = 1; chip_report(state, 1, v); IS(v, 1);
     begin("conditions"); slow_gpu = true; m(0x17C8, 1); m(0x17CC, 1); draw_one(); m(0x17CC, 0); m(0x1800, 0x01003000); m(0x1E98, 0x02003000); IS(count("copy_query 0"), 1); IS(draw_one().conditional, 1); IS(count("condition 0"), 1); IS(now.conditional, 0); IS(count("wait"), 0); m(0x1E98, 0x01000000); IS(draw_one().conditional, 0);
     submit(); done = number - 1; size_t n = draws.size(); m(0x1E98, 0x02003000); m(0x1808, 5); m(0x1814, 0); m(0x1808, 0); IS(draws.size(), n); IS(chip_stats.skipped, 1);                                                                                          // known to be 0
+    // many questions first, then many things that hang on them: one copy and one end of a pass for all, each condition at its own place; a question that comes later is carried over later, and only it
+    begin("conditions, many at once"); slow_gpu = true; { auto asks = [&](u32 k) { m(0x17C8, 1); m(0x17CC, 1); draw_one(); m(0x17CC, 0); m(0x1800, 0x01004000 + k * 16); }; auto hangs = [&](u32 k) { m(0x1E98, 0x02004000 + k * 16); IS(draw_one().conditional, 1); m(0x1E98, 0x01000000); };
+        for (u32 k = 0; k < 40; k++) asks(k); copied.clear(); calls.clear(); for (u32 k = 0; k < 40; k++) hangs(k); IS(copied.size(), 1); IS(copied[0].first, 0); IS(copied[0].second, 40); IS(count("render_end"), 1); IS(count("condition 156"), 1); IS(count("wait"), 0);
+        asks(40); copied.clear(); hangs(40); hangs(3); IS(copied.size(), 1); IS(copied[0].first, 40); IS(copied[0].second, 1);
+        // once round the ring: the copy is in two pieces, and nothing of a chunk that was reset and not used since is asked for (the card would wait for ever)
+        for (u32 k = 41; k < 8190; k++) { asks(100); if (!(k & 255)) submit(), done = number - 1; } submit(); done = number - 1; copied.clear(); asks(1); asks(2); asks(3); asks(4); hangs(1); hangs(4); u32 n = 0; bool two = false, reached = false; for (auto [a, b] : copied) { n += b; two |= a == 0; reached |= a <= 8190 && a + b == 8192; } IS(copied.size(), 2); IS(two, true); IS(reached, true); CHECK(n <= 8192 - 512); }
     begin("conditions, known"); m(0x17C8, 1); m(0x17CC, 1); draw_one(); m(0x17CC, 0); m(0x1800, 0x01003000); query_value[0] = 3; submit(); m(0x1E98, 0x02003000); IS(draw_one().conditional, 0); IS(count("wait"), 0);
     begin("conditions without the extension"); chip_stop(); offer_condition = false; chip_start(state, {}); slow_gpu = true; m(0x17C8, 1); m(0x17CC, 1); draw_one(); m(0x17CC, 0); m(0x1800, 0x01003000); query_value[0] = 0; m(0x1E98, 0x02003000); IS(count("wait"), 1); n = draws.size(); m(0x1808, 5); m(0x1814, 0); m(0x1808, 0); IS(draws.size(), n);
     begin("queries go round"); for (u32 i = 0; i < 8192 + 600; i++) { m(0x17C8, 1); m(0x17CC, 1); draw_one(); m(0x17CC, 0); m(0x1800, 0x01000000 | (i % 7) * 16); if (i % 100 == 0) submit(); } IS(resets.size(), 18); CHECK(resets[16].first == 0 && resets[17].first == 512); IS(draws.back().query, 599);

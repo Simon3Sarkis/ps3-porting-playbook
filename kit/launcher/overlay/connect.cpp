@@ -17,6 +17,7 @@
 #include "sound_device.h"
 #include "menu_texts.h"
 #include "hdr.h"
+#include "new_version.h"
 #include "../src/pointer.h"
 #include <rex/ui/menu_cursor.h>
 #include <windowsx.h>
@@ -87,7 +88,7 @@ void overlay_start(bool on) {                                         // after p
 #if TMX_INPUT_LAYER
     pc::on_change([](const std::string& part, const std::string& name, const std::string& v) { if (part == "controls" || part == "keys" || part == "buttons") if (!input::set((part == "keys" ? "key." : part == "buttons" ? "pad." : "") + name, v)) log("the option %s cannot be \"%s\"", name.c_str(), v.c_str()); });
 #endif
-    pc::on_change([](const std::string& part, const std::string& name, const std::string& v) { if (part != "picture") return; if (name == "resolution") gpu::picture_size(gpu::lines_of(v.c_str()), 0); else if (name == "scale") gpu::picture_size(~0u, (float)atof(v.c_str())); else if (game.option) game.option(name, v); });
+    pc::on_change([](const std::string& part, const std::string& name, const std::string& v) { if (part == "game" && name == "mouse_aim_assist" && game.option) game.option(name, v); if (part != "picture") return; if (name == "resolution") gpu::picture_size(gpu::lines_of(v.c_str()), 0); else if (name == "scale") gpu::picture_size(~0u, (float)atof(v.c_str())); else if (game.option) game.option(name, v); });
     pc::on_change([](const std::string& part, const std::string& name, const std::string& v) {      // what used to count from the next start only
         if (part == "sound" && name == "on") sound_set(v != "0"); if (part != "picture") return; if (name == "fullscreen") gpu::window_change(v != "0", 0, 0); else if (u32 w = 0, h = 0; name == "window") { if (sscanf(v.c_str(), "%ux%u", &w, &h) == 2) gpu::window_change(-1, w, h); }
         else if (name == "vsync") { gpu::show_vsync(v != "0"); rate_ask(pc::value("frame_rate").c_str(), v != "0"); } else if (name == "fps") rate_ask(v.c_str()); });
@@ -100,7 +101,7 @@ void overlay_start(bool on) {                                         // after p
     hdr::watch([] { return (void*)gpu::window(); }); sound_rows();
     ov::start({ [] { DEVMODEW d{}; d.dmSize = sizeof d; MONITORINFOEXW m{}; m.cbSize = sizeof m; return GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTOPRIMARY), &m) && EnumDisplaySettingsW(m.szDevice, ENUM_CURRENT_SETTINGS, &d) && d.dmDisplayFrequency > 1 ? (double)d.dmDisplayFrequency : 60.0; }, game_lettering }); theirs = gpu::window_hooks; gpu::window_hooks.message = message; gpu::window_hooks.cover = cover; gpu::window_hooks.shown = [] { ov::picture_shown(); }; gpu::window_hooks.toggled = [](bool full) { pc::keep("screen_mode", full ? "1" : "0"); }; gpu::window_hooks.held = [] { return pause_holds(); }; if (HWND w = gpu::window()) { window = w; PostMessageW(w, kTakeOver, 0, 0); }
 #ifndef _WIN32
-    program_ends = [](int code) { if (!code && after == pc::Leave::restart) deck_again(); };      // no launcher waits here to start the game once more
+    program_ends = [](int code) { if (!code && after == pc::Leave::restart && newer::wanted) std::_Exit(78);      /* start.sh brings the new version then */ if (!code && after == pc::Leave::restart) deck_again(); };      // no launcher waits here to start the game once more
 #endif
     rows_by_hand();
     if (const char* o = getenv("TMX_OVERLAY")) ov::performance(!strcmp(o, "advanced") ? 2 : !strcmp(o, "counter") ? 3 : !strcmp(o, "basic"));

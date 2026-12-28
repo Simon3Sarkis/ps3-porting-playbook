@@ -9,9 +9,13 @@ void relay_start(VkDevice);                                           // after v
 extern void (*recorder_begins)();                                      // called by the new thread
 void relay_do(void (*what)(void* data), const void* data, unsigned bytes);      // done by the recorder in its turn, or at once without one: for what records with functions of its own. Only the driver's own functions may be used there
 PFN_vkCmdBlitImage relay_blit();                                        // the driver's own, for relay_do
+// Vertices out of the game's memory, copied by the recorder in its turn (rsx.cpp). Whoever tells the game that the chip is done with something waits first (gcm.cpp: before each label, and the reader's place is only shown when none is open), because then the game writes there again
+void relay_copy(void* to, const void* from, size_t bytes);             // at once without a recorder
+bool relay_copies();                                                  // are any of them open?
+void relay_copied();                                                  // waits until none is
 void relay_halt();                                                    // after a lost card: the recorder makes no more calls, and this comes back when it is outside of the driver (or after half a second)
 bool relay_present(VkQueue, VkSwapchainKHR, VkSemaphore ready, unsigned image);   // TMX_RELAY_SHOW=1: the recorder shows the picture too, in its turn. false: it does not, show it yourself. Until relay_presented has been asked nobody else may touch the chain
 bool relay_presented(VkResult& r);                                    // waits until the last one is shown; false: none was given
 void relay_stop();                                                    // before vkDestroyDevice: the recorder finishes and ends, the pointers are the driver's again
-struct RelayStats { unsigned long long packets, bytes, sleeps, full, drains; }; extern RelayStats relay_stats;
+struct RelayStats { unsigned long long packets, bytes, sleeps, full, drains, copies, copied_bytes, copy_waits; }; extern RelayStats relay_stats;
 }

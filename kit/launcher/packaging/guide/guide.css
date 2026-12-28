@@ -28,4 +28,4 @@ table { border-collapse: collapse; width: 100%; font-size: 10.6pt; margin-top: 2
 /* the first page */
 .cover { background: radial-gradient(circle at 50% 27%, #5a1708 0, #22100b 46%, #120b09 100%); color: #fff; align-items: center; text-align: center; padding-top: 42mm } .cover > img { width: 74mm; height: 74mm; border-radius: 7mm; box-shadow: 0 0 0 .5mm rgba(255, 145, 71, .5), 0 6mm 26mm rgba(255, 110, 30, .5) }
 .cover h1 { font-size: 40pt; margin: 15mm 0 2mm } .cover .sub { font-size: 16pt; color: #ffc9a3 } .cover .steps { margin-top: 17mm; display: grid; grid-template-columns: auto auto; gap: 3mm 12mm; text-align: left; font-size: 12.4pt } .cover .steps b { color: var(--glow); display: inline-block; width: 8mm } .cover .foot { position: absolute; bottom: 14mm; left: 22mm; right: 22mm; font-size: 9.2pt; color: #b9a49a }
-.game img[src*="_main"] { filter: none }
+.game img[src*="_main"], .game img[src*="_lit"] { filter: none }

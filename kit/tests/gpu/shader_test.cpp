@@ -45,7 +45,7 @@ struct VertexProgram {
     void add(const VertexWords& i) {
         auto turned = [](u32 m) { return (m & 1) << 3 | (m & 2) << 1 | (m >> 1 & 2) | (m >> 3 & 1); }; std::array<u32, 4> d;
         d[0] = i.address_part | i.condition_swizzle << 2 | i.condition << 10 | (u32)i.tests << 13 | (u32)i.sets << 14 | i.vt << 15 | (u32)i.abs[0] << 21 | (u32)i.abs[1] << 22 | (u32)i.abs[2] << 23 | i.address << 24 | i.condition_register << 25 | (u32)i.saturate << 26 | (u32)i.sets << 29 | (u32)i.to_out << 30;
-        d[1] = i.src[0] >> 9 | i.input << 8 | i.constant << 12 | i.vop << 22 | i.sop << 27; d[2] = i.src[0] << 23 | i.src[1] << 6 | i.src[2] >> 11; d[3] = i.src[2] << 21 | turned(i.smask) << 17 | turned(i.vmask) << 13 | i.st << 7 | i.out << 2 | (u32)i.indexed << 1; if (i.jump) { d[2] = (d[2] & ~63u) | i.target >> 3; d[3] = (d[3] & 0x1FFFFFFF) | i.target << 29; } words.push_back(d);
+        d[1] = i.src[0] >> 9 | i.input << 8 | i.constant << 12 | i.vop << 22 | i.sop << 27; d[2] = i.src[0] << 23 | i.src[1] << 6 | i.src[2] >> 11; d[3] = i.src[2] << 21 | turned(i.smask) << 17 | turned(i.vmask) << 13 | i.st << 7 | i.out << 2 | (u32)i.indexed << 1; if (i.jump) { d[0] = (d[0] & ~(1u << 23)) | (i.target >> 9 & 1) << 23; d[2] = (d[2] & ~63u) | (i.target >> 3 & 63); d[3] = (d[3] & 0x1FFFFFFF) | i.target << 29; } words.push_back(d);
     }
 };
 
@@ -61,7 +61,7 @@ struct Setting { State state; TextMemory memory; };
 static void prepare(Setting& s, const Case& c) {
     memset(s.state.reg, 0, sizeof s.state.reg); s.state.memory = &s.memory; auto set = [&](u32 m, u32 v) { s.state.reg[m >> 2] = v; };
     set(0x1D60, 0x20000440); set(0x220, 0x1F); set(0x1FF4, 0x3FFFFF); set(0x308, 0x207); set(0x1D88, kSize); set(0x200, kSize << 16); set(0x204, kSize << 16); set(0x208, 0x14C); set(0x1D78, 1); for (u32 i = 0; i < 16; i++) set(0x1740 + i * 4, 16 << 8 | 0x42); set(0x142C, 0); set(0x8CC, 0x800);
-    if (c.vertex) { memset(s.state.program, 0, sizeof s.state.program); for (size_t i = 0; i < c.words.size() && c.start + i < 512; i++) memcpy(s.state.program[c.start + i], c.words[i].data(), 16); set(0x1EA0, c.start); if (c.constants) memcpy(s.state.constants, c.constants->data(), sizeof s.state.constants); }
+    if (c.vertex) { memset(s.state.program, 0, sizeof s.state.program); for (size_t i = 0; i < c.words.size() && c.start + i < kProgram; i++) memcpy(s.state.program[c.start + i], c.words[i].data(), 16); set(0x1EA0, c.start); if (c.constants) memcpy(s.state.constants, c.constants->data(), sizeof s.state.constants); }
     else { s.memory.bytes.assign(kProgramAt, 0); s.memory.bytes.insert(s.memory.bytes.end(), c.text.begin(), c.text.end()); s.memory.bytes.resize(s.memory.bytes.size() + 64); set(0x8E4, kProgramAt | 1); }
     for (auto [m, v] : c.registers) set(m, v);
 }
@@ -435,8 +435,8 @@ static void vertex_special(Random& r, u32 formats) {
         VertexProgram p; { VertexWords w = vector_op(4, 1, false, 15, v_(), c_(0x00), c_(0x55)); w.constant = 400; p.add(w); } p.add(vector_op(13, i & 1, false, 15, r_(1))); { VertexWords w = vector_op(1, 0, true, 15, v_()); p.add(w); }
         for (u32 t = 0; t < 8; t++) { VertexWords w = vector_op(t & 1 ? 3 : 1, 7 + t, true, 15, c_(vertex_swizzle(r), t & 2), v_(), v_()); w.constant = 20 + r.below(300); w.indexed = true; w.address = i & 1; w.address_part = r.below(4); w.input = 2; p.add(w); } Case& c = vertex_case("address", say("%u", i), p, !(i & 1), r); float k[2] = { 5, i & 2 ? 0.f : 12.25f }; memcpy(&(*c.constants)[1600], k, 8);
     }
-    for (u32 i = 0; i < 6; i++) {                                     // branches as the game uses them: forwards over a block, and back to the start of a loop
-        u32 start = i * 37; VertexProgram p; p.add(vector_op(1, 0, true, 15, v_())); { VertexWords w = vector_op(1, 1, false, 15, c_(0x55)); w.constant = 9; p.add(w); } { VertexWords w = vector_op(1, 2, false, 15, v_()); w.input = 1; p.add(w); }
+    for (u32 i = 0; i < 10; i++) {                                    // branches as the game uses them: forwards over a block, and back to the start of a loop. The last four lie around place 512, where a target needs its tenth bit
+        u32 start = i < 6 ? i * 37 : 467 + i * 6; VertexProgram p; p.add(vector_op(1, 0, true, 15, v_())); { VertexWords w = vector_op(1, 1, false, 15, c_(0x55)); w.constant = 9; p.add(w); } { VertexWords w = vector_op(1, 2, false, 15, v_()); w.input = 1; p.add(w); }
         u32 top = start + p.place_(); { VertexWords w = vector_op(3, 1, false, 15, r_(1), v_(), c_(0x00)); w.constant = 9; p.add(w); } p.add(vector_op(4, 2, false, 15, r_(2), r_(1), r_(2, 0x39))); { VertexWords w = vector_op(11, 63, false, i & 1 ? 1 : 15, r_(1, 0), i & 4 ? c_(0xAA) : v_(0)); w.constant = 9; w.input = 2; w.sets = true; p.add(w); }
         { VertexWords w; w.sop = 9; w.jump = true; w.condition = 5; w.condition_swizzle = 0; w.target = top; w.src[2] = 0; p.add(w); } { VertexWords w = vector_op(18, 63, false, 1, r_(2, 0), c_(0x00)); w.constant = 12; w.sets = true; p.add(w); }
         { VertexWords w = i & 2 ? vector_op(2, 3, false, 7, r_(2), r_(2)) : VertexWords{}; w.sop = 9; w.jump = true; w.condition = i & 1 ? 2 : 6; w.condition_swizzle = 0; w.target = start + p.place_() + 3; w.src[2] = 0; p.add(w); } p.add(vector_op(3, 2, false, 15, r_(2), v_(), r_(2))); { VertexWords w = vector_op(1, 2, false, 5, c_()); w.constant = 30; p.add(w); }

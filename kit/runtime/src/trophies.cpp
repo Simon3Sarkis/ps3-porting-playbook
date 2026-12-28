@@ -67,7 +67,8 @@ static u64 now() { FILETIME f; GetSystemTimeAsFileTime(&f); return ((u64)f.dwHig
 // ---- RecompLauncher: every start tells it what is there already, so what was earned without it, before it or without the internet is never lost; it keeps each once
 static void tell(u32 id, const Trophy& t, bool earlier) { if (t.grade == 'P') return; if (t.event.empty()) channel::trophy(id, earlier); else channel::event(t.event, earlier); }      // the platinum is not in its list: that is finished with the others
 static void use(const std::shared_ptr<Set>& s) {                      // the lock is held
-    open_set = s; changed++; const std::string v = game_file().version; if (channel::start({ "ps3", v.substr(0, v.find(' ')), "", [](const char* line) { log("trophies: %s", line); } }) && getenv("TMX_PRESS")) channel::casual("test");      // a machine presses the buttons
+    open_set = s; changed++; const std::string v = game_file().version; std::vector<channel::Name> names; for (auto& [id, t] : s->trophies) if (t.grade != 'P' && t.event.empty() && !trophies::game::needs_servers(id)) names.push_back({ id, t.name, t.detail, t.grade == 'G' ? 50 : t.grade == 'S' ? 25 : 10 });      // in English, whatever the player reads: it is one list for all
+    if (channel::start({ "ps3", v.substr(0, v.find(' ')), "", [](const char* line) { log("trophies: %s", line); }, std::move(names) }) && getenv("TMX_PRESS")) channel::casual("test");      // a machine presses the buttons
     for (auto& [id, t] : s->trophies) if (t.when) tell(id, t, true);
 }
 // ---- the message. The launcher shows one of its own when it has said so, but knows nothing of the platinum: its list is finished with the others. The picture takes some milliseconds, so not on the game's thread
@@ -109,8 +110,8 @@ LIB(sceNpTrophyAbortHandle) { Lock l(lock); if (!started) return NOT_STARTED; if
 LIB(sceNpTrophyGetRequiredDiskSpace) {  // (context, handle, bytes*, options): what registering still has to install
     Lock l(lock); std::shared_ptr<Set> s; if (u64 r = find(A(0), A(1), &s, false)) return r; if (!A(2) || A64(3)) return BAD_ARGUMENT; std::vector<u8> d; st64(m + A(2), read_file(state_name(*s), d) == FileState::NOT_THERE ? s->size : 0); return OK;
 }
-LIB(sceNpTrophyRegisterContext) {  // (context, handle, status callback, the game's own, options): the callback reports the steps; less than 0 stops
-    u32 context = A(0), handle = A(1), f = A(2), user = A(3); std::shared_ptr<Set> s; bool had; { Lock l(lock); if (u64 r = find(context, handle, &s, false)) return r; if (!f || A64(4)) return BAD_ARGUMENT; FileState r = load_state(*s); if (r == FileState::HELD) return NO_SPACE; had = r == FileState::READ; }   // what cannot be read must not be replaced by an empty list
+LIB(sceNpTrophyRegisterContext) {  // (context, handle, status callback, the game's own, options: 0, or 1: the console shows a dialog if it fails): the callback reports the steps; less than 0 stops
+    u32 context = A(0), handle = A(1), f = A(2), user = A(3); std::shared_ptr<Set> s; bool had; { Lock l(lock); if (u64 r = find(context, handle, &s, false)) return r; if (!f || A64(4) > 1) return BAD_ARGUMENT; FileState r = load_state(*s); if (r == FileState::HELD) return NO_SPACE; had = r == FileState::READ; }   // what cannot be read must not be replaced by an empty list
     enum : u32 { NOT_INSTALLED = 1, INSTALLED = 3, SETUP = 5, PROGRESS = 6, FINISH = 7, COMPLETE = 8 };
     auto tell = [&](u32 step, u32 done, u32 all) -> u64 { if ((s32)guest_call(c, f, { context, step, done, all, user }) < 0) return STOPPED_BY_GAME; Lock l(lock); std::shared_ptr<Set> same; return find(context, handle, &same, false); };
     if (u64 r = tell(had ? INSTALLED : NOT_INSTALLED, 0, 0)) return r;

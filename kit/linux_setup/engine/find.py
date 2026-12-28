@@ -82,6 +82,8 @@ class Finder:
                     if not q: return Line(BAD, _('The copy is damaged or not complete: {f} is missing.', f=n), p, rank=90)
                     if d.bytes(q) != size_: return Line(BAD, _('The copy is damaged or not complete: {f} has another size than on the disc.', f=n), p, rank=90)
                 if d.read(d.find(g.SAMPLE[0][0]), 4) != b'SCE\0': raise ps3.NotRight('encrypted')
+                for n in getattr(g, 'DISC_NEEDED', ()):
+                    if not d.find(n): return Line(BAD, _('The copy is damaged or not complete: {f} is missing.', f=n), p, rank=90)
                 bytes_ = sum(d.bytes(n) for n in d.files if not n.startswith('PS3_UPDATE/'))
             return Line(OK, g.EDITION + ': ' + (_('a disc image') if image else _('a folder')), p, rank=100 - deep / 100, bytes=bytes_, image=image)
         except OSError as e: return Line(BAD, _('"{n}" cannot be read: {e}', n=p.name, e=e.strerror or e), p, rank=30)

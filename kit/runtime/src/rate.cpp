@@ -49,8 +49,10 @@ static u64 give_way(u64 step, u64 now) {                              // microse
     if (given <= 0 || want >= given) given = want; else given = std::max(want, given / (1 + .1 * time)); return (u64)given;
 }
 // The thread of the graphics commands, before the game hears that the picture is shown. The next picture is due one step after the last was due, or now if that has passed: a late picture does not make the next one short.
+// TMX_EACH_SECOND=1: a line in the log for every second: how many pictures, and the longest time between two of them
+static void each_second() { static const bool on = getenv("TMX_EACH_SECOND") != nullptr; if (!on) return; static u64 from, last, longest; static u32 n; const u64 now = micros(); if (!from) { from = last = now; return; } longest = std::max(longest, now - last); last = now; n++; if (now - from >= 1000000) { log("second: %.1f pictures, the longest took %.1f ms", n * 1e6 / (double)(now - from), longest / 1000.0); from = now; n = 0; longest = 0; } }
 void rate_wait() {
-    flips_shown++; static u64 due; u32 n = wanted; if (n == 30) { due = 0; return; } u64 now = micros(); u64 step = n ? 1000000 / n : 1000000 / rate_most(); step = give_way(step, now);
+    flips_shown++; each_second(); static u64 due; u32 n = wanted; if (n == 30) { due = 0; return; } u64 now = micros(); u64 step = n ? 1000000 / n : 1000000 / rate_most(); step = give_way(step, now);
     if (due > now + step) due = now;                                  // the rate was raised, or the clock is another
     if (due > now) { if (due - now > 1500) sleep_micros(due - now - 1000); static const bool few = processors() <= 8; while ((now = micros()) < due) { _mm_pause(); if (few) SwitchToThread(); } }
     due = (now > due + step / 2 ? now : due) + step;

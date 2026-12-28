@@ -172,8 +172,12 @@ static int random_test(u64 seed, u64 count) {
     printf("seed %llu: %llu draws, %llu clears, %llu textures, %llu copies, %llu blits (%llu done by hand), %llu CPU writes, %llu write_backs, %llu frames; transfers %llu, loads %llu, stores %llu (%llu forced), uploads %llu, images %llu, %llu MB; reshaped %llu, begun anew %llu, blocks %llu\n", (unsigned long long)seed, tally.draws, tally.clears, tally.looks, tally.copies, tally.blits, tally.by_hand, tally.writes, tally.backs, tally.frames, statistics.transfers, statistics.loads, statistics.stores, statistics.forced_stores, statistics.uploads, statistics.images, statistics.bytes >> 20, statistics.reshapes, statistics.begun_anew, statistics.block_copies); return wrong;
 }
 #include "surfaces_fixed.h"
+#if __has_include("post_game.h")                                      // the 3D scene at another size: only with a game that has its picture effects on the card
 #include "post_game.h"
 #include "surfaces_scene.h"
+#else
+static void scene_test(double) { printf("no 3D scene here: this game has no post_game.h\n"); }
+#endif
 int main(int argc, char** argv) {
     setvbuf(stdout, nullptr, _IONBF, 0); std::string what = argc > 1 ? argv[1] : "fixed"; Settings s; float asked = 1; s.check = !getenv("NO_CHECK"); s.vsync = getenv("NO_VSYNC") == nullptr; s.scale = (float)atof(argc > (what == "random" ? 4 : 2) ? argv[what == "random" ? 4 : 2] : "1"); s.lines = 720; { const char* z = argc > (what == "random" ? 4 : 2) ? argv[what == "random" ? 4 : 2] : "1"; float across_ = 0; if (sscanf(z, "%fx%f", &across_, &s.scale) == 2) tmx::rt::picture_shape = across_ / s.scale * (16 / 9.f); else across_ = s.scale; if (what != "scene") { sizes(across_, s.scale); asked = s.scale; s.lines = (u32)lroundf(720 * s.scale); s.scale = 1; } else s.lines = 1080; } s.window_width = 640; s.window_height = 360;
     if (!device_start(s)) { printf("no device\n"); return 2; } tools_start(); if (what == "random") random_test(strtoull(argv[2], nullptr, 0), strtoull(argv[3], nullptr, 0)); else if (what == "sync") sync_test(); else if (what == "unwatched") unwatched_test(); else if (what == "scene") scene_test(s.scale); else { Settings f = s; f.scale = asked; fixed_test(f); } tools_stop(); device_stop(); CHECK(statistics.images == 0 && statistics.blocks == 0 && statistics.bytes == 0, "left over: %llu images, %llu blocks, %llu bytes", statistics.images, statistics.blocks, statistics.bytes); if (what != "sync") CHECK(validation_messages == 0, "%u messages of the validation layer", validation_messages);

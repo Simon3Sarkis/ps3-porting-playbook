@@ -13,15 +13,15 @@ sys.path.append(str(Path(__file__).resolve().parent / 'spu')); from natives impo
 # section: (how many: 1 = exactly one, 0 = at most one, + = at least one, * = any number;  has the section a name of its own?;  its names: name -> (1 = needed, 0 = may be missing, * = any number of lines;  form))
 SECTIONS = {
  'game': ('1', False, {'title': ('1', 'text'), 'title_id': ('1', 'title_id'), 'program': ('1', 'name'), 'short_name': ('1', 'word'), 'version': ('1', 'word'), 'icon': ('1', 'path'), 'edition': ('1', 'text'), 'edition_short': ('1', 'text'), 'what_to_bring': ('1', 'text'),
-          'other_edition': ('*', 'text'), 'sounds_like': ('0', 'small'), 'lost_by_leaving': ('0', 'text'), 'copy_size': ('0', 'text'), 'careful_waits': ('0', 'yes'), 'profile': ('0', 'list')}),
+          'other_edition': ('*', 'text'), 'sounds_like': ('0', 'small'), 'lost_by_leaving': ('0', 'text'), 'copy_size': ('0', 'text'), 'page': ('0', 'page'), 'careful_waits': ('0', 'yes'), 'profile': ('0', 'list')}),
  'program': ('+', True, {'start': ('1', 'guest'), 'file': ('1', 'exe'), 'sha1': ('1', 'sha1'), 'bytes': ('1', 'number'), 'from': ('1', 'from'), 'code': ('1', 'code'), 'spu': ('1', 'exe'), 'hooks': ('0', 'list'), 'patches': ('0', 'list')}),
  'system': ('1', False, {'version': ('1', 'version')}),
  'library': ('*', True, {'file': ('1', 'prx'), 'sha1': ('1', 'sha1'), 'bytes': ('1', 'number'), 'from': ('1', 'from'), 'place': ('1', 'hex'), 'imports_from': ('1', 'number')}),
  'data': ('*', True, {'file': ('1', 'path'), 'sha1': ('1', 'sha1'), 'bytes': ('1', 'number'), 'from': ('1', 'from')}),
- 'update': ('0', False, {'version': ('1', 'version'), 'must_have': ('*', 'sized'), 'package': ('*', 'package')}),
+ 'update': ('0', False, {'version': ('1', 'version'), 'must_have': ('*', 'sized'), 'package': ('*', 'package'), 'from_maker': ('*', 'maker')}),
  'disc': ('1', False, {'longest_name': ('1', 'number'), 'sample': ('*', 'sized')}),
  'pictures': ('0', False, {'states': ('0', 'list'), 'places': ('0', 'list')}),
- 'spu': ('0', False, {'sizes': ('0', 'list'), 'natives': ('0', 'list'), 'repairs': ('0', 'list'), 'not_in_picture': ('0', 'words')}),
+ 'spu': ('0', False, {'sizes': ('0', 'list'), 'natives': ('0', 'list'), 'repairs': ('0', 'list'), 'not_in_picture': ('0', 'words'), 'policies_apart': ('0', 'yes')}),
  'threads': ('0', False, {'second_cache': ('0', 'words'), 'sound': ('0', 'words')}),
  'folders': ('0', False, {'renamed': ('*', 'renamed')}),
  'start': ('0', False, {'set': ('*', 'variable')}),
@@ -35,15 +35,17 @@ def words(v): return [x for x in v.split(' ') if x]
 def renamed(v): a, x, b = v.partition(' > '); return (a.rstrip(' '), b.lstrip(' ')) if x and path(a.rstrip(' ')) and path(b.lstrip(' ')) else None
 def sized(v): x = split(v); return bool(x) and number(x[0]) and path(x[1])
 def package(v): x = split(v); y = x and split(x[1]); return bool(y) and version(x[0]) and number(y[0]) and sha1(y[1])
+MAKER = 'http://b0.ww.np.dl.playstation.net/'                          # where Sony keeps the updates of its games, and the only place from which a setup may take one
+def maker(v): x = split(v); return bool(x) and re.fullmatch(r'[0-9a-f]{64}', x[0]) is not None and x[1].startswith(MAKER) and x[1].endswith('.pkg') and re.fullmatch(r'[A-Za-z0-9_./:\-]+', x[1]) is not None
 def variable(v): x = split(v); return bool(x) and re.fullmatch(r'TMX_[A-Z0-9_]+', x[0]) is not None and word(x[1])
 def from_(v): x = split(v); return bool(x) and x[0] in ('disc', 'update', 'system') and path(x[1])
 def tight(v): return path(v) and ' ' not in v                         # what stands in a command of the recipe
 FORMS = {   # form: (is it right?, what it has to look like, in words for the person who writes the file)
- 'yes': (lambda v: v == 'yes', 'yes, or no line at all'), 'text': (lambda v: True, 'text'), 'word': (word, 'one word of letters, digits, _ . -'), 'words': (lambda v: all(map(word, words(v))), 'words of letters, digits, _ . -'), 'small': (lambda v: all(map(matches(r'[a-z0-9]+'), words(v))), 'words of small letters and digits'), 'name': (matches(r'[^\\/:*?"<>|]*[^\\/:*?"<>|. ]'), 'a name that a file can have'),
+ 'page': (lambda v: v.count('/') == 1 and all(map(word, v.split('/'))), 'OWNER/NAME'), 'yes': (lambda v: v == 'yes', 'yes, or no line at all'), 'text': (lambda v: True, 'text'), 'word': (word, 'one word of letters, digits, _ . -'), 'words': (lambda v: all(map(word, words(v))), 'words of letters, digits, _ . -'), 'small': (lambda v: all(map(matches(r'[a-z0-9]+'), words(v))), 'words of small letters and digits'), 'name': (matches(r'[^\\/:*?"<>|]*[^\\/:*?"<>|. ]'), 'a name that a file can have'),
  'title_id': (matches(r'[A-Z]{4}[0-9]{5}'), 'four capital letters and five digits'), 'version': (version, 'a version as the console writes it, like 01.23'), 'number': (number, 'a whole number above 0'), 'hex': (matches(r'[0-9A-F]{1,8}'), 'a hexadecimal number of capital letters and digits'),
  'sha1': (sha1, '40 hexadecimal digits in small letters'), 'path': (path, 'a path below the folder of the game with / between the folders'), 'guest': (lambda v: v[0] == '/' and path(v[1:]), 'a path of the console, like /dev_bdvd/...'),
  'list': (tight, 'a path below the folder of the game, without a blank'), 'exe': (lambda v: tight(v) and v.startswith('exe/'), 'a path below exe/, without a blank'), 'prx': (lambda v: tight(v) and v.startswith('exe/') and v.endswith('.prx') and v[-5] != '/', 'a path below exe/ that ends in .prx, without a blank'), 'code': (matches(r'generated/[a-z0-9_]+'), 'generated/ and one name of small letters, digits and _'),
- 'sized': (sized, 'a length in bytes and a path'), 'package': (package, 'a version, a length in bytes and a SHA-1'), 'from': (from_, 'disc, update or system, and a path in it'), 'renamed': (lambda v: renamed(v) is not None, 'OLD > NEW'), 'variable': (variable, 'a variable TMX_... and its value, one word'),
+ 'sized': (sized, 'a length in bytes and a path'), 'package': (package, 'a version, a length in bytes and a SHA-1'), 'maker': (maker, 'a SHA-256 and an address of Sony\'s update server that ends in .pkg'), 'from': (from_, 'disc, update or system, and a path in it'), 'renamed': (lambda v: renamed(v) is not None, 'OLD > NEW'), 'variable': (variable, 'a variable TMX_... and its value, one word'),
 }
 def last(p): return p.split('/')[-1]
 def folder(p): return p.rpartition('/')[0]
@@ -63,7 +65,7 @@ def value_of(form, v):
     if form in ('words', 'small'): return words(v)
     if form == 'sized': n, p = split(v); return int(n), p
     if form == 'package': a, x = split(v); n, h = split(x); return a, int(n), h
-    if form in ('from', 'variable'): return split(v)
+    if form in ('from', 'variable', 'maker'): return split(v)
     if form == 'renamed': return renamed(v)
     return v
 class Game:
@@ -184,7 +186,7 @@ def pictures_inc(g):
 def recipe(g, template):
     """launcher/code/prepare.txt with the programs and libraries of the game: a line that names {program} or {library} stands there once for each of them. A list that the game has not falls out with its option."""
     def fill(l, x=None, k=0):
-        l = l.replace('{--careful-waits}', ' --careful-waits' if g.game.careful_waits else '').replace('{--profile}', f' -clang:-fprofile-use=tools/game/{Path(g.game.profile).name}' if g.game.profile else '')
+        l = l.replace('{--careful-waits}', ' --careful-waits' if g.game.careful_waits else '').replace('{--profile}', f' -clang:-fprofile-use=tools/game/{Path(g.game.profile).name}' if g.game.profile else '').replace('{--profile-spus}', f' -clang:-fprofile-use=tools/game/{Path(g.game.profile).name}' if g.game.profile and Path(g.game.profile).exists() and b'@narrow@@' in Path(g.game.profile).read_bytes() else '')
         if x is not None:
             l = l.replace('{file}', x.file).replace('{name}', x.name)
             if x.kind == 'library': l = l.replace('{prx}', x.file).replace('{elf}', x.file[:-4] + '.elf').replace('{exports}', x.file[:-4] + '.exports').replace('{place}', f'0x{x.place:08X}').replace('{first}', str(x.imports_from))
@@ -205,7 +207,7 @@ def recipe(g, template):
     return '\n'.join(o) + '\n'
 def names_h(g):                                                        # for launcher.rc: whole texts, the resource compiler does not join pieces
     v = [int(x) if x.isdigit() else 0 for x in (g.game.version.split('.') + ['0'] * 4)[:4]]; d = lambda k, t: f'#define {k} "{t.replace(chr(34), chr(34) * 2)}"\n'
-    return ('// Made from game.txt by tools/game_file.py: do not change it here\n' + f'#define GAME_NUMBERS {",".join(map(str, v))}\n' + d('GAME_TITLE', g.game.title) + d('GAME_PRODUCT', g.game.title + ' (PC port)') + d('GAME_VERSION', g.game.version) + d('GAME_PROGRAM', g.game.program) + d('GAME_PROGRAM_FILE', g.game.program + '.exe') + d('GAME_ICON', g.game.icon))
+    return ('// Made from game.txt by tools/game_file.py: do not change it here\n' + f'#define GAME_NUMBERS {",".join(map(str, v))}\n' + d('GAME_TITLE', g.game.title) + d('GAME_PRODUCT', g.game.title + ' (PC port)') + d('GAME_VERSION', g.game.version) + d('GAME_PROGRAM', g.game.program) + d('GAME_PROGRAM_FILE', g.game.program + '.exe') + d('GAME_ICON', g.game.icon) + d('GAME_PAGE', g.game.page or ''))
 def make(folder='.', to=None):
     """Writes all that. Returns the game."""
     folder = Path(folder); to = Path(to) if to else folder / 'build/made'; g = of(folder); kit = Path(__file__).resolve().parents[1]

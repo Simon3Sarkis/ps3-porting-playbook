@@ -33,8 +33,9 @@ def crashed(line):                                                     # the sam
     P = re.findall(r'[\w.\-]+\+0x[0-9A-Fa-f]+|[\w.\-]+\+[0-9A-Fa-f]{3,}', line); return sign('|'.join(P[:4]) or re.sub(r'\b[0-9A-Fa-f]{4,}\b|\d+', '#', line.split('STOPPED:')[-1])), P
 def session(name, t):
     L = t.split('\n'); at = [float(m[1]) for l in L if (m := re.match(r'\s*(\d+\.\d{3,6}) ', l))]; o = dict(name=name, long=(at[-1] - at[0]) if at else 0, end='cut off without a word: ended from outside, or the PC went down', stops=[], bad=[], slow=[], limit=[])
-    o['stops'] = [l.strip() for l in L if 'STOPPED:' in l]; frz = [l for l in L if 'FROZEN' in l or 'the game froze' in l]; end = [l for l in L[-12:] if 'the game ended itself' in l]
+    over = [l for l in L if re.search(r'STOPPED: \d+ seconds are over', l)]; o['stops'] = [l.strip() for l in L if 'STOPPED:' in l and l not in over]; frz = [l for l in L if 'FROZEN' in l or 'the game froze' in l]; end = [l for l in L[-12:] if 'the game ended itself' in l]
     if o['stops']: o['end'] = 'STOPPED'
+    elif over: o['end'] = 'ended by its time limit (a test run of ours)'
     elif frz: o['end'] = 'FROZEN'
     elif end: o['end'] = 'ended as it should'
     elif not any('flip ' in l for l in L): o['end'] = 'no picture of the game (setup or preparation only)'

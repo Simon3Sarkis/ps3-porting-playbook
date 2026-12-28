@@ -49,7 +49,9 @@ def mutant(m):
     except subprocess.TimeoutExpired: return k, 'stands still', True
 if __name__ == '__main__':
     build(); a = [x for x in sys.argv[2:] if x != '--mutate']
-    if '--mutate' not in sys.argv: sys.exit(subprocess.call(command(O / f'{what}_test.exe', O, a), cwd=R))
+    if '--mutate' not in sys.argv:
+        first = subprocess.call(command(O / f'{what}_test.exe', O, a), cwd=R); second = subprocess.call(command(O / f'{what}_test.exe', O, ['still']), cwd=R, env=dict(os.environ, TMX_SECONDS='1')) if what == 'input' and (not a or 'still' in a) else 0      # as a test run: nothing may shake
+        sys.exit(first or second)
     M = [m for m in eval((TESTS / f'{what}_test.mutants.py').read_text(encoding='utf8')) if not a or m[3] in a]
     with ThreadPoolExecutor(int(os.environ.get("TMX_JOBS", "4"))) as ex: res = list(ex.map(mutant, enumerate(M)))
     for k, why, ok in res:

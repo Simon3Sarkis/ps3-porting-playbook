@@ -1,6 +1,7 @@
 // Saved games (cellSaveData) and the user of the console (cellUserInfo).
 // A saved game is a folder user/dev_hdd0/home/00000001/savedata/NAME with PARAM.SFO and the game's files, not encrypted. An operation works on a copy in
 // memory; at the end everything is written to NAME~new, then the folders change places. Whenever the PC stops, the old or the new state is complete.
+#include "game.h"
 #include "dialogs.h"
 #include "launcher_channel.h"
 #include <algorithm>
@@ -40,10 +41,10 @@ static bool unpack(const Bytes& d, Sfo& s) {
 }
 
 // ---- the folders
-static const std::string kSaves = "/dev_hdd0/home/00000001/savedata/";
+static u32 saves_of = 1; static std::string home() { return saves_of == 2 ? "/dev_hdd0/home/00000002/savedata/" : "/dev_hdd0/home/00000001/savedata/"; }      // whose saved games: set by start(), one operation at a time (working)
 static const char kNameLetters[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"; static bool good_name(const std::string& s, size_t room) { return !s.empty() && s.size() < room && s.find_first_not_of(kNameLetters) == std::string::npos; }
 static bool good_file(const std::string& s) { size_t dot = s.find('.'); return good_name(s.substr(0, dot), 9) && (dot == std::string::npos || good_name(s.substr(dot + 1), 4)); }   // 8.3
-static std::wstring folder(const std::string& name) { std::wstring w; if (u64 r = host_path(kSaves + name, true, w)) stop("the folder for saved games cannot be used: %llX", r); return w; }
+static std::wstring folder(const std::string& name) { std::wstring w; if (u64 r = host_path(home() + name, true, w)) stop("the folder for saved games cannot be used: %llX", r); return w; }
 static bool rename(const std::wstring& a, const std::wstring& b) { for (int i = 0; i < 50; i++) { if (MoveFileExW(a.c_str(), b.c_str(), MOVEFILE_WRITE_THROUGH)) return true; if (!there(a)) return false; Sleep(20); } return false; }   // a virus scanner may still look at a new file for a moment
 static std::string plain(const wchar_t* w) { std::string s; for (; *w; w++) s += *w < 128 ? (char)*w : '?'; return s; }
 bool save_is_link(DWORD attributes, DWORD tag) { return attributes & FILE_ATTRIBUTE_REPARSE_POINT && IsReparseTagNameSurrogate(tag); }      // a junction or symbolic link. Not every reparse point: the folders of OneDrive are such too, and they are the real ones
@@ -105,7 +106,7 @@ static const char* const kKinds[] = { nullptr, nullptr, "ICON0.PNG", "ICON1.PAM"
 static u32 disk_kb() { ULARGE_INTEGER n{}; std::wstring w = folder(""); make_folders(w); if (!GetDiskFreeSpaceExW(w.c_str(), &n, nullptr, nullptr)) { log("the free space on the disk is not known (Windows error %lu)", GetLastError()); n.QuadPart = ~0ull; } return (u32)std::min<u64>(n.QuadPart >> 10, 100u << 20); }   // at most 100 GB, a size the console could have
 static u32 kb(size_t n) { return (u32)((n + 1023) >> 10); }
 static void put_text(u32 at, const std::string& s, u32 room) { memset(g + at, 0, room); memcpy(g + at, s.data(), std::min<size_t>(s.size(), room - 1)); }
-struct Request { const char* what; bool save, automatic; std::string dir; u32 list = 0, errors = 0, buffer = 0, fixed = 0, stat = 0, file = 0, user = 0; };
+struct Request { const char* what; bool save, automatic; std::string dir; u32 list = 0, errors = 0, buffer = 0, fixed = 0, stat = 0, file = 0, user = 0, of = 1; };      // user: the game's own value for its functions; of: the console's user
 struct Paper { u32 at; explicit Paper(u32 size) : at(library_memory.take(size, 16)) { if (!at) stop("no memory for the structures of a saved game"); } ~Paper() { library_memory.give(at); } Paper(const Paper&) = delete; };
 static const u32 SYSTEM_KB = 35;                                      // what the console's own files of a saved game take
 
@@ -163,7 +164,7 @@ static u64 talk(Ppu& c, Request& q, const Paper& result, u32& dialog) {
 static std::atomic<bool> working;                                     // one operation at a time
 bool saves_running() { return working; }
 static u64 start(Ppu& c, Request q) {
-    if (working.exchange(true)) return E_BUSY; Paper result(20); st32(g + result.at + 16, q.user); u32 dialog = 0; u64 r = talk(c, q, result, dialog); if (dialog) dialog_close(dialog); if (r > CANCELLED) show_error(q, result.at, r); if (!q.save && r == OK) channel::save_loaded(); working = false; return r;
+    if (working.exchange(true)) return E_BUSY; saves_of = second_user && q.of == 2 ? 2 : 1; Paper result(20); st32(g + result.at + 16, q.user); u32 dialog = 0; u64 r = talk(c, q, result, dialog); if (dialog) dialog_close(dialog); if (r > CANCELLED) show_error(q, result.at, r); if (!q.save && r == OK) channel::save_loaded(); saves_of = 1; working = false; return r;
 }
 #define DIR(i) (A(i) ? string_at(A(i), 33) : "")
 LIB(cellSaveDataAutoLoad2) { return start(c, { "load", false, true, DIR(1), 0, A(2), A(3), 0, A(4), A(5), A(7) }); }   // (version, folder*, errors, buffer*, stat, file, container, the game's own)
@@ -176,8 +177,8 @@ LIB(cellSaveDataFixedSave2) { return start(c, { "save", true, false, "", A(1), 1
 static u32 on_stack(const Ppu& c, u32 k) { return (u32)ld64(g + (u32)c.r[1] + 0x70 + 8 * k); }      // the values behind the eighth
 LIB(cellSaveDataListAutoLoad) { return start(c, { "load", false, true, "", A(2), A(1), A(3), A(4), A(5), A(6), on_stack(c, 0) }); }
 LIB(cellSaveDataListAutoSave) { return start(c, { "save", true, true, "", A(2), A(1), A(3), A(4), A(5), A(6), on_stack(c, 0) }); }
-LIB(cellSaveDataUserListAutoLoad) { return start(c, { "load", false, true, "", A(3), A(2), A(4), A(5), A(6), A(7), on_stack(c, 1) }); }      // (version, user, errors, list*, buffer*, fixed, stat, file; container, the game's own)
-LIB(cellSaveDataUserListAutoSave) { return start(c, { "save", true, true, "", A(3), A(2), A(4), A(5), A(6), A(7), on_stack(c, 1) }); }
+LIB(cellSaveDataUserListAutoLoad) { return start(c, { "load", false, true, "", A(3), A(2), A(4), A(5), A(6), A(7), on_stack(c, 1), (u32)A(1) }); }      // (version, user, errors, list*, buffer*, fixed, stat, file; container, the game's own)
+LIB(cellSaveDataUserListAutoSave) { return start(c, { "save", true, true, "", A(3), A(2), A(4), A(5), A(6), A(7), on_stack(c, 1), (u32)A(1) }); }
 LIB(cellSaveDataDelete2) {  // the console lists what can be deleted; here one question per saved game, and nobody is asked twice
     if (working.exchange(true)) return E_BUSY; u64 r = CANCELLED;
     for (auto& n : names()) { Save s(n, false); Dialog d; d.buttons = Buttons::YES_NO; d.cursor_on_no = d.can_cancel = true; d.text = "Delete the saved game \"" + get(s.sfo, "TITLE") + "\" (" + n + ")?"; Answer a = dialog_ask(d); if (a == Answer::CANCEL) break; if (a == Answer::YES) { drop(s.dir); log("saved game %s is deleted", n.c_str()); r = OK; } }
@@ -187,12 +188,22 @@ LIB(cellSaveDataDelete2) {  // the console lists what can be deleted; here one q
 // ---- cellUserInfo: one user, number 1
 static const u64 USER_BUSY = 0xFFFFFFFF8002C301ull, USER_PARAM = 0xFFFFFFFF8002C303ull; static const u32 NO_USER = 0x8002C304;
 LIB(cellUserInfoGetList) { if (!A(0) && (A(1) || !A(2))) return USER_PARAM; if (A(0)) st32(m + A(0), 1); if (A(1)) { memset(m + A(1), 0, 64); st32(m + A(1), 1); } if (A(2)) st32(m + A(2), 1); return OK; }
-LIB(cellUserInfoGetStat) { if (A(0) > 1) return (u64)(s64)(s32)NO_USER; if (A(1)) { st32(m + A(1), 1); put_text(A(1) + 4, "Player", 64); } return OK; }      // (number, 0 = who is signed in; { number, name[64] }*)
+static u64 choose_user(Ppu& c, u32 title, u32 f, u32 user, bool known);
+static std::atomic<bool> second_here;                                  // the second player has signed in
+LIB(cellUserInfoGetStat) { if (A(0) == 2 && second_here) { if (A(1)) { st32(m + A(1), 2); put_text(A(1) + 4, "Player 2", 64); } return OK; } if (A(0) > 1) return (u64)(s64)(s32)NO_USER; if (A(1)) { st32(m + A(1), 1); put_text(A(1) + 4, "Player", 64); } return OK; }      // (number, 0 = who is signed in; { number, name[64] }*)
+LIB(cellUserInfoSelectUser_ListType) {  // ({ title*, cursor, 0 all users or 1 all but the one who is signed in, 0 }, callback, container, the game's own). Nobody is asked: there is one user for each player
+    (void)c; const u32 s = A(0), f = A(1), user = A(3); if (!s || !f) return USER_PARAM; static u32 found; if (!found) found = library_memory.take(68, 16); memset(m + found, 0, 68); const bool two = second_user, none = !two && ld32(m + s + 8) == 1;
+    if (two) second_here = true; if (!none) { st32(m + found, two ? 2 : 1); put_text(found + 4, two ? "Player 2" : "Player", 64); } at_check_callback([f, user, none](Ppu& c) { guest_call(c, f, { none ? (u64)(s64)(s32)NO_USER : 0ull, found, user }); }); return OK;
+}
 LIB(cellUserInfoSelectUser_SetList) {  // ({ title*, cursor, count, users*, 0 }, callback, container, the game's own): the callback gets result and { number, name[64] }
-    static std::atomic<u32> open; static u32 chosen; u32 s = A(0), f = A(1), user = A(3); if (!s || !f) return USER_PARAM; u32 n = std::min((u32)ld32(m + s + 8), 16u), list = (u32)ld32(m + s + 12); bool known = false; for (u32 i = 0; list && i < n; i++) known |= ld32(m + list + 4 * i) == 1;
+    u32 s = A(0), f = A(1); if (!s || !f) return USER_PARAM; u32 n = std::min((u32)ld32(m + s + 8), 16u), list = (u32)ld32(m + s + 12); bool known = false; for (u32 i = 0; list && i < n; i++) known |= ld32(m + list + 4 * i) == 1; return choose_user(c, (u32)ld32(m + s), f, A(3), known);
+}
+LIB(cellUserInfoEnableOverlay) { return OK; }                         // whether the list lies over the game's picture or takes the whole screen: ours always lies over it
+static u64 choose_user(Ppu& c, u32 title, u32 f, u32 user, bool known) {
+    static std::atomic<u32> open; static u32 chosen; u8* m = g;
     if (open && dialog_is_open(open)) return USER_BUSY; if (!chosen) chosen = library_memory.take(68, 16); memset(m + chosen, 0, 68);
     if (!known) { at_check_callback([f, user](Ppu& c) { guest_call(c, f, { (u64)(s64)(s32)NO_USER, chosen, user }); }); return OK; }
-    Dialog d; d.text = (ld32(m + s) ? string_at((u32)ld32(m + s), 256) : "Select a user.") + " Player"; d.buttons = Buttons::OK; d.can_cancel = true;
+    Dialog d; d.text = (title ? string_at(title, 256) : "Select a user.") + " Player"; d.buttons = Buttons::OK; d.can_cancel = true;
     open = dialog_open(d, [f, user](Ppu& c, Answer a, const std::u16string&) { bool yes = a != Answer::CANCEL; if (yes) { st32(g + chosen, 1); put_text(chosen + 4, "Player", 64); } guest_call(c, f, { yes ? 0ull : 1ull, chosen, user }); }); return OK;
 }
 }

@@ -93,7 +93,7 @@ Found find_programs(const std::vector<std::string>& own, const std::vector<std::
 std::vector<u32> pack_programs(const std::vector<Program>& all) { std::vector<u32> w{ (u32)all.size() }; for (auto& p : all) { w.push_back((u32)p.text.size()); size_t at = w.size(); w.resize(at + 8 + p.text.size() / 4); memcpy(&w[at], p.head, 32); memcpy(&w[at + 8], p.text.data(), p.text.size()); } return w; }
 std::vector<Program> unpack_programs(const std::vector<u32>& w) { std::vector<Program> r; for (size_t at = 1; !w.empty() && r.size() < w[0];) { if (at + 9 > w.size() || w[at] & 15 || w[at] > 1024 * 16 || at + 9 + w[at] / 4 > w.size()) return {}; Program p; memcpy(p.head, &w[at + 1], 32); p.fragment = p.head[10]; const u8* t = (const u8*)&w[at + 9]; p.text.assign(t, t + w[at]); at += 9 + w[at] / 4; r.push_back(std::move(p)); } return r; }
 void place_program(State& s, const Program& p, u8* text) {
-    if (!p.fragment) { for (size_t i = 0; i < p.text.size() / 4 && i < 2048; i++) s.program[i / 4][i % 4] = (u32)big(&p.text[i * 4], 4); return; }
+    if (!p.fragment) { for (size_t i = 0; i < p.text.size() / 4 && i < kProgram * 4; i++) s.program[i / 4][i % 4] = (u32)big(&p.text[i * 4], 4); return; }
     memcpy(text, p.text.data(), p.text.size()); memset(text + p.text.size(), 0, 1024 * 16 - p.text.size()); s.reg[0x8E4 >> 2] = 1;                   // offset 0 of graphics memory
 }
 }

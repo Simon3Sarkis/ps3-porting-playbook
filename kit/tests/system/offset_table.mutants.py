@@ -1,0 +1,1 @@
+[('gcm', 'show_tables(ea >> 20, io >> 20, size >> 20);', '', 'offsettable'), ('gcm', 'show_tables(p, i, 1);', '', 'offsettable'), ('gcm', 'mapped_size[io >> 20] = (u16)(size >> 20);', 'mapped_size[io >> 20] = 1;', 'offsettable'), ('gcm', 'show_tables(e, i, 1);', '', 'offsettable')]

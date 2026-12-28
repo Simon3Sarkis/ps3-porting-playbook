@@ -20,6 +20,9 @@ std::vector<std::string> not_decrypted(const Tools&);                // reads th
 std::string translate(const Tools&, setup::StepContext&); std::string compile(const Tools&, setup::StepContext&, int jobs = 0);
 bool code_ready(const Tools&);                                        // tmx_code.dll and all files below exe are there as this version left them, by name, size and time
 void drop_old_layout(const fs::path& to);      // after a newer version was copied over an older one
+// A new version over an installed one. First everything that is new is copied into TO/~update: until then nothing of the installed one is touched, it may be stopped or fail. Then each file takes its place in one move, the program itself last, and the old ones are kept until all is done. "" = done
+std::string place_program(const fs::path& from, const fs::path& to, const std::vector<std::string>& not_ours, setup::StepContext&);
+bool swap_back(const fs::path& to);                                   // at the start of a program and before the next try: what a swap left that was ended in the middle (power, a crash). The installed version is as before then, or if all was done the rest is taken away. true: there was something
 void drop_changed(const fs::path& from, const fs::path& to, const std::vector<std::string>& not_ours = {});          // removes files of an older version of the port that have the same name and size but other contents: the copying would keep them
 std::vector<std::string> code_check(const Tools&, int* looked = nullptr); // reads all that whole: names of what is missing or damaged; if there is any, code_ready says no from now on and decrypt, translate and compile make it again
 struct FileList {                                                     // build/files.txt: the files of the disc and the update as they were when the setup had them, "size hash name" (hash -: only the size is known)

@@ -43,6 +43,7 @@ def bad(v, s, at='$'):
 errors = bad(m, S)
 ids = [x['id'] for x in m['settings']]; errors += ['setting twice: ' + i for i in set(ids) if ids.count(i) > 1]; groups = {g['id'] for g in m['groups']}; errors += ['no such group: ' + s['group'] for s in m['settings'] if s['group'] not in groups]
 for s in m['settings']:
+    if 'choices' in s and len(s['choices']) < 2: errors.append(f'{s["id"]}: one choice only, RecompLauncher refuses the file')
     for k, v in s['defaults'].items():
         if 'choices' in s and not any(c['set'].get(k) == v for c in s['choices']): errors.append(f'{s["id"]}: the default {v} is not a choice')
 used = set(re.findall(r'\{input:(\w+)\}', json.dumps(m['prepare']) + json.dumps(m['start']))); errors += ['no such input: ' + u for u in used - {i['id'] for i in m['inputs']}]

@@ -27,7 +27,7 @@ if 'libraries' in want:
     for x in G.libraries: py(K / 'tools/ppu/link_prx.py', x.file, f'0x{x.place:08X}', elf(x))
 if 'images' in want:
     if system: py(K / 'tools/scan/spu_library.py', f'{system[0]}/spu', *(f'{Path(elf(x)).stem}={x.place:X}' for x in G.libraries))
-    for x in G.programs: py(K / 'tools/scan/spu_programs.py', x.file, x.spu)
+    for x in G.programs: py(K / 'tools/scan/spu_programs.py', x.file, x.spu, *(['--policies-apart'] if G.spu.policies_apart else []))
     if pieces: py(K / 'tools/scan/spu_files.py', *pieces, PIECES)
 if 'ppu' in want:
     for k, x in enumerate(G.programs): ppu(x.file, x.code, *(['--program', game_file.space_of(x)] if k else []), *given(f'program {x.name}', '--hooks', x.hooks), *given(f'program {x.name}', '--patches', x.patches))

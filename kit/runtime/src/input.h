@@ -74,10 +74,13 @@ int prompt_key(Input, uint32_t port = 0); int prompt_key(Input, Where, Scheme); 
 int prompt_key(Target);                                               // the first key of an action, for texts that say what the player does and not which button it is
 void pointing(bool clicks = false);                                   // a menu with a pointer is open: until a quarter of a second after the last call the mouse makes no steps in menus. clicks: its left button is no key there either, whoever knows what lies under the pointer asks clicks_seen()
 void menus_point_everywhere(bool on);                                  // every menu of this game has a pointer: then the mouse never makes steps in menus, also not in the moments when the pointer is hidden. Without it small moves add up until one is a step: a mouse that trembles kept clicking to the left in a list (26 December 2026)
+void seats_apart(bool on);                                            // two people, one at the keyboard: it has its place for itself, controllers take the others. Off (as at the start): the keyboard shares player 1 with a controller. For the game to say, as often as it likes, any thread
+uint32_t pads_there(); uint32_t presses_seen();                         // how many controllers there are; how often a key or mouse button was pressed so far
 uint32_t clicks_seen();                                               // how often the left button was pressed so far
 bool uses_mouse();                                                    // the mouse steers something now: no pointer on the picture
 bool take_mouse(uint32_t port, float& right, float& down);            // IN_AIM: the way of the mouse since the last call, in counts times the player's option; false = it did not move, or belongs to nobody here. What nobody takes for a tenth of a second is dropped
 bool match_runs();                                                    // no menu and no pause: never a pointer on the picture
+bool keys_were_last(uint32_t port);                                        // this player used the keyboard or the mouse last, not a controller: for what a game does only for sticks (aim assist)
 bool mouse_leads();                                                   // the mouse was used last, not a controller (input_leader.h): the pointer is shown, and stays
 void pointer_at(int x, int y); void pointer_clicked();                // from the window: where the pointer is; a click that brought the window to the front
 
@@ -98,10 +101,10 @@ std::vector<Option> options();
 std::string get(const std::string& name); bool set(const std::string& name, const std::string& value);   // set: false = name or value not known, nothing is changed
 bool standard(const char* name, const char* value);                   // a game that wants another standard value than the layer has: once, before the settings are read (where own_keys is called). value has to live on
 std::string save(); void load(const std::string& text);               // "name = value" lines, those that differ from the standard; load ignores what it does not know
-const char* target_name(Target); const char* target_title(Target); std::vector<int> keys_of(Target, bool pad = false);
+bool key_held(Target);      /* a key or mouse button that the player has for it is down now, whatever the game is doing */ const char* target_name(Target); const char* target_title(Target); std::vector<int> keys_of(Target, bool pad = false);
 
 // ---- what a window of ours or a test puts in instead of Windows
-void feed_key(int code, bool down); void feed_mouse(int dx, int dy); void feed_wheel(int notches); void release_keys();
+void feed_key(int code, bool down); void feed_mouse(int dx, int dy); void feed_wheel(int notches); void release_keys(); void test_keys();      // test_keys: what is fed counts although no window of ours is in front, for automatic runs. The real keyboard and mouse are not looked at for that
 struct Feedback { uint16_t low, high, left_trigger, right_trigger; uint32_t rgb; int player; uint32_t count, effects; std::vector<uint8_t> effect; };   // what came back to a pretended controller
 uint32_t pretend(Kind, const char* name = nullptr, uint16_t vendor = 0, uint16_t product = 0);   // a pretended controller inside this program, seen by the layer like a real one; 0 = failed. OTHER_PAD: plain axes and buttons, known only through the mapping list
 void pretend_button(uint32_t id, int code, uint8_t value);            // PAD_CODE + n, PAD_L2, PAD_R2 (0..255); OTHER_PAD: PAD_CODE + n is its own n-th button

@@ -12,6 +12,7 @@ icon = icon/game.ico                             ; below launcher; only launcher
 edition = the edition that you have
 edition_short = your edition
 what_to_bring = Your own disc of Empty Game
+; page = OWNER/NAME                              ; the public page with the releases: "Check for updates" looks there. Without it there is no such row
 careful_waits = yes                              ; loops that wait through a function of their own stay in the program
 ; profile = code.profdata                       ; how often each part of the translated program runs: see INTERFACE.md
 
@@ -40,6 +41,7 @@ version = 01.00                                  ; the console's system software
 ; [update]
 ; version = 01.01
 ; package = 01.01 1 0123456789abcdef0123456789abcdef01234567
+; from_maker = 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef http://b0.ww.np.dl.playstation.net/tppkg/np/ABCD00000/NAME.pkg      ; optional, one for each package: "Get what is missing" brings the update too (docs/INTERFACE.md)
 
 [disc]
 longest_name = 100                               ; letters of the longest path on the disc
@@ -49,7 +51,8 @@ longest_name = 100                               ; letters of the longest path o
 ; states = states.inc
 ; places = places.inc
 
-; [spu]
+[spu]
+policies_apart = yes                             ; a small policy module right behind another one is a program of its own
 ; sizes = sizes.json
 ; natives = natives.txt
 ; repairs = repairs.txt

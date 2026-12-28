@@ -102,6 +102,10 @@ Most of our hardest faults come from one difference: on the console some steps a
 
 **4.13 A game without a lock relies on the chip being quick.** The second game writes its menu into the same memory for every frame and only sleeps a little before. We read it 10 ms later instead of 1, and 1 frame in 150 was torn. **Rule:** the time from "commands released" to "vertices read" is part of being right, not only of speed.
 
+**4.14 A barrier that "does nothing on a PC".** We had left `lwsync` out of the translation, because a PC's processor keeps every order that it promises. It does not promise "store, then load", and Sony's own library counts on it: two threads could each miss the other's flag, and one slept with work waiting. Found by jeremybris; our test showed about 6,000 of 3,000,000 rounds wrong, and none after the cure. **Rule:** for every barrier, ask what the games really rely on, and try it with two real threads.
+
+**4.15 A command buffer has more than one reader's place.** While the chip is in a called list, or waits behind a flip, the place that it shows is not all it still needs. The next piece looked free and was written over. **Rule:** before memory is used again, count where the reader is, where it will return to, and what it reads next.
+
 ## 5. Pictures
 
 **5.1 One register was ignored and everything was too dark.** **Rule:** log every unknown register with its first value, also harmless ones. The chip starts with the library's values, not with zeros.

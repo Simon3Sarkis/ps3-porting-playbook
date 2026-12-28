@@ -75,7 +75,7 @@ struct VertexWord {
     u32 condition() const { return d[0] >> 10 & 7; } u32 condition_part(u32 i) const { return d[0] >> (8 - 2 * i) & 3; } bool conditional() const { return d[0] >> 13 & 1; } bool sets_condition() const { return d[0] >> 14 & 1; } u32 condition_register() const { return d[0] >> 25 & 1; }
     u32 vector_temporary() const { return d[0] >> 15 & 63; } u32 scalar_temporary() const { return d[3] >> 7 & 63; } bool saturate() const { return d[0] >> 26 & 1; } bool vector_result() const { return d[0] >> 30 & 1; } u32 output() const { return d[3] >> 2 & 31; }
     u32 vector_mask() const { u32 m = d[3] >> 13 & 15; return (m >> 3 & 1) | (m >> 1 & 2) | (m << 1 & 4) | (m << 3 & 8); } u32 scalar_mask() const { u32 m = d[3] >> 17 & 15; return (m >> 3 & 1) | (m >> 1 & 2) | (m << 1 & 4) | (m << 3 & 8); }   // to bit 0 = x
-    u32 constant() const { return d[1] >> 12 & 1023; } u32 input() const { return d[1] >> 8 & 15; } bool constant_indexed() const { return d[3] >> 1 & 1; } bool end() const { return d[3] & 1; } u32 target() const { return (d[2] & 63) << 3 | d[3] >> 29; }
+    u32 constant() const { return d[1] >> 12 & 1023; } u32 input() const { return d[1] >> 8 & 15; } bool constant_indexed() const { return d[3] >> 1 & 1; } bool end() const { return d[3] & 1; } u32 target() const { return (d[0] >> 23 & 1) << 9 | (d[2] & 63) << 3 | d[3] >> 29; }
     u32 source(u32 i) const { return i == 0 ? (d[1] & 255) << 9 | d[2] >> 23 : i == 1 ? d[2] >> 6 & 0x1FFFF : (d[2] & 63) << 11 | d[3] >> 21; } bool source_abs(u32 i) const { return d[0] >> (21 + i) & 1; }
 };
 void fetch(const State& s, u32 a, const u8* bytes, size_t size, const VertexBlock& b, u32 vertex, Num out[4]) {
@@ -91,10 +91,10 @@ void fetch(const State& s, u32 a, const u8* bytes, size_t size, const VertexBloc
     }
 }
 void run_vertex(const State& s, const Num (*attributes)[4], Vertex& o, const Lookup* lookup) {
-    doubt_bits = 0; Num t[64][4]{}, cc[2][4]{}; s32 a[2][4]{}; bool a_known[2][4]; memset(a_known, 1, sizeof a_known); o = {}; for (auto& x : o.out) { for (Num& c : x) c = { 0, 0 }; x[3] = { 1, 1 }; } u32 calls[8], depth = 0, pc = s(0x1EA0) & 511;   // results start as (0, 0, 0, 1), temporaries as 0
+    doubt_bits = 0; Num t[64][4]{}, cc[2][4]{}; s32 a[2][4]{}; bool a_known[2][4]; memset(a_known, 1, sizeof a_known); o = {}; for (auto& x : o.out) { for (Num& c : x) c = { 0, 0 }; x[3] = { 1, 1 }; } u32 calls[8], depth = 0, pc = s(0x1EA0) % kProgram;   // results start as (0, 0, 0, 1), temporaries as 0
     auto lose = [&](u32 why) { doubt(why); o.lost = true; for (auto& x : o.out) for (Num& c : x) c = anything(); };
     for (;; pc++) {
-        if (pc > 511 || ++o.steps > 20000) { lose(BRANCH); break; } VertexWord w{ s.program[pc] }; Num in[3][4];
+        if (pc >= kProgram || ++o.steps > 20000) { lose(BRANCH); break; } VertexWord w{ s.program[pc] }; Num in[3][4];
         for (u32 i = 0; i < 3; i++) {
             u32 r = w.source(i), type = r & 3; Num v[4]; for (Num& c : v) c = { 0, 0 };
             if (type == 1) for (u32 k = 0; k < 4; k++) v[k] = t[r >> 2 & 63][k]; else if (type == 2) for (u32 k = 0; k < 4; k++) v[k] = attributes[w.input()][k];
@@ -260,7 +260,7 @@ void run_fragment(const State& s, const Quad& q, const Lookup& lookup, Pixels& o
 u32 fragment_inputs(const State& s) { u32 m = 0; for (const Text& t : fragment_words(s)) if (!(t.words[2] >> 31)) for (u32 j = 1; j < 4; j++) if ((t.words[j] & 3) == 1) m |= 1u << (t.words[0] >> 13 & 15); return m; }
 u32 fragment_units(const State& s) { u32 m = 0; for (const Text& t : fragment_words(s)) { u32 op = t.words[0] >> 24 & 63; if (!(t.words[2] >> 31) && (op == 0x17 || op == 0x18 || op == 0x19 || op == 0x2F || op == 0x31)) m |= 1u << (t.words[0] >> 17 & 15); } return m; }
 u32 vertex_inputs(const State& s) {
-    u32 m = 0, a = s(0x1EA0) & 511, last = a; for (u32 i = a; i < 512; i++) {
+    u32 m = 0, a = s(0x1EA0) % kProgram, last = a; for (u32 i = a; i < kProgram; i++) {
         VertexWord w{ s.program[i] }; u32 v = w.vector_op(), z = w.scalar_op(), uses = 0; if (v && v != 17 && v != 21) uses |= v == 3 ? 5 : v == 4 ? 7 : v == 1 || (v >= 13 && v <= 15) || v >= 22 ? 1 : 3; if (z && !(z >= 8 && z <= 12)) uses |= 4;
         for (u32 j = 0; j < 3; j++) if (uses >> j & 1 && (w.source(j) & 3) == 2) m |= 1u << w.input(); if (z == 9 || z == 11) last = std::max(last, w.target()); if (w.end() && i >= last) break;
     } return m;

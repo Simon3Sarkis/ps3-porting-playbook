@@ -22,7 +22,8 @@ struct alignas(16) Head { u32 size, unused; void (*run)(u8* data); };
 u8* ring; u64 at, told, batch = 32 << 10;                             // the writer's: where it writes; up to where the recorder may read
 alignas(64) std::atomic<u64> head; alignas(64) std::atomic<u64> tail; alignas(64) std::atomic<u32> bell, asleep; std::atomic<bool> ending; std::atomic<int> failed; std::thread recorder;
 static std::mutex queue_mine; static DWORD writer;                       // whoever talks to the queue holds it: the recorder sends, and a thread of surfaces.cpp may show pictures. writer: the one thread that has something to say here, the first that did
-static std::atomic<bool> halted, inside; void skip(u8*) {}
+static std::atomic<bool> halted, inside; static u64 last_copy;      // last_copy, the writer's: behind the last relay_copy
+ void skip(u8*) {}
 void tell() { if (at == told) return; _mm_sfence(); /* what the writer put into the card's memory goes first */ told = at; head.store(at, std::memory_order_seq_cst); if (asleep.load(std::memory_order_seq_cst)) { bell++; WakeByAddressSingle((void*)&bell); } }
 void drain() { tell(); relay_stats.drains++; for (u32 i = 0; tail.load(std::memory_order_acquire) != at; i++) if (i < 2000) _mm_pause(); else std::this_thread::yield(); }
 u8* room(u32 bytes, void (*run)(u8*)) {                               // for the data of a packet; it counts as written with the next call here or tell()
@@ -102,7 +103,7 @@ struct Begin { VkCommandBuffer b; VkCommandBufferUsageFlags f; }; VkResult VKAPI
 VkResult VKAPI_PTR end_buffer(VkCommandBuffer b) { u8* p; *start<VkCommandBuffer>(0, [](u8* d) { answer(real_vkEndCommandBuffer(*(VkCommandBuffer*)d)); }, p) = b; return last_error(); }
 struct Reset { VkDevice d; VkCommandPool p; VkCommandPoolResetFlags f; }; VkResult VKAPI_PTR reset_pool(VkDevice d_, VkCommandPool q, VkCommandPoolResetFlags f) { u8* p; *start<Reset>(0, [](u8* d) { Reset& x = *(Reset*)d; answer(real_vkResetCommandPool(x.d, x.p, x.f)); }, p) = { d_, q, f }; return last_error(); }
 struct Submit { VkQueue q; VkSubmitInfo2 i; }; VkResult VKAPI_PTR submit(VkQueue q, u32 n, const VkSubmitInfo2* i, VkFence f) {
-    if (n != 1 || f) stop("graphics: %u submissions at once", n); u8* p; Submit* x = start<Submit>(room_for<VkSemaphoreSubmitInfo>(i->waitSemaphoreInfoCount) + room_for<VkSemaphoreSubmitInfo>(i->signalSemaphoreInfoCount) + room_for<VkCommandBufferSubmitInfo>(i->commandBufferInfoCount), [](u8* d) { Submit& x = *(Submit*)d; std::lock_guard l(queue_mine); answer(real_vkQueueSubmit2(x.q, 1, &x.i, VK_NULL_HANDLE)); }, p); *x = { q, *i };
+    if (n != 1 || f) stop("graphics: %u submissions at once", n); u8* p; Submit* x = start<Submit>(room_for<VkSemaphoreSubmitInfo>(i->waitSemaphoreInfoCount) + room_for<VkSemaphoreSubmitInfo>(i->signalSemaphoreInfoCount) + room_for<VkCommandBufferSubmitInfo>(i->commandBufferInfoCount), [](u8* d) { Submit& x = *(Submit*)d; _mm_sfence(); /* what relay_copy put into the card's memory */ std::lock_guard l(queue_mine); answer(real_vkQueueSubmit2(x.q, 1, &x.i, VK_NULL_HANDLE)); }, p); *x = { q, *i };
     x->i.pWaitSemaphoreInfos = put(p, i->pWaitSemaphoreInfos, i->waitSemaphoreInfoCount); x->i.pSignalSemaphoreInfos = put(p, i->pSignalSemaphoreInfos, i->signalSemaphoreInfoCount); x->i.pCommandBufferInfos = put(p, i->pCommandBufferInfos, i->commandBufferInfoCount); tell(); return last_error();
 }
 static std::atomic<u32> show_state; static std::atomic<int> show_result; struct Show { VkQueue q; VkSwapchainKHR c; VkSemaphore s; u32 i; };      // show_state: 0 none, 1 given to the recorder, 2 shown
@@ -124,7 +125,7 @@ bool running;
 }
 void relay_start(VkDevice) {
     const char* e = getenv("TMX_RELAY"); if (e ? !atoi(e) : true) return; if (const char* m = getenv("TMX_MARKS"); m && atoi(m)) { log("graphics: no recorder with TMX_MARKS"); return; } if (const char* b = getenv("TMX_RELAY_BATCH")) batch = (u64)std::max(1, atoi(b)) << 10;
-    ring = (u8*)_aligned_malloc(kSize, 4096); at = told = 0; head = tail = 0; bell = 0; asleep = 0; ending = false; failed = 0; relay_stats = {}; writer = 0; halted = inside = false;
+    ring = (u8*)_aligned_malloc(kSize, 4096); at = told = last_copy = 0; head = tail = 0; bell = 0; asleep = 0; ending = false; failed = 0; relay_stats = {}; writer = 0; halted = inside = false;
 #define X(n) { using P = Plain<N_##n, PFN_##n>; P::real = n; if (n) n = P::call; }
     PLAIN(X)
 #undef X
@@ -147,6 +148,14 @@ bool relay_presented(VkResult& r) {
 void relay_do(void (*what)(void*), const void* data, unsigned bytes) {
     if (!running) { std::vector<unsigned char> copy((const unsigned char*)data, (const unsigned char*)data + bytes); what(copy.data()); return; } struct Do { void (*what)(void*); void* unused; }; u8* p; Do* d = start<Do>(bytes, [](u8* q) { Do& x = *(Do*)q; x.what(q + sizeof(Do)); }, p); d->what = what; memcpy((u8*)d + sizeof(Do), data, bytes);
 }
+
+void relay_copy(void* to, const void* from, size_t bytes) {
+    if (!running) { memcpy(to, from, bytes); return; } struct One { void* to; const void* from; size_t bytes; u64 sum; }; static const bool check = getenv("TMX_COPIES_CHECK") != nullptr; auto sum = [](const void* p, size_t n) { u64 h = n; const u8* q = (const u8*)p; for (size_t i = 0; i + 8 <= n; i += 8) { u64 v; memcpy(&v, q + i, 8); h = _mm_crc32_u64(h, v) ^ h << 32; } return h; };
+    if (check) { static const auto sum_ = sum; new (room(sizeof(One), [](u8* d) { const One& x = *(One*)d; memcpy(x.to, x.from, x.bytes); static u64 n, bad; n++; if (sum_(x.from, x.bytes) != x.sum && bad++ < 20) log("COPIES: %llu bytes at %p were written again before they were copied", (u64)x.bytes, x.from); if (n % 1000000 == 0) log("COPIES: %llu looked at, %llu written again too early", n, bad); })) One{ to, from, bytes, sum(from, bytes) }; }      // TMX_COPIES_CHECK=1 (tests): did the game write there between the draw and the copy?
+    else new (room(sizeof(One), [](u8* d) { const One& x = *(One*)d; memcpy(x.to, x.from, x.bytes); })) One{ to, from, bytes, 0 }; last_copy = at; relay_stats.copies++; relay_stats.copied_bytes += bytes;
+}
+bool relay_copies() { return running && tail.load(std::memory_order_acquire) < last_copy; }
+void relay_copied() { if (!relay_copies()) return; tell(); relay_stats.copy_waits++; for (u32 i = 0; tail.load(std::memory_order_acquire) < last_copy && !halted; i++) if (i < 4000) _mm_pause(); else std::this_thread::yield(); }
 PFN_vkCmdBlitImage relay_blit() { return running ? real_vkCmdBlitImage : vkCmdBlitImage; }
 void relay_halt() { if (!running) return; halted = true; for (int i = 0; i < 500 && inside; i++) Sleep(1); }
 void relay_stop() {

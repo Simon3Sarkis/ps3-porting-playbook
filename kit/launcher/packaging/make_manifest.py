@@ -3,13 +3,13 @@ The settings come from the port's own table, so RecompLauncher and the menus in 
 import json, math, sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools')); import game_file, where; G = game_file.of(where.need_game()); U = G.update; short = lambda v: v[1:] if v[0] == '0' else v; program = G.game.program + '.exe'
-room = max(15, math.ceil(float(G.game.copy_size.split()[0]) + 3)) if G.game.copy_size else 15      # the copy that is taken out of the image, the program made of it, and the image's own room is not counted
+room = math.ceil(float(G.game.copy_size.split()[0]) + 3) if G.game.copy_size else 15      # the copy that is taken out of the image, the program made of it, and the image's own room is not counted
 in_words = lambda n: ('no one two three four five six seven eight nine ten eleven twelve'.split() + [str(n)] * n)[n]
 TESTED = '4.93 or 4.92 are tested' if G.system.version in ('04.92', '04.93') else short(G.system.version) + ' is tested'
 rows = json.loads(Path(sys.argv[1]).read_text('utf-8')); here = where.GAME / 'launcher/packaging'; settings = []
 for r in rows:
     key = f"{r['part']}/{r['name']}"
-    if r['is_key']: continue
+    if r['is_key'] or len(r['values']) < 2: continue      # RecompLauncher refuses the whole file when a row has one choice only: the sound outputs of a PC are not known while packing. The row stays in the game and in its settings program
     settings.append({'id': r['key'], 'label': r['label'], 'help': r['help'], 'group': r['page'], 'choices': [{'label': v['label'], 'set': {key: v['value']}} for v in r['values']], 'defaults': {key: r['otherwise']}})
 # [buttons] is left out: those are buttons of a controller, and the launcher's page would write names of keys into them. They are changed in the game: PC SETTINGS, CONTROLLER BUTTONS
 names = {'Return': 'Enter', 'Escape': 'Esc', 'Shift': 'Left Shift', 'Ctrl': 'Left Ctrl', 'Alt': 'Left Alt', 'Up': 'Up arrow', 'Down': 'Down arrow', 'Left': 'Left arrow', 'Right': 'Right arrow', 'Mouse Left': 'Left mouse button', 'Mouse Right': 'Right mouse button',

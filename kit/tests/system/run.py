@@ -9,7 +9,7 @@ SDL = os.environ.get('TMX_SDL', f'{K.as_posix()}/launcher/third_party/sdl3')
 CL = where.CLANG_CL
 FLAGS = '-nologo -std:c++20 -O2 -EHsc -arch:AVX2 -clang:-frounding-math -D_CRT_SECURE_NO_WARNINGS -Wno-unused-lambda-capture -Wno-c++11-narrowing -Wno-deprecated-volatile -Wno-unused-value'.split() + [f'-I{SDL}/include', f'-I{K}/runtime/include', f'-I{K}/third_party', f'-I{K}/third_party/fsr3/made', '-Ibuild/made', '-I.']
 OUT = (TEST / 'left_out.txt').read_text().split() if (TEST / 'left_out.txt').exists() else []      # sources of the game that the tests stand in for
-PARTS = [p.stem for p in SRC.glob('*.cpp') if p.stem not in ('main', 'modules', 'menu_book', 'menu_movie', 'menu_calibration', 'upscale_menu', *OUT)]; TESTS = [p.stem for p in sorted(TEST.glob('*.cpp'), key=lambda p: p.stem != 'system')]   # system first: its tests register first
+PARTS = [p.stem for p in SRC.glob('*.cpp') if p.stem not in ('main', 'modules', 'menu_book', 'menu_movie', 'menu_calibration', 'upscale_menu', 'new_version_menu', *OUT)]; TESTS = [p.stem for p in sorted(TEST.glob('*.cpp'), key=lambda p: p.stem != 'system')]   # system first: its tests register first
 def cc(src, obj): r = subprocess.run([CL, *FLAGS, *SRC.includes, *TEST.includes, '-c', str(src), f'-Fo{obj}'], capture_output=True, text=True); return r.returncode, r.stdout + r.stderr
 def link(objs, exe): r = subprocess.run([CL, '-nologo', *map(str, objs), f'-Fe{exe}', '-link', '-STACK:16777216', 'user32.lib', 'gdi32.lib', 'shell32.lib', f'{SDL}/SDL3-static.lib', 'winmm.lib', 'imm32.lib', 'setupapi.lib', 'version.lib', 'ole32.lib', 'oleaut32.lib', 'advapi32.lib', 'cfgmgr32.lib'], capture_output=True, text=True); return r.returncode, r.stdout + r.stderr
 def build():
@@ -52,7 +52,7 @@ MUTANTS = [  # file, original, mistake, tests that should notice
     ('files', 'if (v.empty()) return false; v.pop_back(); continue;', 'v.push_back(p); continue;', 'files'),
     ('files', 'f->at += n; ReleaseSRWLockExclusive', 'ReleaseSRWLockExclusive', 'files'),
     ('services', '(mo > 2 ? -3 : 9)', '(mo > 3 ? -3 : 9)', 'clock'),
-    ('gcm', 'if (get - from >= segment) break;', 'break;', 'queue'),
+    ('gcm', 'for (u32 i = 0; inside(); i++) wait_a_little', 'for (u32 i = 0; false; i++) wait_a_little', 'queue'),
     ('gcm', 'if (flip_mode == 2 && rate_now() == 30) { u64 since', 'if (flip_mode == 1 && rate_now() == 30) { u64 since', 'queue'), ('gcm', 'st32(g + labels + 0x10 + i, 0);', ';', 'queue'), ('gcm', 'wait_a_little(rounds++, at, ready);', 'wait_a_little(0, at, ready);', 'queue'), ('gcm', '& 7) ^ 7) * 0x40);', '& 7)) * 0x40);', 'queue'),
     ('services', 'if (creating) write_sfo(content);', '', 'gamedata'), ('services', '{ 102, "PARENTAL_LEVEL" }', '{ 101, "PARENTAL_LEVEL" }', 'gamedata'),
     ('files', 'cut && write ? CREATE_ALWAYS', 'cut && write && create ? CREATE_ALWAYS', 'files'),
@@ -61,7 +61,7 @@ MUTANTS = [  # file, original, mistake, tests that should notice
     ('spu_threads', '_mm_blendv_epi8(now, x, keep)', 'now', 'spulines'),
     ('spu_threads', 'if (InterlockedCompareExchange(line, (LONG)(v | 1), (LONG)v) != (LONG)v) return false;', 'v = line_read(ea); InterlockedExchange(line, (LONG)(v | 1));', 'spulines'),
     ('spu_threads', 'if (!t.reserved || t.line != ea) return false;', '', 'spulines'),
-    ('spu_threads', 'copy_line(g + ea, from); InterlockedExchange(line, (LONG)(v + 2));', 'copy_line(g + ea, from); InterlockedExchange(line, (LONG)v);', 'spulines'),
+    ('spu_threads', 'else copy_line(g + ea, from);\n    InterlockedExchange(line, (LONG)(v + 2));', 'else copy_line(g + ea, from);\n    InterlockedExchange(line, (LONG)v);', 'spulines'),
     ('spu_threads', 'l + 128 > ea && l < ea + size) poke(*t);', 'l + 128 > ea && l > ea + size) poke(*t);', 'shortwaits'),
     ('spu_threads', 'if (line && t.reserved) us = 1000;', 'if (line && t.reserved) us = 0;', 'spuplain'),
     ('spu_threads', '(k.lsa & ~15u) | (ea & 15), k.eah', 'k.lsa & ~15u, k.eah', 'spumoves'), ('spu_threads', '(n + 15 & ~15u)', 'n', 'spumoves'), ('spu_threads', 't.behind[tag].push_front(k);', '{}', 'spumoves'),

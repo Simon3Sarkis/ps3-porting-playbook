@@ -46,5 +46,9 @@ int main() {
     // and every ordinary name is one, with and without the beginning
     for (const string& n : { "{0F3A-99}." + mine_, "A name (with) #signs, " + mine_, "LOCAL\\" + mine_, "v1..2-" + mine_, mine_ + string(200 - mine_.size(), 'y') }) for (const string& b : { string(), before_ }) { Server s(n); if (s.h == INVALID_HANDLE_VALUE) { printf("Windows makes no such pipe: %s\n", n.c_str()); continue; } heard.clear(); _putenv(("RL_SESSION=" + b + n).c_str()); CHECK(start(who())); CHECK(s.there() && until([] { return connected(); })); stop(); }
     heard.clear(); _putenv(("RL_SESSION=" + session(79)).c_str()); CHECK(start(who())); Sleep(30); stop(); CHECK(heard.find("does not answer yet") != string::npos && heard.find(session(79)) == string::npos);      // nobody there: that is said too
+    // the game's own list goes right behind each hello, before what is earned
+    _putenv(("RL_SESSION=" + session(80)).c_str()); { auto w = who(); w.names = { { 1, "A \"b\" & c", "x\\y", 5 }, { 4, "D", "e", 10 }, { 5, "F", "g", 25 }, { 6, "H", "i", 50 } }; trophy(4, true); CHECK(start(w)); }
+    for (int i = 0; i < 2; i++) { Server s(session(80)); CHECK(s.there()); auto v = s.lines(3); CHECK(v.size() == 3); if (v.size() == 3) { CHECK(v[0].find("\"hello\"") != string::npos); CHECK(v[2] == "{\"t\":\"native\",\"id\":4,\"earlier\":true}");
+        CHECK(v[1] == "{\"t\":\"native_list\",\"achievements\":[{\"id\":1,\"title\":\"A \\\"b\\\" & c\",\"description\":\"x\\\\y\",\"gamerscore\":10},{\"id\":4,\"title\":\"D\",\"description\":\"e\",\"gamerscore\":20},{\"id\":5,\"title\":\"F\",\"description\":\"g\",\"gamerscore\":50},{\"id\":6,\"title\":\"H\",\"description\":\"i\",\"gamerscore\":100}]}"); } } stop();
     printf("%d of %d checks right\n", all - bad, all); return bad != 0;
 }

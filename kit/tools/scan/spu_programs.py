@@ -8,7 +8,7 @@ images with the signature of the SPU's compiler (four `ila $2`) in the open, job
 lie outside of all that: mostly numbers that happen to look like one, but a program without a signature would show up there."""
 import json, re, struct, sys
 from pathlib import Path
-d = open(sys.argv[1], 'rb').read(); out = Path(sys.argv[2]); W = lambda o: struct.unpack_from('>I', d, o)[0]
+d = open(sys.argv[1], 'rb').read(); out = Path(sys.argv[2]); apart = '--policies-apart' in sys.argv; W = lambda o: struct.unpack_from('>I', d, o)[0]
 if d[:6] != b'\x7fELF\2\2' or struct.unpack_from('>H', d, 18)[0] != 21: sys.exit(f'{sys.argv[1]} is not a PPC64 ELF (still encrypted?)')
 po, so = struct.unpack_from('>QQ', d, 32); seg = [struct.unpack_from('>IIQQQQQQ', d, po + 56 * i) for i in range(struct.unpack_from('>H', d, 56)[0])]
 load = [s for s in seg if s[0] == 1 and s[5]]                                   # type, flags, place in the file, address, -, bytes in the file
@@ -60,7 +60,7 @@ def until(o, starts): s = segment(o); return min([s[2] + s[5]] + [x for x in (*s
 # A module: a raw image with a header behind its signature, linked for one place of local store. Two forms are known; both have the entry at +10, the end of what is loaded at +14 (where its empty memory begins) and the size of
 # that at +18. The mark C0DEC0DE at +20: +10 and +14 count from the image, +28 is where the image goes (a module that a job manager on the SPU loads). DEADDEAD twice at +28: all of them are places in local store, and +1C is
 # that of the text at +30 (loaded by hand, for example into a raw SPU). The length: the word behind a pointer to the image, if it fits; else up to +14 or the next thing, without the zeros at the end
-# (A policy module is also known by its first words: lqa $1; ai $2,$1,32; il $5,0; stqd $2,0($1). Some small ones read only one of the two places below)
+# (A policy module is also known by its first words: lqa $1; ai $2,$1,32; il $5,0; stqd $2,0($1), or il $5,0; ila $6; ila $1 with a stack of its own, if it reads 1C0. Some small ones read only one of the two places below)
 def module(o, end):
     h = [W(o + 16 + 4 * k) for k in range(8)] if o + 48 <= end else None
     if h and h[4] == 0xC0DEC0DE: at, entry, stop = h[6], h[6] + h[0], h[1]
@@ -71,13 +71,44 @@ def module(o, end):
     if not size: size = min(room, stop) if stop > 48 else room; size = max(48, len(d[o:o + size].rstrip(b'\0')) + 15 & ~15)
     if at % 16 or entry % 4 or not at <= entry < at + size or at + size > 0x40000: return None      # no place or entry that makes sense: listed as unknown
     return dict(kind='module', file=o, va=va(o), size=size, entry=entry, loads=[dict(at=at, file=0, bytes=size, memory=size, code=True)])
+# A packed header: eight numbers of 16 bits behind the signature, most of them places or lengths divided by 4; and the entry (+1A), a place in local store. Two forms:
+# a job goes to 100 (+10 says 40): +12 what it needs, +14 the image, +16 where the image ends in local store, rounded up to 128 (more with empty memory);
+# a piece is put wherever there is room: +10 the end of its code, +12 image and empty memory, +14 and +16 the image, +18 the empty memory. (Both are read by a manager of the game's own that lies at the top of local store.)
+def packed(o, end):
+    if o + 48 > end: return None
+    h = struct.unpack_from('>8H', d, o + 16); size = h[2] * 4; entry = h[5] * 4
+    if size % 16 or not 48 <= size <= end - o: return None
+    if h[0] == 0x40 and h[3] * 4 >= (0x100 + size + 127 & ~127): at, anywhere = 0x100, False
+    elif h[2] == h[3] and h[1] == h[2] + h[4] and h[0] <= h[2]: at, anywhere = 0, True
+    else: return None
+    if not at + 32 <= entry < at + size: return None
+    return dict(kind='module', file=o, va=va(o), size=size, entry=entry, anywhere=anywhere, loads=[dict(at=at, file=0, bytes=size, memory=size, code=True)])
+# A plug-in (of a sound engine): at +10, +20 and +24 stand its three functions, at +14 the length of the image, at +18 the empty memory in it, at +1C where its code begins (always 40), then 0 and 1. It is put wherever there is room
+def plugin(o, end):
+    if o + 64 > end: return None
+    h = [W(o + 16 + 4 * k) for k in range(8)]; size = h[1]; entries = [h[4], h[0], h[5]]
+    if h[3] != 0x40 or h[6] or h[7] != 1 or size % 16 or not 128 <= size <= end - o or any(e % 4 or not 0x40 <= e < size for e in entries) or len(set(entries)) < 3: return None
+    return dict(kind='module', file=o, va=va(o), size=size, entry=h[0], anywhere=True, entries=entries, loads=[dict(at=0, file=0, bytes=size, memory=size, code=True)])
+def begins(o): return apart and o % 128 == 0 and W(o + 16) >> 23 == 0x61 and (W(o + 16) & 127) == 1 and [W(o + 20), W(o + 24), W(o + 28)] == [0x1C080082, 0x40800006, 0x24000082]      # the start code of a policy module behind another one: lqa $1; ai $2,$1,32; il $6,0; stqd $2,0($1)
 modules = []; second = []
 for k, o in enumerate(signed):
     if modules and o < modules[-1]['file'] + modules[-1]['size']: second.append((o, modules[-1])); continue      # nothing points to it: a part of the module
-    if m := module(o, until(o, signed[k + 1:k + 2])): modules.append(m); continue
+    if m := module(o, until(o, signed[k + 1:k + 2])) or packed(o, until(o, signed[k + 1:k + 2])) or plugin(o, until(o, signed[k + 1:k + 2])): modules.append(m); continue
     e = until(o, signed[k + 1:k + 2]); reads = {(W(a) >> 7 & 0xFFFF) * 4 for a in range(o + 16, e - 3, 4) if W(a) >> 23 == 0x61}      # lqa: what it loads from fixed places
-    if o % 128 == 0 and ({0x1C0, 0x1D0} <= reads or W(o + 16) >> 23 == 0x61 and [W(o + 20), W(o + 24), W(o + 28)] == [0x1C080082, 0x40800005, 0x24000082]): modules.append(dict(kind='policy', file=o, va=va(o), size=until(o, [x for x in signed[k + 1:] if va(x) in address or module(x, until(x, []))]) - o)); continue
+    if o % 128 == 0 and (begins(o) or {0x1C0, 0x1D0} <= reads or W(o + 16) >> 23 == 0x61 and [W(o + 20), W(o + 24), W(o + 28)] == [0x1C080082, 0x40800005, 0x24000082] or 0x1C0 in reads and W(o + 16) == 0x40800005 and [W(o + 20) & 0xFE00007F, W(o + 24) & 0xFE00007F] == [0x42000006, 0x42000001]): modules.append(dict(kind='policy', file=o, va=va(o), size=until(o, [x for x in signed[k + 1:] if va(x) in address or begins(x) or module(x, until(x, [])) or packed(x, until(x, [])) or plugin(x, until(x, []))]) - o)); continue
     odd(o, e - o, 'a raw image with a signature', signature=d[o:o + 16].hex(), then=[W(o + 16 + 4 * k) for k in range(4)], pointers=address.get(va(o), [])[:4])
+# A box of pieces: 16 bits how many, 16 bits where the first begins (behind the table, rounded up to 128), a word; then for each piece its place behind the first / 16, its length (16 bits each) and a number that is its name.
+# Each piece is one function that other SPU code loads wherever there is room and calls at its first word. They follow each other without a gap, and nearly every one has a return: that is the proof
+for o in range(0, len(d) - 128, 128):
+    n, first = struct.unpack_from('>2H', d, o)
+    if n < 2 or first != (8 * n + 8 + 127 & ~127) or not segment(o) or inside(o) or any(m['file'] <= o < m['file'] + m['size'] for m in modules) or o + first >= len(d): continue
+    table = [struct.unpack_from('>2HI', d, o + 8 + 8 * k) for k in range(n)]; at = 0
+    for place, long, name in table:
+        if place * 16 != at or not long or long % 16: at = -1; break
+        at += long
+    if at < 0 or o + first + at > len(d) or 10 * sum(any(W(o + first + t[0] * 16 + k) == 0x35000000 for k in range(0, t[1], 4)) for t in table) < 9 * n: continue
+    for place, long, name in table: f = o + first + place * 16; modules.append(dict(kind='module', file=f, va=va(f), size=long, entry=0, anywhere=True, name=f'{name:08X}', loads=[dict(at=0, file=0, bytes=long, memory=long, code=True)]))
+    print(f'at {o:X} lies a box of {n} pieces for any place, up to {o + first + at:X}')
 progs += modules; progs.sort(key=lambda p: p['file'])
 for a, b in list(zip(progs, progs[1:])):
     if a['file'] + a['size'] > b['file']: odd(b['file'], b['size'], f"a program ({b['kind']}) that begins inside another one, at {a['file']:X}"); progs.remove(b)
@@ -94,6 +125,7 @@ json.dump(dict(programs=progs, returns_outside=[dict(first=g[0], last=g[-1], cou
 count = lambda kind: sum(p['kind'] == kind for p in progs)
 print(f"{len(progs)} programs: {count('elf')} ELFs, {count('job')} jobs, {count('policy')} policy module{'' if count('policy') == 1 else 's'}, {f"{count('module')} modules, " if count('module') else ''}{sum(p['size'] for p in progs if p['kind'] == 'job'):,} bytes of jobs")
 print('returns outside:', [(hex(g[0]), hex(g[-1]), len(g)) for g in groups])
+if any('anywhere' in p for p in progs): print(f"{sum('anywhere' in p for p in progs)} of the modules have the packed header: {sum(p.get('anywhere') is False for p in progs)} jobs for 100, {sum(p.get('anywhere') is True for p in progs)} pieces for any place")
 for p in progs:
     if p['kind'] == 'job': print(p['image'], hex(p['size']), [hex(x) for x in p['header'][:4]], [hex(x) for x in p['info'][:6]])
 for o, p in second: print(f"{p['image']}: at +{o - p['file']:X} stands a second signature; no pointer leads there, so it was taken as a part of this module")

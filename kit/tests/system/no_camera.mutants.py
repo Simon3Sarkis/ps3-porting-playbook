@@ -1,0 +1,1 @@
+[('no_camera', 'return gem_on ? GEM_NO_PICTURE : GEM_UNINITIALIZED; }\nstatic', 'return OK; }\nstatic', 'nocamera'), ('no_camera', 'memset(m + A(0), 0, 0x28);', '', 'nocamera'), ('no_camera', 'return camera_on ? CAMERA_NOT_FOUND : CAMERA_NOT_INIT;', 'return OK;', 'nocamera')]

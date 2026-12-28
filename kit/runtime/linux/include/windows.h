@@ -241,7 +241,7 @@ FILE* _wfopen(const wchar_t*, const wchar_t*); int _wremove(const wchar_t*);
 std::wstring tmx_wide(const char*);                                    // std::filesystem's paths are char here, wchar_t there: the same calls take both
 inline FILE* _wfopen(const char* p, const wchar_t* m) { return _wfopen(tmx_wide(p).c_str(), m); } inline DWORD GetFileAttributesW(LPCSTR p) { return GetFileAttributesA(p); } inline BOOL GetFileAttributesExW(LPCSTR p, GET_FILEEX_INFO_LEVELS l, LPVOID to) { return GetFileAttributesExW(tmx_wide(p).c_str(), l, to); } inline BOOL DeleteFileW(LPCSTR p) { return DeleteFileA(p); } inline BOOL CreateDirectoryW(LPCSTR p, SECURITY_ATTRIBUTES* s) { return CreateDirectoryA(p, s); }
 inline BOOL MoveFileExW(LPCWSTR a, LPCSTR b, DWORD how) { return MoveFileExW(a, tmx_wide(b).c_str(), how); } inline BOOL MoveFileExW(LPCSTR a, LPCSTR b, DWORD how) { return MoveFileExA(a, b, how); } inline BOOL CopyFileW(LPCSTR a, LPCSTR b, BOOL n) { return CopyFileW(tmx_wide(a).c_str(), tmx_wide(b).c_str(), n); } inline HANDLE CreateFileW(LPCSTR p, DWORD a, DWORD s, SECURITY_ATTRIBUTES* x, DWORD h, DWORD f, HANDLE t) { return CreateFileA(p, a, s, x, h, f, t); }
-inline bool IsReparseTagNameSurrogate(DWORD) { return true; }
+inline bool IsReparseTagNameSurrogate(DWORD tag) { return tag & 0x20000000; }
 #define _fseeki64 fseeko
 #define _ftelli64 ftello
 

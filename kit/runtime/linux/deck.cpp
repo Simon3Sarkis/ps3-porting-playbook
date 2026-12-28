@@ -24,7 +24,7 @@ namespace menus {
 static bool gaming_mode() { const char* d = getenv("XDG_CURRENT_DESKTOP"); return getenv("SteamGamepadUI") || getenv("GAMESCOPE_WAYLAND_DISPLAY") || (d && !strcmp(d, "gamescope")); }
 void deck_rows() {
     for (const char* k : { "screen_mode", "window_size" }) pc::grey(k, [] { return std::string(gaming_mode() ? "In Gaming Mode a game always fills the screen." : ""); });
-    static const struct { const char* row; bool (*has)(const input::Device&); } kNeeds[] = { { "triggers", [](auto& d) { return d.adaptive_triggers || d.trigger_rumble; } }, { "light", [](auto& d) { return d.light; } }, { "motion", [](auto& d) { return d.motion; } } };
+    static const struct { const char* row; bool (*has)(const input::Device&); } kNeeds[] = { { "adaptive_triggers", [](auto& d) { return d.adaptive_triggers; } }, { "trigger_motors", [](auto& d) { return d.trigger_rumble; } }, { "light", [](auto& d) { return d.light; } }, { "motion", [](auto& d) { return d.motion; } } };
     for (auto& x : kNeeds) pc::grey(x.row, [has = x.has] { bool steam = false; for (auto& d : input::devices()) if (d.kind != input::KEYS && !d.twin) { if (!d.steam || has(d)) return std::string(); steam = true; } return std::string(steam ? "Steam Input does not pass this on to the game." : ""); });      // a controller that Steam does not stand before has what it has
 }
 }

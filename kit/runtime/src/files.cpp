@@ -83,11 +83,17 @@ static u64 open_file(const std::string& name, u32 flags, u32& fd) {
     if (!write) for (auto& d : std::span(game.damage, game.damage_count)) if (name == d.file) { u8 b[16]; u64 n; if (transfer(*f, false, b, 16, d.at, n) == OK && n == 16 && !memcmp(b, d.wrong, 16)) { f->damage = &d; log("%s: 16 bytes at %llX are damaged in this copy of the disc, the right ones are known and used", name.c_str(), d.at); } }
     fd = add(f); if (!write) tape_file(name.c_str()); log("open %s as %u%s", name.c_str(), fd, write ? " for writing" : ""); return OK;
 }
+// TMX_READS_TELL=FILE (tests): each read of the game: milliseconds, file, place, bytes, where to. Says whether a game loads all the time, and whether it loads the same again
+static void reads_tell(const File& f, u64 at, u64 bytes, const u8* to) {
+    static FILE* const out = [] { const char* e = getenv("TMX_READS_TELL"); return e && *e ? fopen(e, "wb") : nullptr; }(); if (!out) return;
+    static SRWLOCK l = SRWLOCK_INIT; AcquireSRWLockExclusive(&l); fprintf(out, "%.1f\t%s\t%llX\t%llX\t%X\n", (double)micros() / 1000, f.path.c_str(), (unsigned long long)at, (unsigned long long)bytes, (u32)(to - g)); static u32 n; if (!(++n & 63)) fflush(out); ReleaseSRWLockExclusive(&l);
+}
 static u64 transfer(File& f, bool write, u8* data, u64 size, u64 at, u64& done) {
     done = 0; while (done < size) {
         OVERLAPPED o{}; u64 x = at + done, y = x, most = 64 << 20; HANDLE h = f.h; for (auto& p : f.more) { if (x < p.from) { most = std::min(most, p.from - x); break; } h = p.h; y = x - p.from; } o.Offset = (DWORD)y; o.OffsetHigh = (DWORD)(y >> 32); DWORD n = 0, k = (DWORD)std::min<u64>(size - done, most);
         if (!(write ? WriteFile(h, data + done, k, &n, &o) : ReadFile(h, data + done, k, &n, &o))) { DWORD e = GetLastError(); if (e == ERROR_HANDLE_EOF) break; log("%s %s at %llX, %llX bytes to %X: Windows error %lu", write ? "write" : "read", f.path.c_str(), x, size, (u32)(data - g), e); return from_windows(e); }
         done += n; if (n < k) break; }
+    if (!write) reads_tell(f, at, done, data);
     if (f.damage && !write) for (u64 x = std::max(at, f.damage->at); x < std::min(at + done, f.damage->at + 16); x++) data[x - at] = f.damage->right[x - f.damage->at];
     return OK;
 }
@@ -162,6 +168,8 @@ SYS(815, fs_utime) {  // (path, { last access, last change } in seconds since 19
 LIB(cellFsReadWithOffset) { auto f = find(A(0)); if (!f || f->folder) return EBADF_; u64 n, r = transfer(*f, false, g + A(2), A64(3), A64(1), n); if (A(4)) st64(m + A(4), n); return r; }
 LIB(cellFsWriteWithOffset) { auto f = find(A(0)); if (!f || !f->write) return EBADF_; u64 n, r = transfer(*f, true, g + A(2), A64(3), A64(1), n); if (A(4)) st64(m + A(4), n); return r; }
 LIB(cellFsFGetBlockSize) { auto f = find(A(0)); if (!f) return EBADF_; st64(m + A(1), f->disc ? 2048 : 512); st64(m + A(2), f->disc ? 2048 : 4096); return OK; }
+LIB(cellFsGetBlockSize) { std::wstring w; if (u64 r = host_path(NAME, false, w)) return r; WIN32_FILE_ATTRIBUTE_DATA a; std::string s; clean(NAME, s); const bool disc = starts(s, "/dev_bdvd"); while (s.size() > 1 && s.back() == '/') s.pop_back(); if (s != "/dev_hdd0" && s != "/dev_hdd1" && !attributes(w, a)) return from_windows(GetLastError());      // the drives themselves are always there, on the first start too
+     if (A(1)) st64(m + A(1), disc ? 2048 : 512); if (A(2)) st64(m + A(2), disc ? 2048 : 4096); return OK; }      // (path, bytes of a sector*, bytes of a block*); the block is the one of cellFsStat
 LIB(cellFsGetFreeSize) { ULARGE_INTEGER n{}; CreateDirectoryW(wide(paths.user).c_str(), nullptr); GetDiskFreeSpaceExW(wide(paths.user).c_str(), &n, nullptr, nullptr); u64 k = std::min<u64>(n.QuadPart, 100ull << 30); st32(m + A(1), 4096); st64(m + A(2), k / 4096); return OK; }  // at most 100 GB, a size the console could have
 LIB(cellFsGetDirectoryEntries) {
     auto f = find(A(0)); if (!f || !f->folder) return EBADF_; u32 n = 0; AcquireSRWLockExclusive(&f->lock); for (; (n + 1) * 312 <= A(2) && f->next < f->list.size(); n++) { const Entry& e = f->list[f->next++]; put_stat(A(1) + n * 312, e.a, f->disc); put_name(A(1) + n * 312 + 52, e); } ReleaseSRWLockExclusive(&f->lock); st32(m + A(3), n); return OK;

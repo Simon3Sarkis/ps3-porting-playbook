@@ -3,8 +3,11 @@ Looked at: all of it from nothing, stopped at every step and gone on with, damag
 import hashlib, json, os, shutil, sys, tempfile, time, zlib
 from pathlib import Path
 H = Path(__file__).resolve().parent; sys.path[:0] = [str(H.parent / 'engine'), str(H)]
-import made_up as M, build, find, ps3, words; words.GAME['GAME'] = 'Made Up'
-LLVM = Path(sys.argv[1]).resolve(); R = Path(tempfile.mkdtemp(prefix='chain test ü ')); n = bad = 0
+import made_up as M, build, find, ps3, words, limit; words.GAME['GAME'] = 'Made Up'
+if __name__ == '__main__' and 'CHAIN_FOLDER' not in os.environ:          # the test itself runs in a child, under a limit
+    R = tempfile.mkdtemp(prefix='chain test ü ')
+    sys.exit(limit.run([sys.executable, '-B', str(Path(__file__).resolve()), *sys.argv[1:]], R, float(os.environ.get('CHAIN_BYTES', 5e9)), float(os.environ.get('CHAIN_SECONDS', 900)), os.environ | dict(CHAIN_FOLDER=R), keep='--keep' in sys.argv))
+LLVM = Path(sys.argv[1]).resolve(); R = Path(os.environ['CHAIN_FOLDER']); n = bad = 0
 def ok(what, x, more=''):
     global n, bad
     n += 1
@@ -64,9 +67,10 @@ try:
         finally: os.replace = real
         if whole_way: break
         lost = not (W / 'files.json').exists(); i = build.Install(G, B3, W, none); T = tree(W); ok(f'switched off at file {step}', lost and i.lacks() == [] and i.have_disc() and build.wrong(W) == [] and T['made-up'] == b'\x7fELF program 3' and T['new/y.txt'] == b'new' and (W / 'player/save').read_bytes() == b'my save', (lost, i.lacks(), build.wrong(W)[:3])); step += 1
-    ok('it was tried at many files', step > 10, step)
+    ok('it was tried at many files', step > 10, step); shutil.rmtree(W); shutil.rmtree(R / 'power0')
     # over an installation of the add-on: another recipe, no setup in it, the times of its files as a third number, a saved game of the PC
-    D = R / 'addon'; shutil.copytree(A, D); shutil.rmtree(D / 'setup'); write(D / 'from_pc/dev_hdd0/save', b'pc'); write(D / 'player/dev_hdd0/save', b'deck'); L = build.listed(A); files = {k: v for k, v in L['files'].items() if not k.startswith('setup/')}; files['from_pc/dev_hdd0/save'] = [2, zlib.crc32(b'pc')]; files['old.txt'] = files['installer/deep/old.py'] = [1, 0]; write(D / 'old.txt', b'x'); write(D / 'installer/deep/old.py', b'x'); write(D / 'files.json', json.dumps(dict(version='1.0.0', game='1.02', pc='1.0.0', recipe='deadbeef', files=files))); install(D, none); whole('over the add-on, without the disc', D, of=first | {'from_pc/dev_hdd0/save': b'pc'}); ok('its save stays', (D / 'player/dev_hdd0/save').read_bytes() == b'deck' and not (D / 'old.txt').exists() and not (D / 'installer').exists())
+    D = R / 'addon'; shutil.copytree(A, D, symlinks=True); shutil.rmtree(D / 'setup'); write(D / 'from_pc/dev_hdd0/save', b'pc'); write(D / 'player/dev_hdd0/save', b'deck'); L = build.listed(A); files = {k: v for k, v in L['files'].items() if not k.startswith('setup/')}; files['from_pc/dev_hdd0/save'] = [2, zlib.crc32(b'pc')]; files['old.txt'] = files['installer/deep/old.py'] = [1, 0]; write(D / 'old.txt', b'x'); write(D / 'installer/deep/old.py', b'x'); write(D / 'files.json', json.dumps(dict(version='1.0.0', game='1.02', pc='1.0.0', recipe='deadbeef', files=files))); install(D, none); whole('over the add-on, without the disc', D, of=first | {'from_pc/dev_hdd0/save': b'pc'}); ok('its save stays', (D / 'player/dev_hdd0/save').read_bytes() == b'deck' and not (D / 'old.txt').exists() and not (D / 'installer').exists())
+    shutil.rmtree(D)
     # without the update, and the update later
     E = R / 'plain'; install(E, parts(update=False)); whole('without the update', E, '1.00'); install(E); whole('the update later', E, of=first | {k: v for k, v in tree(E).items() if k.startswith('data/exe/v1.00')})
     # a copy as a folder: a second name for the same file, and the player's files stay
@@ -91,6 +95,16 @@ try:
     old = R / 'old rpcs3'; old.mkdir(); (old / '~setup/rpcs3').mkdir(parents=True); write(old / '~setup/rpcs3/too_old', b''); fails('an old RPCS3', 'too old', parts(), old); write(B2 / 'include/a.h', '#define A (\n'); fails('the compiler says no', 'did not work', parts(), bin_=B2)
     room = shutil.disk_usage; shutil.disk_usage = lambda p: type('U', (), dict(free=1000))(); fails('no room', 'not enough room', parts()); shutil.disk_usage = room
     Z = R / 'two at once'; Z.mkdir(); (Z / '~setup').mkdir(); import fcntl; f = open(Z / '~setup/busy', 'w'); fcntl.flock(f, fcntl.LOCK_EX); fails('two at once', 'already', parts(), Z); f.close(); install(Z); whole('and then alone', Z, of=first)
-finally:
-    if '--keep' not in sys.argv: shutil.rmtree(R, ignore_errors=True)
+    # a copy of the disc without a file nothing needs (copying tools add such files, so copies differ in their number): a game that names what it needs takes it
+    class N(G): DISC_NEEDED = ('PS3_GAME/PARAM.SFO', 'PS3_GAME/USRDIR/EBOOT.BIN', 'PS3_GAME/USRDIR/cfg.sdat')
+    less = {k: v for k, v in disc.items() if k != 'PS3_GAME/USRDIR/D3/BIG3.DAT'}; write(R / 'less/Made Up.iso', M.iso(less)); p = parts(); p['game'] = find.Finder(N, R / 'less', R / 'nobody', only_here=True).look()['game']; J = R / 'fewer files'
+    try: build.Install(N, B, J, p, lambda *a: None, lambda: False, LOG.append, 4, False).run(); ok('a copy with a file less that nothing needs', (J / 'files.json').exists() and build.Install(N, B, J, none).have_disc())
+    except build.No as e: ok('a copy with a file less that nothing needs', False, e)
+    gone = {k: v for k, v in disc.items() if k != 'PS3_GAME/USRDIR/cfg.sdat'}; write(R / 'gone/Made Up.iso', M.iso(gone)); line = find.Finder(N, R / 'gone', R / 'nobody', only_here=True).look()['game']; ok('a needed file is missing: said when looked at', line.state == find.BAD and 'cfg.sdat' in line.text, (line.state, line.text))
+    # and at the copying itself, when the disc was looked at by other rules
+    class N2(G): DISC_NEEDED = ('PS3_GAME/USRDIR/D3/BIG3.DAT',)
+    p = parts(); p['game'] = parts(R / 'less')['game']; J = R / 'needed gone'
+    try: build.Install(N2, B, J, p, lambda *a: None, lambda: False, LOG.append, 4, False).run(); ok('a needed file is missing: not installed', False, 'it went through')
+    except build.No as e: ok('a needed file is missing: not installed', 'BIG3' in str(e) and not (J / 'files.json').exists(), str(e))
+finally: pass                                                          # the folder is deleted by the parent (limit.py), also when this is ended
 print(n, 'checked,', bad, f'wrong, {time.time() - t0:.0f} s; one installation {whole_time:.1f} s'); sys.exit(bool(bad))

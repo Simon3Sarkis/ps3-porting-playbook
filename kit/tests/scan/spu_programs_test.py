@@ -27,10 +27,10 @@ def program(things, pointers=(), note=False):
     seg = [(1, 5, 0, 0x10000, 0, first, first, 0x10000), (1, 6, second, 0x900000, 0, two - second, two - second, 0x10000), (0x60000001, 4, mark if note else 0, 0x10000 + mark if note else 0, 0, 0x28 if note else 0, 0, 8)]
     b[:64] = b'\x7fELF\2\2\1' + bytes(9) + struct.pack('>HHIQQQIHHHHHH', 2, 21, 1, 0x900000, 64, sh, 0, 64, 56, len(seg), 64, 2, 0); b[64:64 + 56 * len(seg)] = b''.join(struct.pack('>IIQQQQQQ', *s) for s in seg)
     return bytes(b), at
-def run(what, things, want, odd=(), pointers=(), note=False, sizes=None):
+def run(what, things, want, odd=(), pointers=(), note=False, sizes=None, more=()):
     d, at = program(things, pointers, note)
     with tempfile.TemporaryDirectory() as T:
-        (Path(T) / 'x.elf').write_bytes(d); r = subprocess.run([sys.executable, '-I', '-B', str(TOOL), str(Path(T) / 'x.elf'), str(Path(T) / 'o')], capture_output=True, text=True); text = r.stdout + r.stderr
+        (Path(T) / 'x.elf').write_bytes(d); r = subprocess.run([sys.executable, '-I', '-B', str(TOOL), str(Path(T) / 'x.elf'), str(Path(T) / 'o'), *more], capture_output=True, text=True); text = r.stdout + r.stderr
         if r.returncode: say(False, f'{what}: stopped: {text.strip()[-200:]}'); return
         j = json.loads((Path(T) / 'o/index.json').read_text()); got = [(p['kind'], p['file'], p['va']) for p in j['programs']]; files = all((Path(T) / 'o' / p['image']).read_bytes() == d[p['file']:p['file'] + p['size']] for p in j['programs'])
     expect = [(k, at[i], 0x10000 + at[i]) for k, i in want]; strange = [(u['file'], u['va']) for u in j.get('unknown', [])]; exp_odd = [(at[i], 0x10000 + at[i]) for i in odd]
@@ -64,6 +64,30 @@ run('a module that says no length, with much behind it', [M, endless(), bytes(ra
 run('modules whose header makes no sense', [by_manager(at=0x3FFF0), by_manager(entry=0x1000), by_manager(entry=0x42), by_hand(text=0x91, entry=0x91), by_manager(mark=0xC0DEC0DF), M], [('policy', 5)], odd=[0, 1, 2, 3, 4], pointers=[0, 5])
 start = lambda n: sign(n) + W(lqa(1, 0xCC8), 0x1C080082, 0x40800005, 0x24000082, 0x24004085, *[0x40200000] * 8, RETURN); plain = sign(3) + W(lqa(1, 0xCC8), 0x1C080082, 0x40800005, 0x24000083, RETURN)
 run('policy modules by the way they begin', [start(1), M, start(2), plain], [('policy', 0), ('policy', 1), ('policy', 2)], odd=[3], pointers=[0, 1, 2, 3])
+# the packed header: places and lengths divided by 4, a job for 100 or a piece for any place
+def packed(n=16, place=0x40, need=None, end=None, bss=0, entry=None, image=None, last=0x8000):
+    size = 32 + 4 * n; q = size // 4; entry = entry or (0x120 if place else 0x20); end = end or (0x100 + size + 127 & ~127) // 4
+    h = [0x40, need or q + 0x100, image or q, end, 0x1234, entry // 4, 0, 0] if place else [q - 1, q + bss // 4 if need is None else need, image or q, q, bss // 4, entry // 4, q, last]
+    return sign(11) + struct.pack('>8H', *h) + W(*[0x40200000] * (n - 1), RETURN)
+j, at = run('packed headers: jobs and pieces', [E, packed(32, entry=0x140), M, packed(24, 0), packed(24, 0, bss=0x480, entry=0x30), packed(24, 0, last=0)], [('elf', 0), ('module', 1), ('policy', 2), ('module', 3), ('module', 4), ('module', 5)], pointers=[1, 2], sizes={1: len(packed(32)), 3: len(packed(24, 0))})
+say([(p['entry'], p['loads'][0]['at'], p.get('anywhere')) for p in j['programs'] if p['kind'] == 'module'] == [(0x140, 0x100, False), (0x20, 0, True), (0x30, 0, True), (0x20, 0, True)], '   entry, place in local store and whether it may stand anywhere')
+run('packed headers that make no sense', [packed(entry=0x40), packed(entry=0x1000), packed(end=0x40), packed(16, 0, need=0x7000), packed(image=0x4000), M], [('policy', 5)], odd=[0, 1, 2, 3, 4], pointers=[5])
+# a plug-in: three functions in its header, any place
+def plug(n=24, main=0x50, start=0x40, end=0x60, text=0x40, zero=0, one=1, size=None): b = sign(13) + W(main, size or 64 + 4 * n, 0x10, text, start, end, zero, one, 0, 0, 0, 0) + W(*[0x40200000] * (n - 1), RETURN); return b + bytes(-len(b) % 16)
+j, at = run('plug-ins', [E, plug(), M, plug(48, 0x90, 0x44, 0xC0)], [('elf', 0), ('module', 1), ('policy', 2), ('module', 3)], pointers=[2], sizes={1: len(plug()), 3: len(plug(48))})
+say([(p['entry'], p['entries'], p['loads'][0]['at'], p.get('anywhere')) for p in j['programs'] if p['kind'] == 'module'] == [(0x50, [0x40, 0x50, 0x60], 0, True), (0x90, [0x44, 0x90, 0xC0], 0, True)], '   the three functions, and that they may stand anywhere')
+run('plug-ins whose header makes no sense', [plug(text=0x50), plug(zero=4), plug(one=2), plug(main=0x40), plug(end=0x2000), plug(end=0x62), plug(size=0xA4), plug(size=0x4000), M], [('policy', 8)], odd=[0, 1, 2, 3, 4, 5, 6, 7], pointers=[8])
+# a box of pieces without signatures
+def box(sizes=(6, 3, 10), gap=0, more=0, returns=True):
+    body = [W(*[0x40200000] * (4 * q - 1), RETURN if returns else 0x40200000) for q in sizes]; n = len(sizes); t = struct.pack('>2HI', n, (8 * n + 8 + 127 & ~127) + more, 0xBDFA839D); at = 0
+    for k, b in enumerate(body): t += struct.pack('>2HI', at // 16 + (gap if k else 0), len(b), 0x8481F770 + k); at += len(b)
+    return t + b'\xff' * (-len(t) % 128) + b''.join(body)
+with tempfile.TemporaryDirectory() as T:
+    for what, one, want in (('a box of pieces', box(), 3), ('a box with a gap', box(gap=1), 0), ('a box that begins elsewhere', box(more=16), 0), ('a box without returns', box(returns=False), 0)):
+        d, at = program([E, one, M]); (Path(T) / 'x.elf').write_bytes(d); subprocess.run([sys.executable, '-I', '-B', str(TOOL), str(Path(T) / 'x.elf'), str(Path(T) / 'o')], capture_output=True); p = [x for x in json.loads((Path(T) / 'o/index.json').read_text())['programs'] if x['kind'] == 'module']
+        say([(x['file'] - at[1], x['size'], x['entry'], x['anywhere'], x['name']) for x in p] == [(128, 96, 0, True, '8481F770'), (224, 48, 0, True, '8481F771'), (272, 160, 0, True, '8481F772')][:want], f'{what}: {len(p)} pieces')
+small = lambda n: sign(n) + W(lqa(1, 0xC80), 0x1C080082, 0x40800006, 0x24000082, *[0x40200000] * 8, RETURN); run('a small policy module behind another one, without a pointer', [M, small(4), E], [('policy', 0), ('policy', 1), ('elf', 2)], pointers=[0], more=['--policies-apart']); run('   the same without the switch', [M, small(4), E], [('policy', 0), ('elf', 2)], pointers=[0])
+own = lambda *more: sign(12) + W(0x40800005, 0x43EFF806, 0x43EFE801, *more, RETURN); run('a policy module with a stack of its own', [own(lqa(3, 0x1C0)), M, own(lqa(3, 0x1A0))], [('policy', 0), ('policy', 1)], odd=[2], pointers=[0, 1, 2])
 with tempfile.TemporaryDirectory() as T:
     (Path(T) / 'x').write_bytes(b'SCE\0' + bytes(200)); r = subprocess.run([sys.executable, '-I', '-B', str(TOOL), str(Path(T) / 'x'), str(Path(T) / 'o')], capture_output=True, text=True); say(r.returncode != 0 and 'encrypted' in r.stderr and not (Path(T) / 'o').exists(), 'an encrypted file is refused')
 print('all right' if not bad else f'{bad} bad'); sys.exit(bad != 0)

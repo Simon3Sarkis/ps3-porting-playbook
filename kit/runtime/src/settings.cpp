@@ -20,6 +20,7 @@ static const Setting kSettings[] = {
     { "picture", "window", "TMX_WINDOW_SIZE", "1280x720", "size of the window", 2, 0, 0 },
     { "picture", "aspect", "TMX_ASPECT", "16:9", "shape of the picture. 16:9: as on the console, with black bars on other screens. auto: as the window or the screen. Or 16:10, 21:9, 32:9, any other two numbers from 4:3 to 5:1", 4, 1.333, 5 },
     { "picture", "fov", "TMX_FOV", "1", "how much the camera sees, 1 as on the console, 1.2 a good deal more. 0.5 to 2", 1, 0.5, 2 },
+    { "picture", "fov_weapon", "TMX_FOV_WEAPON", "1", "the same for the weapon and the hands of a game seen through the player's eyes, 1 as on the console, larger numbers draw them smaller. 0.5 to 2", 1, 0.5, 2 },
     { "picture", "detail", "TMX_DETAIL", "original", "how much of the distant world is drawn; less is less work for the processor: original, reduced, low", 3, 0, 0 },
     { "picture", "hud", "TMX_HUD", "centre", "where the signs stand in a wide picture: centre, edges", 3, 0, 0 },
     { "picture", "vsync", "TMX_VSYNC", "1", "1: no torn pictures. 0: a little less delay", 0, 0, 0 },
@@ -56,9 +57,15 @@ static const Setting kSettings[] = {
     { "sound", "loops", "TMX_SOUND_LOOPS", "1", "1: the busiest parts of the sound engine run as code of this port, faster. 0: as translated from the game; big fights then have short gaps in the sound. If the game should ever stop inside the sound, try 0", 0, 0, 0 },
     { "sound", "reserve", "TMX_SOUND_RING", "8", "how many blocks the sound engine works ahead. 16 helps when a busy or slow PC has gaps in the sound, but everything is heard 0.04 s later: 8, 16", 3, 0, 0 },
     { "sound", "device", "TMX_SOUND_DEVICE", "auto", "where the sound is played. auto: the output that Windows uses; the game's own menu writes the number of another one here", 6, 0, 0 },
+    { "sound", "speakers", "TMX_SPEAKERS", "auto", "for how many speakers a game mixes that can do surround sound itself; read at the start of the game. auto: as many as the output has. With fewer speakers than chosen the others are folded in: auto, stereo, 5.1, 7.1", 3, 0, 0 },
     { "sound", "night_mode", "TMX_NIGHT_MODE", "0", "1: quiet and loud come closer together, for playing at a low volume", 0, 0, 0 },
     { "game", "pause_background", "TMX_PAUSE_BACKGROUND", "1", "1: the game pauses when another window comes to the front. 0: it plays on", 0, 0, 0 },
+    { "game", "notify_updates", "TMX_NOTIFY_UPDATES", "1", "1: the game asks the page of the port once at each start whether there is a newer version, and says so in the main menu. Nothing about you is sent, nothing is loaded. 0: only when you choose Check for updates", 0, 0, 0 },
     { "game", "skip_intro", "TMX_SKIP_INTRO", "0", "1: no logos at the start, straight to the main menu; the warning about health and the legal notices are only seen for a moment. 0: as on the console; a button skips each of them", 0, 0, 0 },
+    { "game", "mouse_aim_assist", "TMX_MOUSE_AIM_ASSIST", "0", "0: the game's aim assist rests while the mouse aims; a controller keeps it. 1: also with the mouse", 0, 0, 0 },
+    { "game", "stick_speed", "TMX_STICK_SPEED", "0", "how fast the right stick turns the view: 1 to 10, the game's own scale; 0: the value of the game's own page", 1, 0, 10 },
+    { "game", "photo_invert", "TMX_PHOTO_INVERT", "0", "1: up and down with the mouse are the other way round in the photo mode", 0, 0, 0 },
+    { "game", "mouse_dpi", "TMX_MOUSE_DPI", "800", "the DPI that the mouse is set to: only for the centimetres of a full turn that the menu shows, 100 to 32000", 1, 100, 32000 },
     { "game", "language", "TMX_LANGUAGE", "auto", "texts and voices. auto = as Windows, if the game has that language, else English: auto, english, french, spanish", 3, 0, 0 },
 };
 static std::string lower(std::string s) { for (char& x : s) if (x >= 'A' && x <= 'Z') x += 32; return s; }
