@@ -5,12 +5,12 @@
 #include <cmath>
 #include <cstdint>
 namespace tmx::rt::gpu {
-constexpr double kScaleLeast = 0.25, kScaleMost = 2, kScaleStep = 0.25;   // the internal resolution: 0.25 (25 %) to 2 (200 %). From 1 on everything is drawn that large; below 1 only the 3D scene is smaller, the signs, texts and menus stay at the resolution
+constexpr double kScaleLeast = 0.25, kScaleMost = 4, kScaleStep = 0.25;   // the internal resolution: 0.25 (25 %) to 4 (400 %). From 1 on everything is drawn that large; below 1 only the 3D scene is smaller, the signs, texts and menus stay at the resolution
 constexpr uint32_t kWidestMade = 1472, kHighestMade = 1472;           // the largest picture the game draws, in the console's pixels: the shadows. It grows by the same factors as the screen
 struct SizeWish { uint32_t lines; double scale; double shape; bool across; uint32_t shown_w, shown_h, had_h, least = 0; double ratio = 0, rounding = 0; bool operator==(const SizeWish&) const = default; };       // lines: height of the resolution, 0 = that of the picture in the window (shown_h, before the first one had_h). shape: width / height, 0 = 16:9. across: a wide picture gets more pixels across. least: the scene gets no fewer lines than that, whatever the internal resolution. ratio: an upscaler is on, and the scene is that many times smaller than the resolution; the internal resolution does not count then
 struct SizeLimits { uint32_t across = 32768, down = 32768, widest = kWidestMade, highest = kHighestMade; uint64_t room = 0; uint32_t each = 0; uint64_t most = 8640ull * 4860; bool less = false; };       // the largest picture of the card; the largest one the game made; bytes there are for the pictures (0: not known), and what one pixel of the screen needs in all of them. most: pixels of the largest screen (0: no matter), above it the effects' shaders become many times slower at once (RTX 4090 at 4K: 225 % 22 ms a picture, 250 % 109, 300 % 357). less: an allocation has failed, so even the player's own resolution must give way
 struct Size2 { uint32_t w, h; double scale; uint32_t scene_w, scene_h; };       // w, h: everything that is not the scene, never below the resolution unless even that is too much; scale: what is left of the internal resolution
-// A file of an older version may say up to 4: that counts as the most there is now. 0 and less is no value
+// More than there is counts as the most there is. 0 and less is no value
 inline double scale_kept(double x) { return x > 0 ? std::clamp(x, kScaleLeast, kScaleMost) : 1; }
 inline Size2 size_plain(const SizeWish& a, double scale) {
     const uint32_t lines = a.lines ? a.lines : a.shown_h ? a.shown_h : a.had_h; const double z = std::max(lines / 720. * scale, 1.), shape = a.shape > 0 && a.across ? a.shape : 16 / 9.; const uint32_t h = (uint32_t)lround(720 * z); double w = std::max(h * shape, 1280.);

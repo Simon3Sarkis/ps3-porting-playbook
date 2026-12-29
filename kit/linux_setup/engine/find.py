@@ -12,7 +12,7 @@ SKIP = {'proc', 'sys', 'dev', 'lost+found', '.git', 'node_modules', 'dev_flash',
 class Finder:
     def __init__(self, game, folder, home=None, tell=lambda where, n: None, stop=lambda: False, seconds=25, deep=6, only_here=False, not_in=()):
         self.g, self.top, self.home, self.tell, self.stop, self.seconds, self.deep, self.only_here = game, Path(folder), Path(home or os.environ.get('HOME', '/')), tell, stop, seconds, deep, only_here
-        self.discs, self.packs, self.pups, self.programs, self.updates, self.installed, self.notes, self.others = [], [], [], [], [], [], [], []; self.count = 0; self.seen = set(); self.enough = False; self.not_in = {Path(p).resolve() for p in not_in}
+        self.discs, self.packs, self.pups, self.programs, self.updates, self.installed, self.notes, self.others = [], [], [], [], [], [], [], []; self.x_program, self.x_other, self.x_packs, self.x_rights, self.x_cut = None, False, {}, {}, {}; self.count = 0; self.seen = set(); self.enough = False; self.not_in = {Path(p).resolve() for p in not_in}
     # ---- walking
     def walk(self):
         t0 = time.time(); now = [(self.top, 0)]
@@ -47,6 +47,7 @@ class Finder:
     def file(self, p, deep=0):
         n = p.name.lower()
         try:
+            if self.of_the_extra(p, n): return
             if n.endswith('.iso'): self.discs.append(self.disc(p, deep))
             elif n.endswith(('.iso.0', '.iso.001', '.66600')): self.sounds(p) and self.discs.append(Line(BAD, _('"{n}" is cut into pieces. They have to be joined into one .iso first.', n=p.name), p, rank=50))
             elif n.endswith('.pkg'):
@@ -61,6 +62,25 @@ class Finder:
             elif n.startswith('rpcs3') and n.endswith(('win64.7z', 'msvc.7z', '.exe')): self.programs.append(Line(BAD, _('"{n}" is the RPCS3 for Windows. The one for Linux is needed (.AppImage).', n=p.name), p))
             elif n.endswith(('.zip', '.rar', '.7z')) and self.sounds(p): self.discs.append(Line(BAD, _('"{n}" is an archive. Unpack it first.', n=p.name), p, rank=40))
         except OSError as e: self.sounds(p) and self.discs.append(Line(BAD, _('"{n}" cannot be read: {e}', n=p.name, e=e.strerror or e), p, rank=30))
+    # What the player may bring besides (game.py: EXTRA): another version of the game's program, packages of the console's shop and their licence files
+    def of_the_extra(self, p, n):
+        X = getattr(self.g, 'EXTRA', None)
+        if not X: return False
+        if n.endswith('.rap') and p.stat().st_size == 16: self.x_rights.setdefault(p.stem, p); return True
+        if n.endswith('.pkg'):
+            try: k = ps3.Package(p)
+            except ps3.NotRight: return False
+            if k.content not in X['packages']: return False
+            k.called = X['packages'][k.content]; (self.x_packs if k.whole() else self.x_cut).setdefault(k.content, k); return True
+        if not self.x_program and p.stat().st_size == X['bytes']:
+            if ps3.digest(p) == X['sha1']: self.x_program = p; return True
+            self.x_other = True
+        return False
+    def the_extra(self):
+        X = self.g.EXTRA; have = [k for i, k in self.x_packs.items() if i in self.x_rights]; bare = [k.called for i, k in self.x_packs.items() if i not in self.x_rights]; join = lambda v: ', '.join(v); torn = [k.called for i, k in self.x_cut.items() if i not in self.x_packs]; half = _('Not complete, get it again: {l}.', l=join(torn)) if torn else ''
+        if self.x_program and have: return Line(OK, join(k.called for k in have) + ('. ' + _('Without {l}: the licence file (.rap) is missing.', l=join(bare)) if bare else '') + ('. ' + half if half else ''), Path(os.path.commonpath([p.parent for p in (self.x_program, *(k.at for k in have))])), program=self.x_program, packages=have, rights={k.content: self.x_rights[k.content] for k in have}, bytes=sum(k.bytes for k in have))
+        if not (self.x_program or self.x_packs or self.x_other or torn): return Line(NONE, _('Not found here. The game is installed without it.'), more=X['about']())
+        lacks = ([] if self.x_program else [_('the updated program of the game that lies there is another version') if self.x_other else _('the updated program of the game')]) + ([] if torn and not self.x_packs else [_('the packages (.pkg)')] if not self.x_packs else [_('the licence files (.rap)')] if not have else []); return Line(NONE, ' '.join(t for t in (_('Missing: {l}.', l=join(lacks)) if lacks else '', half) if t), more=X['about']())
     def sounds(self, p): return any(w in re.sub(r'[ _.\-]', '', p.name.lower()) for w in (*self.g.SOUNDS_LIKE, self.g.TITLE_ID.lower()))      # what cannot be looked into says something by its name only
     def disc(self, p, deep=0):
         g = self.g; image = p.is_file(); words = dict(n=p.name)
@@ -77,13 +97,15 @@ class Finder:
                     self.others.append(s.get('TITLE') or of); return Line(NONE, '', p, rank=10)
             with (ps3.Iso(p) if image else ps3.Folder(p)) as d:
                 if image and d.size < d.end: raise ps3.NotRight('cut')
+                absent = d.name_rightly(getattr(g, 'DISC_NAMES', ()))
                 for n, size_ in g.SAMPLE:
                     q = d.find(n)
                     if not q: return Line(BAD, _('The copy is damaged or not complete: {f} is missing.', f=n), p, rank=90)
                     if d.bytes(q) != size_: return Line(BAD, _('The copy is damaged or not complete: {f} has another size than on the disc.', f=n), p, rank=90)
                 if d.read(d.find(g.SAMPLE[0][0]), 4) != b'SCE\0': raise ps3.NotRight('encrypted')
-                for n in getattr(g, 'DISC_NEEDED', ()):
-                    if not d.find(n): return Line(BAD, _('The copy is damaged or not complete: {f} is missing.', f=n), p, rank=90)
+                if gone := ps3.lacking(d, g): return Line(BAD, _('The copy is damaged or not complete: {f} has another size than on the disc.', f=gone[0]) if gone[1] else _('The copy is damaged or not complete: {f} is missing.', f=gone[0]), p, rank=90)
+                absent += [n for size_, n in getattr(g, 'DISC_NAMES', ()) if n in d.files and d.bytes(n) != size_] if image else []; absent = [n for n in absent if '/USRDIR/' in n]
+                if image and absent: return Line(BAD, _('The copy is damaged or not complete: {f} is missing.', f=absent[0]), p, rank=90)
                 bytes_ = sum(d.bytes(n) for n in d.files if not n.startswith('PS3_UPDATE/'))
             return Line(OK, g.EDITION + ': ' + (_('a disc image') if image else _('a folder')), p, rank=100 - deep / 100, bytes=bytes_, image=image)
         except OSError as e: return Line(BAD, _('"{n}" cannot be read: {e}', n=p.name, e=e.strerror or e), p, rank=30)
@@ -142,7 +164,7 @@ class Finder:
         if 'system' in A and not (r['system'].state == OK and A['system'].state != OK): r['system'] = A['system']
         p = best(self.programs, lambda l: l.build); q = A.get('rpcs3'); r['rpcs3'] = p if p else first(q, p, Line(NONE, _('RPCS3 was not found.'), more=_('It decrypts the game on this device, once: this port has no keys. Free from rpcs3.net, the version for Linux (.AppImage). Put the file into the folder as it is.')))
         if p and q and q.build > p.build: r['rpcs3'] = q
-        r['update'] = self.the_update(A) if g.UPDATE else None; r['installed'] = self.installed; r['note'] = _('This is a very big place, and not every folder was looked at. Choose a folder nearer to the game.') if self.enough and not r['game'] else ''; r['folders'] = self.count; return r
+        r['update'] = self.the_update(A) if g.UPDATE else None; r['extra'] = self.the_extra() if getattr(g, 'EXTRA', None) else None; r['installed'] = self.installed; r['note'] = _('This is a very big place, and not every folder was looked at. Choose a folder nearer to the game.') if self.enough and not r['game'] else ''; r['folders'] = self.count; return r
     def the_update(self, A):
         g = self.g
         if self.updates: return self.updates[0]

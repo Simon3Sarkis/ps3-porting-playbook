@@ -9,6 +9,7 @@
 #include "trophy_card.h"
 #include "trophies_page.h"
 #include "../../launcher/overlay/look_pictures.h"
+#include "../../launcher/overlay/panel.h"
 #include "../../launcher/src/resources.h"
 #include "button_pictures.h"
 #include "skip.h"
@@ -80,11 +81,12 @@ static bool pointer_wanted() {
     if (!front) { HWND h = gpu::window(); if (h && GetForegroundWindow() == h) front = true; }      // Windows tells only the change: a window that was in front before anybody listened would count as behind for ever
     return !front || (input::mouse_leads() && (asking || !(input::uses_mouse() || input::match_runs())));
 }
+static HCURSOR arrow(HWND h) { HCURSOR c = own_arrow ? (HCURSOR)own_arrow(h) : nullptr; return c ? c : LoadCursorW(nullptr, (LPCWSTR)IDC_ARROW); }
 static bool pointer_there() { CURSORINFO c{ sizeof c }; return GetCursorInfo(&c) && (c.flags & CURSOR_SHOWING) && c.hCursor; }
 static void show_pointer(HWND h) {
     bool seen = pointer_wanted(); static u32 told; if (seen != pointer_seen && told < 40) { told++; log("the pointer: %s (%s leads, %s, window %s)", seen ? "shown" : "away", input::mouse_leads() ? "the mouse" : "a controller or the keys", input::match_runs() ? "a match runs" : "a menu", front ? "in front" : "behind"); }
     if (seen == pointer_seen && (seen || !pointer_there())) return;      // away, but still on the picture: something has put it back, or it was not over the window when it should go. Asked again with every tick of the timer
-    pointer_seen = seen; POINT p; RECT r; if (GetCursorPos(&p) && WindowFromPoint(p) == h && GetClientRect(h, &r) && ScreenToClient(h, &p) && PtInRect(&r, p)) SetCursor(seen ? LoadCursorW(nullptr, (LPCWSTR)IDC_ARROW) : nullptr); }
+    pointer_seen = seen; POINT p; RECT r; if (GetCursorPos(&p) && WindowFromPoint(p) == h && GetClientRect(h, &r) && ScreenToClient(h, &p) && PtInRect(&r, p)) SetCursor(seen ? arrow(h) : nullptr); }
 static bool message(HWND h, UINT m, WPARAM a, LPARAM b, LRESULT& out) {
     static u64 closed; out = 0; switch (m) {
     case WM_CLOSE: if (!closed) closed = micros(); return false;
@@ -107,7 +109,7 @@ static bool message(HWND h, UINT m, WPARAM a, LPARAM b, LRESULT& out) {
     case WM_LBUTTONUP: case WM_RBUTTONUP: case WM_MBUTTONUP: case WM_XBUTTONUP: keys[m == WM_LBUTTONUP ? VK_LBUTTON : m == WM_RBUTTONUP ? VK_RBUTTON : m == WM_MBUTTONUP ? VK_MBUTTON : HIWORD(a) == XBUTTON1 ? VK_XBUTTON1 : VK_XBUTTON2] = 0; if (!(a & (MK_LBUTTON | MK_RBUTTON | MK_MBUTTON | MK_XBUTTON1 | MK_XBUTTON2))) ReleaseCapture(); out = m == WM_XBUTTONUP; return true;
     case WM_CAPTURECHANGED: for (int k : { VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2 }) if ((HWND)b != h) keys[k] = 0; return false;
     case WM_MOUSEMOVE: { static POINT was{ -1, -1 }; POINT p{ GET_X_LPARAM(b), GET_Y_LPARAM(b) }; if (p.x != was.x || p.y != was.y) { was = p; input::pointer_at(p.x, p.y); Lock l(ui); if (shown) under(b, false); } return false; }     // Windows also sends it when only something under the pointer has changed
-    case WM_SETCURSOR: if (LOWORD(b) != HTCLIENT) return false; SetCursor(pointer_wanted() ? LoadCursorW(nullptr, (LPCWSTR)IDC_ARROW) : nullptr); out = TRUE; return true;
+    case WM_SETCURSOR: if (LOWORD(b) != HTCLIENT) return false; SetCursor(pointer_wanted() ? arrow(h) : nullptr); out = TRUE; return true;
     case WM_TIMER: { if (closed && micros() - closed > 30000000) finish(0, "the window was closed, and the game did not end in time"); show_pointer(h); return true; }
     } return false;
 }
@@ -243,7 +245,8 @@ void player_start(bool window) {
 #ifdef TMX_LOOK_PICTURES
     if (!getenv("TMX_LOOK_DRAWN")) std::thread([] {                   // a moment of its own thread at the start; the messages are drawn by us until it is there. TMX_LOOK_DRAWN: for tests, as if the copy were not there
         auto* g = new tmx::look::FromGame(tmx::look::from_game({}, wide(paths.user), wide(paths.disc))); DWORD n = 0; if (!g->there()) { log("the look of the messages: drawn, the pictures of the player's copy cannot be read"); delete g; return; }
-        if (g->font.empty() || !AddFontMemResourceEx(g->font.data(), (DWORD)g->font.size(), nullptr, &n) || !n) g->face.clear(); log("the look of the messages: %u pictures from the player's copy, %s letters", (unsigned)g->images.size(), g->face.empty() ? "our" : "the game's"); Lock l(ui); from_game = g; own_changes++; }).detach();
+        if (g->font.empty() || !AddFontMemResourceEx(g->font.data(), (DWORD)g->font.size(), nullptr, &n) || !n) g->face.clear(); log("the look of the messages: %u pictures from the player's copy, %s letters", (unsigned)g->images.size(), g->face.empty() ? "our" : "the game's"); { std::vector<tmx::ui::overlay::PanelImage> p; for (auto& i : g->images) { tmx::ui::overlay::PanelImage x; x.width = i.width; x.height = i.height; x.px.assign(i.px.begin(), i.px.end()); p.push_back(std::move(x)); } tmx::ui::overlay::panel_look(std::move(p), g->font); }      // and a page of ours over a running game gets them too
+        Lock l(ui); from_game = g; own_changes++; }).detach();
 #endif
     since = 0; closing = false; gpu::window_hooks = { message, cover, may_close }; pad_host.key = key_state; pad_host.in_front = in_front; input::host.leads = [](bool) { if (HWND h = gpu::window()) PostMessageW(h, kPointer, 0, 0); }; player_decides = !getenv("TMX_YES");
 }

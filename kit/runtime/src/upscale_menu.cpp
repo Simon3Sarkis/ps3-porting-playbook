@@ -7,8 +7,10 @@
 #include <algorithm>
 #include <cstring>
 #include <windows.h>
+#ifdef _WIN32
 #include <shellapi.h>
 #pragma comment(lib, "shell32.lib")
+#endif
 namespace tmx::rt { void log(const char* format, ...); }
 namespace tmx::rt::menus {
 using std::string; namespace up = tmx::rt::gpu::upscale;
@@ -19,6 +21,7 @@ static string megabytes(uint64_t n) { return std::to_string((n + 500000) / 10000
 // Why a maker cannot be chosen, one sentence
 static string reason(up::Maker m) {
     const char* w = up::why_not(m); if (!w) return {}; const string x = w; static const char* const kNeeds[up::MAKERS] = { "", "", "Needs a Radeon RX 6000 or newer.", "Needs a GeForce RTX card.", "This graphics card or its driver cannot run XeSS." };
+    if (x == "linux") return m == up::FSR4 ? "AMD has FSR 4 for Windows only so far." : "Intel has XeSS for Windows only so far.";
     if (!up::card_can(m)) return kNeeds[m]; if (x == "effects") return "Needs \"Effects on the graphics card\"."; if (x == "files") return "Its files are not here yet: see \"Upscaling downloads\" below."; if (x == "restart") return "Its files are here. Restart the game to use it."; if (x == "going") return "It is taken away when the game starts the next time.";
     if (x == "offer") return "AMD's files do not offer FSR 4 for this card and driver."; if (x == "driver") return "Needs a newer driver for the graphics card."; if (x == "refused") return "The driver of this graphics card refuses what it needs."; return "It does not work on this PC. More is in the log.";
 }
@@ -52,8 +55,8 @@ static string runs() {
 static const up::Maker kFetched[] = { up::DLSS, up::FSR4, up::XESS }; static bool absent(up::Maker m) {                                       // not in this build, or not in this game's table of settings: then there is nothing to fetch it for
     const char* w = up::why_not(m); if (w && !strcmp(w, "absent")) return true; pc::Row r; if (!pc::row("upscaling", r)) return false; for (auto& c : r.choices) if (c.value == kWords[m]) return false; return true;
 }
-static bool any_card() { static const bool a = getenv("TMX_UPSCALERS_ANY") != nullptr; return a; }      // for tests: the way of the files of a maker whose card is not here
-static bool wrong_card(up::Maker m) { return !up::card_can(m) && !any_card(); }
+static bool only_windows(up::Maker m) { const char* w = up::why_not(m); return w && !strcmp(w, "linux"); } static bool any_card() { static const bool a = getenv("TMX_UPSCALERS_ANY") != nullptr; return a; }      // for tests: the way of the files of a maker whose card is not here
+static bool wrong_card(up::Maker m) { return !up::card_can(m) && !(any_card() && !only_windows(m)); }
 static bool busy(const up::Fetching& f) { return f.state == up::Fetch::ASKING || f.state == up::Fetch::LICENCE || f.state == up::Fetch::RUNNING; }
 static string percent(const up::Fetching& f) { return std::to_string(f.all ? f.done * 100 / f.all : 0) + " %"; }
 // The licence in pages that fit into the text below the lines; the type of the game's menus has the letters of Western Europe only
@@ -72,7 +75,7 @@ static const char* address(up::Maker m) { return m == up::DLSS ? "github.com/NVI
 static More page(const string& id) {
     More p; const up::Fetching f = up::fetching(); if (id == "up:") {
         p.title = "UPSCALING DOWNLOADS"; for (up::Maker m : kFetched) if (!absent(m)) { const up::Pack& k = *up::pack(m); const up::Here h = up::here(m); const bool other = wrong_card(m) && h == up::Here::NOT; MoreLine l{ "up:" + std::to_string(m), m == up::FSR4 ? "AMD " + tr("FSR 4 (Beta)") : string(k.title), "", other, "" };
-            l.value = other ? tr("Not for this card") : busy(f) && f.maker == m ? f.state == up::Fetch::LICENCE ? tr("Licence") : percent(f) : h == up::Here::READY ? tr("Installed") : h == up::Here::NEW ? tr("Restart needed") : h == up::Here::GOING ? tr("Goes at restart") : megabytes(k.bytes);
+            l.value = other ? tr(only_windows(m) ? "Not on Linux" : "Not for this card") : busy(f) && f.maker == m ? f.state == up::Fetch::LICENCE ? tr("Licence") : percent(f) : h == up::Here::READY ? tr("Installed") : h == up::Here::NEW ? tr("Restart needed") : h == up::Here::GOING ? tr("Goes at restart") : megabytes(k.bytes);
             l.hint = other ? tr(reason(m)) : m == up::DLSS ? tr("For GeForce RTX cards. An optional download from NVIDIA.") : m == up::FSR4 ? tr("For Radeon RX 6000 and newer. Beta: not tried on a Radeon yet. Please try it, and send a report (SYSTEM, SAVE A REPORT).") : tr("For most cards, best on Intel Arc. An optional download from Intel."); p.lines.push_back(l); }
         p.lines.push_back({ "", "FSR 3", tr("Built in"), true, tr("Needs no download and works with every card.") }); return p; }
     const up::Maker m = (up::Maker)std::clamp(atoi(id.c_str() + 3), 0, (int)up::MAKERS - 1); const up::Pack* k = up::pack(m); if (!k) return p; const string n = std::to_string(m); const up::Here h = up::here(m); p.title = string(k->title) + " " + k->version; const bool mine = f.maker == m;
@@ -86,10 +89,17 @@ static More page(const string& id) {
     string t = filled(tr("Comes from %1, the maker's own page. First you see its licence; nothing else is downloaded before you accept it."), address(m)); if (mine && f.state == up::Fetch::STOPPED) t = tr("Stopped. Nothing was kept.") + "  " + t; if (mine && f.state == up::Fetch::FAILED) t = trouble(*k, f.trouble);
     const bool other = busy(f); if (wrong_card(m)) t = tr(reason(m)); else if (other) t = tr("Another download is not finished yet."); p.lines = { { "up.get" + n, "DOWNLOAD", megabytes(k->bytes), wrong_card(m) || other, t }, { "<", "GO BACK", "", false, t } }; return p;
 }
+static void open_text(const std::wstring& w) {
+#ifdef _WIN32
+    ShellExecuteW(nullptr, L"open", L"notepad.exe", (L"\"" + w + L"\"").c_str(), nullptr, SW_SHOWNORMAL);
+#else
+    std::wstring p = w; std::replace(p.begin(), p.end(), L'\\', L'/'); ShellExecuteW(nullptr, L"open", p.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+#endif
+}
 static string ok(const string& id) {                                   // see Outside::more_ok
     if (id == "up:" || id.starts_with("up:")) return id; if (id == "up.restart") return "?"; const up::Maker m = (up::Maker)(id.back() - '0'); const up::Pack* k = up::pack(m); if (!k) return "";
     if (id.starts_with("up.get")) { if (!wrong_card(m) && !busy(up::fetching())) { log("menus: the player asks for %s", k->title); up::ask(m); } } else if (id.starts_with("up.yes")) { log("menus: the player accepts the licence of %s", k->title); up::accept(); } else if (id.starts_with("up.no")) { log("menus: the player does not accept the licence of %s", k->title); up::stop_fetching(); return "<"; } else if (id.starts_with("up.page")) { const size_t all = licence_pages().size(); licence_at = all ? (licence_at + 1) % all : 0; } else if (id.starts_with("up.stop")) up::stop_fetching(); else if (id.starts_with("up.keep")) up::keep_it(m);
-    else if (id.starts_with("up.read")) { const string f = k->licence; const std::wstring w = up::folder_of(*k) + std::wstring(f.begin(), f.end()); if (!GetEnvironmentVariableW(L"TMX_HIDDEN_WINDOW", nullptr, 0)) ShellExecuteW(nullptr, L"open", L"notepad.exe", (L"\"" + w + L"\"").c_str(), nullptr, SW_SHOWNORMAL); }
+    else if (id.starts_with("up.read")) { const string f = k->licence; const std::wstring w = up::folder_of(*k) + std::wstring(f.begin(), f.end()); if (!GetEnvironmentVariableW(L"TMX_HIDDEN_WINDOW", nullptr, 0)) open_text(w); }
     else if (id.starts_with("up.away")) { if (up::take_away(m) && pc::value("upscaling") == kWords[m]) pc::keep("upscaling", "off"); } return "";      // what is chosen but no longer there would only come back as a surprise with the next download
 }
 void upscale_into(Outside& o) {

@@ -195,5 +195,17 @@
 "What came was not the right file. Nothing was kept, and your game is as it was.": "Le fichier reçu n'était pas le bon. Rien n'a été gardé, ton jeu est comme avant.",
 "The download broke off. Try again: it goes on where it was. Your game is as it was.": "Le téléchargement s'est interrompu. Réessaie : il reprend là où il en était. Ton jeu est comme avant.",
 "The download could not be unpacked. Is the drive full? Nothing of your game was changed.": "Le téléchargement n'a pas pu être extrait. Le disque est-il plein ? Rien n'a changé dans ton jeu.",
-"A setup is working on a new version already.": "Une installation travaille déjà sur une nouvelle version."
+"A setup is working on a new version already.": "Une installation travaille déjà sur une nouvelle version.",
+"Without {l}: the licence file (.rap) is missing.": "Sans {l} : le fichier de licence (.rap) manque.",
+"Not found here. The game is installed without it.": "Introuvable ici. Le jeu s'installe sans.",
+"the updated program of the game that lies there is another version": "le programme mis à jour du jeu qui s'y trouve est d'une autre version",
+"the updated program of the game": "le programme mis à jour du jeu",
+"the packages (.pkg)": "les paquets (.pkg)",
+"the licence files (.rap)": "les fichiers de licence (.rap)",
+"Missing: {l}.": "Il manque : {l}.",
+"Added already.": "Déjà ajouté.",
+"Choose the folder with all of it": "Choisissez le dossier qui contient le tout",
+"Not complete, get it again: {l}.": "Incomplet, à récupérer de nouveau : {l}.",
+"{w} is damaged: what is in it does not match its own checksum. Get it again, or take \"{f}\" out of the folder: then the game is installed without it.": "{w} est endommagé : le contenu ne correspond pas à sa propre somme de contrôle. Récupérez-le de nouveau, ou retirez « {f} » du dossier : le jeu s'installe alors sans.",
+"RPCS3 could not unpack {w}. Get it again, or take it out of the folder: then the game is installed without it.": "RPCS3 n'a pas pu décompresser {w}. Récupérez-le de nouveau, ou retirez-le du dossier : le jeu s'installe alors sans."
 }

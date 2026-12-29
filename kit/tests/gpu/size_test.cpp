@@ -6,7 +6,7 @@ using namespace tmx::rt::gpu; static int bad, all;
 static SizeWish wish(uint32_t lines, double scale, double shape = 0, uint32_t sw = 0, uint32_t sh = 0) { return { lines, scale, shape, true, sw, sh, 720 }; }
 int main() {
     // what an older file may say
-    CHECK(scale_kept(1) == 1 && scale_kept(1.25) == 1.25 && scale_kept(2) == 2 && scale_kept(2.25) == 2 && scale_kept(3) == 2 && scale_kept(4) == 2 && scale_kept(0) == 1 && scale_kept(-2) == 1 && scale_kept(0.5) == 0.5 && scale_kept(0.25) == 0.25 && scale_kept(0.1) == 0.25);
+    CHECK(scale_kept(1) == 1 && scale_kept(1.25) == 1.25 && scale_kept(2) == 2 && scale_kept(2.25) == 2.25 && scale_kept(3) == 3 && scale_kept(4) == 4 && scale_kept(5) == 4 && scale_kept(0) == 1 && scale_kept(-2) == 1 && scale_kept(0.5) == 0.5 && scale_kept(0.25) == 0.25 && scale_kept(0.1) == 0.25);
     // below 100 % only the scene gets smaller: everything else keeps the resolution, whatever its shape
     { SizeLimits any; for (uint32_t lines : { 720u, 1080u, 1440u, 2160u }) for (int p : { 25, 50, 75 }) { Size2 s = size_for(wish(lines, p / 100.), any); CHECK(s.w == lines * 16 / 9 && s.h == lines && s.scale * 100 == p && s.scene_h == lines * p / 100 && s.scene_w == lines * 16 / 9 * p / 100); }
       Size2 s = size_for(wish(0, .5, 3440 / 1440., 3439, 1440), any); CHECK(s.w == 3439 && s.h == 1440 && s.scene_w == 1720 && s.scene_h == 720); s = size_for(wish(1440, .25, 32 / 9.), any); CHECK(s.w == 5120 && s.scene_w == 1280 && s.scene_h == 360); for (double x : { 1., 1.5, 2. }) { s = size_for(wish(1080, x), any); CHECK(s.scene_w == s.w && s.scene_h == s.h); }
@@ -15,7 +15,8 @@ int main() {
       any.room = 900 << 20; any.each = 140; any.less = true; s = size_for(wish(2160, .5), any); CHECK(s.h < 2160 && s.scene_h * 2 >= s.h - 1 && s.scene_h * 2 <= s.h + 1 && s.scale < .5 && s.scale > .4); }
     // every step of every resolution, exactly
     SizeLimits wide; wide.most = 0; for (uint32_t lines : { 720u, 1080u, 1440u, 2160u }) for (int p = 100; p <= 200; p += 25) { Size2 s = size_for(wish(lines, p / 100.), wide); CHECK(s.h == (lines * p + 50) / 100 && s.w == (lines * 16 / 9 * p + 50) / 100 && s.scale * 100 == p); }
-    { Size2 s = size_for(wish(2160, 3), wide); CHECK(s.w == 7680 && s.h == 4320); }
+    { Size2 s = size_for(wish(2160, 3), wide); CHECK(s.w == 11520 && s.h == 6480 && s.scale == 3); s = size_for(wish(1080, 4), wide); CHECK(s.w == 7680 && s.h == 4320 && s.scale == 4); s = size_for(wish(720, 4), wide); CHECK(s.w == 5120 && s.h == 2880); s = size_for(wish(1080, 9), wide); CHECK(s.scale == 4); }
+    { SizeLimits guard; Size2 s = size_for(wish(1080, 4), guard); CHECK(s.w == 7680 && s.scale == 4); s = size_for(wish(1440, 3), guard); CHECK(s.h == 4320 && s.scale == 3); s = size_for(wish(1440, 4), guard); CHECK(s.scale >= 3 && s.scale < 4 && s.w <= 8640); s = size_for(wish(2160, 4), guard); CHECK(s.scale >= 2 && s.scale < 3 && s.w <= 8640); }      // 300 and 400 %: as large as the guard lets them
     // as large as the window: an exact multiple of its picture, also with an odd one (3439 in a window of 21:9)
     for (int p = 100; p <= 200; p += 25) { Size2 s = size_for(wish(0, p / 100., 3440 / 1440., 3439, 1440), wide); CHECK(s.w == (uint32_t)lround(3439 * p / 100.) && s.h == 1440u * p / 100); } { Size2 s = size_for(wish(1080, 1, 0, 2560, 1440), wide); CHECK(s.w == 1920 && s.h == 1080); } { Size2 s = size_for(wish(0, 1), wide); CHECK(s.w == 1280 && s.h == 720); }
     // wide pictures get more across, narrow ones never less than the console's

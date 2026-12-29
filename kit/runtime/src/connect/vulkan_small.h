@@ -3,8 +3,13 @@
 #include <stddef.h>
 #include <stdint.h>
 #define VK_VERSION_1_0 1
+#ifdef _WIN32
 #define VKAPI_PTR __stdcall
 #define VKAPI_CALL __stdcall
+#else
+#define VKAPI_PTR
+#define VKAPI_CALL
+#endif
 #define VK_MAX_EXTENSION_NAME_SIZE 256U
 #define VK_NULL_HANDLE nullptr
 typedef struct VkInstance_T* VkInstance; typedef struct VkPhysicalDevice_T* VkPhysicalDevice; typedef struct VkDevice_T* VkDevice; typedef struct VkCommandBuffer_T* VkCommandBuffer; typedef struct VkBuffer_T* VkBuffer; typedef struct VkImage_T* VkImage; typedef struct VkImageView_T* VkImageView;

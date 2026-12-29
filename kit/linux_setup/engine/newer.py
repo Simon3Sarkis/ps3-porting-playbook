@@ -1,7 +1,7 @@
 """Check for updates (rule 3.12): the port's own page is asked for its newest release; on the player's yes it is brought into the installation's folder "new version", compared with the checksum of the page, unpacked, and its own setup installs it over this one. Nothing about the player or the device is sent.
   setup.sh --new-version raw                 the page's answer as it is, for the game's menu (runtime/src/new_version.cpp reads it). Ends with 0, 10: no way there, 11: no public release, 12: too many questions
   setup.sh --new-version get [--text]        brings and installs it, with the window or as text. The player has said yes before"""
-import fcntl, json, os, re, shutil, sys, tarfile, urllib.error, urllib.request
+import fcntl, json, os, re, shutil, sys, tarfile, time, urllib.error, urllib.request
 from pathlib import Path
 import build, fetch, game, ps3
 from words import _, size
@@ -31,6 +31,26 @@ def raw():
         with urllib.request.urlopen(urllib.request.Request(t + 'latest.json' if t else u, headers={'User-Agent': 'setup/1.0', 'Accept': 'application/vnd.github+json'}), timeout=10, context=None if t else fetch.context()) as r: return 0, r.read(2_000_001)
     except urllib.error.HTTPError as e: return {404: 11, 403: 12, 429: 12}.get(e.code, 10), b''
     except (OSError, ValueError): return 10, b''
+def maker(address, size, part):
+    """setup.sh --new-version maker ADDRESS BYTES FILE     one file of a graphics card maker's own project on GitHub, which the player has asked for in the game (runtime/src/upscale_fetch.cpp, which knows the right checksum and looks at it). Says how much has come. Ends with 0, 10: no way there, 13: cannot be written, 14: not that file"""
+    t = os.environ.get('PORT_FETCH_FROM', ''); t = t.rstrip('/') + '/' if t.startswith('http://127.0.0.1:') else ''; size = int(size); have = 0; said = 0.0
+    if not re.fullmatch(r'[A-Za-z0-9_-]+(?:/[A-Za-z0-9_.-]+)+', address) or '..' in address: return 14
+    try: o = open(part, 'wb')
+    except OSError: return 13
+    with o:
+        try:
+            with urllib.request.urlopen(urllib.request.Request((t or 'https://raw.githubusercontent.com/') + address, headers={'User-Agent': 'upscaler-files'}), timeout=20, context=None if t else fetch.context()) as r:
+                while b := r.read(1 << 16):
+                    have += len(b)
+                    if have > size: return 14
+                    try: o.write(b)
+                    except OSError: return 13
+                    if time.time() - said > .25: said = time.time(); print(have, flush=True)
+        except BrokenPipeError: os._exit(15)                           # the player has stopped it
+        except (OSError, ValueError): return 10
+    try: print(have, flush=True)
+    except BrokenPipeError: os._exit(15)
+    return 0 if have == size else 10
 number = lambda v: tuple(int(x) for x in v.split('.')) + (0,) * (6 - v.count('.'))
 def read(b):                                                           # -> dict(version, url, file, bytes, sha256, what) or None: only what is wholly right counts, as in new_version.cpp
     try:

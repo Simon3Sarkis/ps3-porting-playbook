@@ -11,7 +11,7 @@
 #pragma clang diagnostic ignored "-Wmissing-field-initializers"          // the makers' structures begin with their type, the rest is zero
 #pragma clang diagnostic ignored "-Wsign-compare"
 namespace tmx::rt::gpu::upscale {
-using u64 = unsigned long long;
+using u64 = uint64_t;
 struct Calls { u32 (*create)(void**, void*); u32 (*destroy)(void**); u32 (*query)(void**, void*); u32 (*dispatch)(void**, const void*); };
 static const Calls kOwn{ fsr3_create, fsr3_destroy, fsr3_query, fsr3_dispatch };
 static HMODULE library; static PfnFfxCreateContext create_; static PfnFfxDestroyContext destroy_; static PfnFfxQuery query_; static PfnFfxDispatch dispatch_; static u64 version4;      // AMD's number for the FSR 4 that suits this card
@@ -34,7 +34,11 @@ static bool work_(void* it, const Work& w, bool forget) {
 }
 static void end_(void* it) { Context* c = (Context*)it; c->calls->destroy(&c->it); delete c; }
 // ---- FSR 4
-static const char* suits4() { return card.properties.vendorID == 0x1002 && has_extension(VK_KHR_RAY_QUERY_EXTENSION_NAME) ? nullptr : "card"; }      // Radeon from the RX 6000 on: the first with ray tracing. Which of them FSR 4 really takes is said by AMD's own files (begin4)
+static const char* suits4() {
+#ifndef _WIN32
+    return "linux";                                                    // AMD offers FSR 4 as files for Windows only (SDK 2.4.0, December 2026)
+#endif
+    return card.properties.vendorID == 0x1002 && has_extension(VK_KHR_RAY_QUERY_EXTENSION_NAME) ? nullptr : "card"; }      // Radeon from the RX 6000 on: the first with ray tracing. Which of them FSR 4 really takes is said by AMD's own files (begin4)
 static VkPhysicalDeviceCooperativeMatrixFeaturesKHR matrix{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR };
 #ifdef VK_EXT_SHADER_FLOAT_8_EXTENSION_NAME
 static VkPhysicalDeviceShaderFloat8FeaturesEXT eight{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT8_FEATURES_EXT };

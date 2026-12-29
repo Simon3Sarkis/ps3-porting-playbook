@@ -1,6 +1,7 @@
 // The performance overlay, with a window off the screen that gets posted messages: F2, the numbers, a message of the console's system over them, and that no other key does anything (F1 opened a menu until 25 December 2026).
 //   overlay_test PICTURES_FOLDER [PICTURE OF THE GAME [LETTERING OF THE GAME, .ttf]]
 #include "overlay/overlay.h"
+#include "overlay/panel.h"
 #include "src/options.h"
 #include <atomic>
 #include <chrono>
@@ -20,6 +21,10 @@ static bool same(const Picture& a, const Picture& b) { return a.px == b.px; }
 static void press(HWND h, int k) { PostMessageW(h, WM_KEYDOWN, (WPARAM)k, 1); PostMessageW(h, WM_KEYUP, (WPARAM)k, 1 | 3u << 30); pump(0.06); }
 int main(int n, char** a) {
     pictures = n > 1 ? a[1] : "."; CreateDirectoryA(pictures.c_str(), nullptr); if (n > 2) load_picture(widen(a[2]), back); static std::string lettering; static std::atomic<bool> letters_there; ov::Host h{ [] { return 60.0; }, [] { return letters_there ? lettering : std::string(); } };
+    // first of all, while no size of the window is known yet: the numbers are on from the start and the panel has news before the first picture: the first picture must never have to wait for that (issue 1 of the second game.0.1, a black screen for ever), nor for a slow answer about the display
+    { for (int mode : { 3, 1, 2 }) { static std::atomic<int> done; done = 0; ov::performance(mode); ov::start({ [] { Sleep(400); return 60.0; }, {} }); Sleep(20); ov::panel(nullptr); Sleep(320); const auto t = std::chrono::steady_clock::now(); CloseHandle(CreateThread(nullptr, 0, [](void*) -> DWORD { ov::View x; ov::cover(1280, 720, x); done = 1; for (int i = 0; i < 40; i++) { ov::picture_shown(); ov::cover(1280 + (i & 1) * 2, 720, x); Sleep(10); } done = 2; return 0; }, nullptr, 0, nullptr));
+        while (!done && std::chrono::steady_clock::now() - t < std::chrono::seconds(5)) Sleep(1); const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count(); CHECK(done && s < 0.1); if (!done) { printf("the first picture waits for ever, mode %d\n%d checks of the overlay, %d failures\n", mode, checks, failed); fflush(stdout); TerminateProcess(GetCurrentProcess(), 1); }
+        while (done != 2) Sleep(1); const double all = std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count(); CHECK(all < 0.9); pump(0.8); { ov::View x; CHECK(ov::cover(1280, 720, x)); } ov::stop(); } ov::performance(0); }
     ov::View v; CHECK(!ov::cover(1280, 720, v)); ov::start(h); WNDCLASSW c{}; c.lpfnWndProc = proc; c.hInstance = GetModuleHandleW(nullptr); c.lpszClassName = L"overlay_test"; RegisterClassW(&c); HWND w = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, c.lpszClassName, L"", WS_POPUP, -20000, 0, 1280, 720, nullptr, nullptr, c.hInstance, nullptr);
     CHECK(!ov::cover(1280, 720, v)); pump(0.2); CHECK(!ov::cover(1280, 720, v)); Picture nothing = shot(1280, 720, nullptr);
     // every key but F2 goes on to the game and changes nothing

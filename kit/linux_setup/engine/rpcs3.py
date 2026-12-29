@@ -112,6 +112,6 @@ class Rpcs3:
             (g / 'PARAM.SFO').write_bytes(ps3.make_sfo([('APP_VER', '01.00'), ('ATTRIBUTE', 0), ('BOOTABLE', 1), ('CATEGORY', 'DG'), ('PARENTAL_LEVEL', 1), ('PS3_SYSTEM_VER', '01.0000'), ('RESOLUTION', 63), ('SOUND_FORMAT', 1), ('TITLE', 'Update'), ('TITLE_ID', f'PORT{i:05}'), ('VERSION', '01.00')])); before = size()
             def alive(): n = size(); step((done + min(k.bytes, max(0, n - before))) / all_, k.version); return n
             _code, said = self.start('--headless', 'disc/PS3_GAME/USRDIR/EBOOT.BIN', alive=alive); s = ps3.sfo((at / 'PARAM.SFO').read_bytes()) if (at / 'PARAM.SFO').is_file() else {}
-            if s.get('APP_VER') != k.version: raise Failed('package', ps3.short(k.version), said[-900:])
+            if s.get('APP_VER') != k.version if not getattr(k, 'called', '') else size() - before < k.bytes * 9 // 10: raise Failed('package', getattr(k, 'called', '') or ps3.short(k.version), said[-900:])      # called: no update but something for the game (a map pack). What is inside is packed already, so it is about as large as the package
             done += k.bytes; step(done / all_, k.version)
         inside.unlink(missing_ok=True); return at

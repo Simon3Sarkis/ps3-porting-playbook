@@ -84,6 +84,7 @@ Add-Folder (Join-Path $t 'code\include') | Out-Null
 Copy-Item -Recurse (Join-Path $Include '*') (Join-Path $t 'code\include')
 foreach ($f in 'parts.h', 'parts_all.h', 'module.cpp') { Copy-One (Join-Path $LauncherSource "code\$f") (Join-Path $t "code\split\$f") }
 foreach ($f in 'parts.inc', 'spu_natives.inc', 'prepare.txt') { Copy-One (Join-Path $Made $f) (Join-Path $t "code\split\$f") }      # which parts there are, and the recipe for them
+if (Test-Path (Join-Path $Made 'prepare_extra.txt')) { Copy-One (Join-Path $Made 'prepare_extra.txt') (Join-Path $t 'code\split\prepare_extra.txt') }      # the same with what the player may bring besides (game.txt: [extra])
 Copy-Item -Recurse (Join-Path $LauncherSource 'code\include') (Join-Path $t 'code\split\include')
 # Only when the runtime has the step: a runtime without it would start the game instead
 $inside = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($Program)); $knows = $inside.Contains('TMX_SHADER_PROGRESS') -and $inside.Contains('TMX_BUILD_SHADERS')

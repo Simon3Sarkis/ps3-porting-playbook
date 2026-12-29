@@ -13,6 +13,7 @@
 
 namespace tmx::rt {
 Paths paths; static const std::string& game_folder() { static const std::string f = folder_of_game(); return f; }
+std::vector<std::string> shader_folders() { std::vector<std::string> v{ paths.disc, paths.update }; if (game_file().extra.there()) { const char* u = getenv("TMX_USER"); v.push_back((u && *u ? std::string(u) : paths.user) + folder_of_game()); } return v; }      // the search runs before the paths are set, so the variable is asked
 static std::wstring wide(const std::string& s) { int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0); std::wstring w(n, 0); MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), w.data(), n); return w; }
 static std::string narrow(const wchar_t* w) { int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, nullptr, 0, nullptr, nullptr); std::string s(n - 1, 0); WideCharToMultiByte(CP_UTF8, 0, w, -1, s.data(), n, nullptr, nullptr); return s; }
 static bool starts(const std::string& s, const std::string& p) { return s.size() >= p.size() && !_strnicmp(s.c_str(), p.c_str(), p.size()) && (s.size() == p.size() || s[p.size()] == '/'); }
@@ -61,13 +62,20 @@ struct Entry { std::string name; WIN32_FILE_ATTRIBUTE_DATA a; };
 // Known damage of copies of the disc. A bad place on the disc costs 16 bytes, and one is enough for a level that never finishes loading: the game's zlib gives up, and the game waits for ever. `right` was found out and proven:
 // what the bytes unpack to is also elsewhere in the same file, the checksum of the packed block is right again, and zlib packs it to exactly the bytes the block has everywhere else. Only what is damaged in exactly this way is mended.
 // The game has the list (GameFunctions::damage)
-struct File { SRWLOCK lock = SRWLOCK_INIT; HANDLE h = INVALID_HANDLE_VALUE; u64 at = 0; bool append = false, disc = false, folder = false, write = false; std::vector<Entry> list; size_t next = 0; std::string path; const Damage* damage = nullptr; struct More { HANDLE h; u64 from; }; std::vector<More> more; File() = default; File(const File&) = delete; ~File() { if (h != INVALID_HANDLE_VALUE) CloseHandle(h); for (auto& x : more) CloseHandle(x.h); } };   // closed when the last transfer has ended. more: the further pieces of a cut file, and where each begins
+struct File { SRWLOCK lock = SRWLOCK_INIT; HANDLE h = INVALID_HANDLE_VALUE; u64 at = 0; bool append = false, disc = false, folder = false, write = false; std::vector<Entry> list; size_t next = 0; std::string path; const Damage* damage = nullptr; std::shared_ptr<const FileView> view; struct More { HANDLE h; u64 from; }; std::vector<More> more; File() = default; File(const File&) = delete; ~File() { if (h != INVALID_HANDLE_VALUE) CloseHandle(h); for (auto& x : more) CloseHandle(x.h); } };   // closed when the last transfer has ended. more: the further pieces of a cut file, and where each begins
 static SRWLOCK files_lock = SRWLOCK_INIT; static std::map<u32, std::shared_ptr<File>> files;
 static std::shared_ptr<File> find(u32 fd) { AcquireSRWLockShared(&files_lock); auto i = files.find(fd); auto f = i == files.end() ? nullptr : i->second; ReleaseSRWLockShared(&files_lock); return f; }
 static u32 add(std::shared_ptr<File> f) { AcquireSRWLockExclusive(&files_lock); u32 fd = 3; while (files.count(fd)) fd++; files[fd] = std::move(f); ReleaseSRWLockExclusive(&files_lock); return fd; }
 static u64 file_size(HANDLE h) { LARGE_INTEGER n{}; GetFileSizeEx(h, &n); return (u64)n.QuadPart; }
-static u64 file_size(const File& f) { return f.more.empty() ? file_size(f.h) : f.more.back().from + file_size(f.more.back().h); }
-static u64 transfer(File& f, bool write, u8* data, u64 size, u64 at, u64& done);
+static u64 own_size(const File& f) { return f.more.empty() ? file_size(f.h) : f.more.back().from + file_size(f.more.back().h); }
+static u64 file_size(const File& f) { return f.view ? f.view->size() : own_size(f); }
+static u64 transfer(File& f, bool write, u8* data, u64 size, u64 at, u64& done); static u64 transfer_own(File& f, bool write, u8* data, u64 size, u64 at, u64& done);
+// The game's own part may show it a file of the disc with changes (GameFunctions::view). It is asked once for each, and nothing is written: the player's file stays as it is
+static FileView::Read reader_of(File& f) { return [&f](u64 at, void* to, u64 bytes) { u64 n = 0; return transfer_own(f, false, (u8*)to, bytes, at, n) == OK ? n : 0; }; }
+static std::shared_ptr<const FileView> view_of(const std::string& guest, File& f) {
+    static SRWLOCK l = SRWLOCK_INIT; static std::map<std::string, std::shared_ptr<const FileView>> all; std::string s; if (!game.view || !f.disc || !clean(guest, s)) return nullptr;
+    AcquireSRWLockExclusive(&l); auto i = all.find(s); if (i == all.end()) i = all.emplace(s, game.view(s, own_size(f), reader_of(f))).first; auto v = i->second; ReleaseSRWLockExclusive(&l); return v;
+}
 static u64 open_file(const std::string& name, u32 flags, u32& fd) {
     bool write = flags & 3, create = flags & 0100, only_new = flags & 0200, cut = flags & 01000; std::wstring w; Places p; if (!places(name, p)) { log("open %s: no such place", name.c_str()); return ENOENT_; }
     if (write || create) {
@@ -81,6 +89,7 @@ static u64 open_file(const std::string& name, u32 flags, u32& fd) {
     if (h == INVALID_HANDLE_VALUE) { DWORD e = GetLastError(); static std::set<std::string> told; static SRWLOCK l = SRWLOCK_INIT; AcquireSRWLockExclusive(&l); if (told.insert(name).second) log("open %s: not there (%lu)", name.c_str(), e); ReleaseSRWLockExclusive(&l); return from_windows(e); }
     auto f = std::make_shared<File>(); f->h = h; f->more = std::move(more); f->append = flags & 02000; f->write = write; f->disc = p.own.empty(); f->path = name;
     if (!write) for (auto& d : std::span(game.damage, game.damage_count)) if (name == d.file) { u8 b[16]; u64 n; if (transfer(*f, false, b, 16, d.at, n) == OK && n == 16 && !memcmp(b, d.wrong, 16)) { f->damage = &d; log("%s: 16 bytes at %llX are damaged in this copy of the disc, the right ones are known and used", name.c_str(), d.at); } }
+    if (!write) f->view = view_of(name, *f);
     fd = add(f); if (!write) tape_file(name.c_str()); log("open %s as %u%s", name.c_str(), fd, write ? " for writing" : ""); return OK;
 }
 // TMX_READS_TELL=FILE (tests): each read of the game: milliseconds, file, place, bytes, where to. Says whether a game loads all the time, and whether it loads the same again
@@ -88,14 +97,18 @@ static void reads_tell(const File& f, u64 at, u64 bytes, const u8* to) {
     static FILE* const out = [] { const char* e = getenv("TMX_READS_TELL"); return e && *e ? fopen(e, "wb") : nullptr; }(); if (!out) return;
     static SRWLOCK l = SRWLOCK_INIT; AcquireSRWLockExclusive(&l); fprintf(out, "%.1f\t%s\t%llX\t%llX\t%X\n", (double)micros() / 1000, f.path.c_str(), (unsigned long long)at, (unsigned long long)bytes, (u32)(to - g)); static u32 n; if (!(++n & 63)) fflush(out); ReleaseSRWLockExclusive(&l);
 }
-static u64 transfer(File& f, bool write, u8* data, u64 size, u64 at, u64& done) {
+static u64 transfer_own(File& f, bool write, u8* data, u64 size, u64 at, u64& done) {
     done = 0; while (done < size) {
         OVERLAPPED o{}; u64 x = at + done, y = x, most = 64 << 20; HANDLE h = f.h; for (auto& p : f.more) { if (x < p.from) { most = std::min(most, p.from - x); break; } h = p.h; y = x - p.from; } o.Offset = (DWORD)y; o.OffsetHigh = (DWORD)(y >> 32); DWORD n = 0, k = (DWORD)std::min<u64>(size - done, most);
         if (!(write ? WriteFile(h, data + done, k, &n, &o) : ReadFile(h, data + done, k, &n, &o))) { DWORD e = GetLastError(); if (e == ERROR_HANDLE_EOF) break; log("%s %s at %llX, %llX bytes to %X: Windows error %lu", write ? "write" : "read", f.path.c_str(), x, size, (u32)(data - g), e); return from_windows(e); }
         done += n; if (n < k) break; }
-    if (!write) reads_tell(f, at, done, data);
     if (f.damage && !write) for (u64 x = std::max(at, f.damage->at); x < std::min(at + done, f.damage->at + 16); x++) data[x - at] = f.damage->right[x - f.damage->at];
     return OK;
+}
+static u64 transfer(File& f, bool write, u8* data, u64 size, u64 at, u64& done) {
+    if (f.view && !write) { const u64 all = f.view->size(), want = at < all ? std::min(size, all - at) : 0; done = want ? f.view->read(reader_of(f), at, data, want) : 0; if (done < want) { log("read %s at %llX, %llX bytes: only %llX came", f.path.c_str(), at, want, done); return EIO_; } }
+    else if (const u64 r = transfer_own(f, write, data, size, at, done)) return r;
+    if (!write) reads_tell(f, at, done, data); return OK;
 }
 static u64 file_move(u32 fd, bool write, u32 at, u64 size, u32 out) {
     auto f = find(fd); if (!f || f->folder) return EBADF_; if (write && !f->write) return EBADF_; AcquireSRWLockExclusive(&f->lock); if (write && f->append) f->at = file_size(f->h); u64 n, r = transfer(*f, write, g + at, size, f->at, n); f->at += n; ReleaseSRWLockExclusive(&f->lock); if (out) st64(g + out, n); return r;
@@ -108,8 +121,8 @@ static void put_stat(u32 at, const WIN32_FILE_ATTRIBUTE_DATA& a, bool disc) {
     bool d = a.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY; auto time = [](FILETIME f) { return (((u64)f.dwHighDateTime << 32 | f.dwLowDateTime) - 116444736000000000ull) / 10000000; };
     st32(g + at, (d ? 0040000 : 0100000) | (disc ? 0555 : d ? 0777 : 0666)); st32(g + at + 4, 0); st32(g + at + 8, 0); st64(g + at + 12, time(a.ftLastAccessTime)); st64(g + at + 20, time(a.ftLastWriteTime)); st64(g + at + 28, time(a.ftLastWriteTime)); st64(g + at + 36, d ? 0 : (u64)a.nFileSizeHigh << 32 | a.nFileSizeLow); st64(g + at + 44, disc ? 2048 : 4096);
 }
-static u64 stat_path(const std::string& name, u32 at) { std::wstring w; if (u64 r = host_path(name, false, w)) return r; WIN32_FILE_ATTRIBUTE_DATA a; if (!attributes(w, a)) return from_windows(GetLastError()); std::string s; clean(name, s); put_stat(at, a, starts(s, "/dev_bdvd")); return OK; }
-static u64 stat_file(u32 fd, u32 at) { auto f = find(fd); if (!f) return EBADF_; if (f->folder) return stat_path(f->path, at); BY_HANDLE_FILE_INFORMATION i; if (!GetFileInformationByHandle(f->h, &i)) return from_windows(GetLastError()); WIN32_FILE_ATTRIBUTE_DATA a{ i.dwFileAttributes, i.ftCreationTime, i.ftLastAccessTime, i.ftLastWriteTime, i.nFileSizeHigh, i.nFileSizeLow }; if (u64 n = f->more.empty() ? 0 : file_size(*f)) { a.nFileSizeHigh = (DWORD)(n >> 32); a.nFileSizeLow = (DWORD)n; } put_stat(at, a, f->disc); return OK; }
+static u64 stat_path(const std::string& name, u32 at) { std::wstring w; if (u64 r = host_path(name, false, w)) return r; WIN32_FILE_ATTRIBUTE_DATA a; if (!attributes(w, a)) return from_windows(GetLastError()); std::string s; clean(name, s); const bool disc = starts(s, "/dev_bdvd"); if (u32 fd; disc && game.view && !(a.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !open_file(name, 0, fd)) { const u64 n = file_size(*find(fd)); file_close(fd, false); a.nFileSizeHigh = (DWORD)(n >> 32); a.nFileSizeLow = (DWORD)n; } put_stat(at, a, disc); return OK; }
+static u64 stat_file(u32 fd, u32 at) { auto f = find(fd); if (!f) return EBADF_; if (f->folder) return stat_path(f->path, at); BY_HANDLE_FILE_INFORMATION i; if (!GetFileInformationByHandle(f->h, &i)) return from_windows(GetLastError()); WIN32_FILE_ATTRIBUTE_DATA a{ i.dwFileAttributes, i.ftCreationTime, i.ftLastAccessTime, i.ftLastWriteTime, i.nFileSizeHigh, i.nFileSizeLow }; if (u64 n = f->more.empty() && !f->view ? 0 : file_size(*f)) { a.nFileSizeHigh = (DWORD)(n >> 32); a.nFileSizeLow = (DWORD)n; } put_stat(at, a, f->disc); return OK; }
 
 // ---- folders: what the game wrote and the originals together
 static u64 open_folder(const std::string& name, u32& fd) {

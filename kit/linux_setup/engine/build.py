@@ -55,7 +55,34 @@ class Install:
     tell(step name, share 0..1 of all, detail, seconds left or None); stop(); log(text)"""
     def __init__(self, game, bin_, to, parts, tell=lambda *a: None, stop=lambda: False, log=print, jobs=None, shaders=True, extra=None):
         self.g, self.bin, self.to, self.parts, self._tell, self.stop, self.log, self.jobs, self.shaders, self.extra = game, Path(bin_), Path(to), parts, tell, stop, log, jobs, shaders, extra
-        self.bad = set(); self.work = self.to / NEW; finish_moving(self.to); self.had = listed(self.to); self.at = 'rpcs3'; self.t0 = time.time(); self.moved = {}; self.version = game.version_of(self.use_update())
+        self.bad = set(); self.work = self.to / NEW; finish_moving(self.to); self.had = listed(self.to); self.mend_names(); self.at = 'rpcs3'; self.t0 = time.time(); self.moved = {}; self.version = game.version_of(self.use_update())
+        if getattr(game, 'EXTRA', None) and (parts.get('extra') or self.has_kept()): self.version = game.EXTRA['version']      # what the player brought once stays
+    # ---- what the player may bring besides (game.py: EXTRA). It lies with the player's things, for it is theirs, and an update of the port leaves it there
+    def kept(self): return self.to / 'player/extra' / self.g.EXTRA['kept']
+    def has_kept(self):                                                # a damaged one does not count: the disc's own takes its place
+        try: return hashlib.sha1(self.kept().read_bytes()).hexdigest() == self.g.EXTRA['sha1']
+        except OSError: return False
+    def packs_to_do(self):
+        x = self.parts.get('extra'); return [k for k in x.packages if not self.unpacked(k)] if x else []
+    def unpacked(self, k):                                             # remembered file by file: one that is gone or has another size since is unpacked again
+        try: L = (self.to / 'player/extra' / f'{k.content}.txt').read_text('utf8').splitlines(); return L[0] == str(k.bytes) and len(L) > 1 and all((self.to / 'player/dev_hdd0/game' / self.g.TITLE_ID / l.partition(' ')[2]).stat().st_size == int(l.partition(' ')[0]) for l in L[1:])
+        except (OSError, ValueError, IndexError): return False
+    def make_extra(self):
+        x = self.parts.get('extra')
+        if not x: return
+        P, K = self.to / 'player', self.kept(); K.parent.mkdir(parents=True, exist_ok=True); L = self.packs_to_do()
+        for k in L:                                                    # all of them first: nothing is half done because of a bad one
+            self.tell(0, k.called)
+            if not k.right(): raise No(_('{w} is damaged: what is in it does not match its own checksum. Get it again, or take "{f}" out of the folder: then the game is installed without it.', w=k.called, f=k.at.name))
+        for i, k in enumerate(L):
+            got = self.rp.install_packages([k], lambda s, v: self.tell((i + .9 * s) / len(L), k.called))
+            here = [f'{p.stat().st_size} {p.relative_to(got).as_posix()}\n' for p in below(got)]
+            for p in below(got): t = P / 'dev_hdd0/game' / self.g.TITLE_ID / p.relative_to(got); t.parent.mkdir(parents=True, exist_ok=True); os.replace(p, t)
+            write(K.parent / f'{k.content}.txt', (f'{k.bytes}\n' + ''.join(here)).encode())
+        for n, p in x.rights.items(): t = P / 'dev_hdd0/home/00000001/exdata' / f'{n}.rap'; t.parent.mkdir(parents=True, exist_ok=True); write(t, p.read_bytes())
+        b = x.program.read_bytes()
+        if hashlib.sha1(b).hexdigest() != self.g.EXTRA['sha1']: raise ps3.NotRight('extra')
+        write(K, b)                                                    # last of all: from now on it counts
     # ---- what is there already
     def use_update(self): return bool(self.parts.get('update')) or (not self.parts.get('game') and self.old_part('data/game/update/PARAM.SFO')) or (self.g.UPDATE and self.had.get('game') == self.g.UPDATE)
     def old_part(self, name): return name not in self.bad and name in self.had.get('files', {}) and (self.to / name).is_file()
@@ -69,13 +96,15 @@ class Install:
         try: return len(F) >= least and not any(n in self.bad for n in F) and all((self.to / n).stat().st_size == v[0] for n, v in F.items())
         except OSError: return False
     def lacks(self):                                                   # which of the player's things this installation still needs
-        r = []; v = self.version; code = self.code_fits(); E = {Path(x[3]).name for x in self.g.encrypted(v)}; exe = all(self.old_part('data/' + x[3]) and self.old_right(x) for x in self.g.encrypted(v))
+        r = []; v = self.version; code = self.code_fits(); E = {Path(x[3]).name for x in self.g.encrypted(v)}; exe = not self.to_decrypt()
         if not self.have_disc() and not self.parts.get('game'): r.append('game')
         if self.version == self.g.UPDATE and not self.have('data/game/update/') and not self.parts.get('update'): r.append('update')
         if not exe or (self.version == self.g.UPDATE and not self.have('data/game/update/') and not getattr(self.parts.get('update'), 'folder', False)):
             if not self.parts.get('rpcs3'): r.append('rpcs3')
-            if not exe and not self.parts.get('system'): r.append('system')
+            if any(x[0][0] == 'system' for x in self.to_decrypt()) and not self.parts.get('system'): r.append('system')
+        elif self.packs_to_do() and not self.parts.get('rpcs3'): r.append('rpcs3')
         return r
+    def to_decrypt(self): return [x for x in self.g.encrypted(self.version) if x[0][0] != 'extra' and not (self.old_part('data/' + x[3]) and self.old_right(x))]      # what is not there yet, or not right
     def old_right(self, x):
         try: b = (self.to / 'data' / x[3]).read_bytes()
         except OSError: return False
@@ -83,7 +112,7 @@ class Install:
     def recipe(self):                                                  # everything of ours that the compiled code depends on, and the player's program
         if not hasattr(self, '_recipe'):
             c = 0
-            for p in [*(p for d in ('ppu', 'spu', 'scan') for p in below(self.bin / 'tools' / d) if p.suffix != '.txt' or p.name == self.g.CHANGES[self.version]), *below(self.bin / 'include'), *below(self.bin / 'code'), self.bin / 'llvm/bin/clang', self.bin / (self.g.PROFILE(self.version) or 'none')]:
+            for p in [*(p for d in ('ppu', 'spu', 'scan') for p in below(self.bin / 'tools' / d) if p.suffix != '.txt' or p.name == self.g.CHANGES[self.version] or p.name not in self.g.CHANGES.values()), *below(self.bin / 'include'), *below(self.bin / 'code'), self.bin / 'llvm/bin/clang', self.bin / (self.g.PROFILE(self.version) or 'none')]:
                 if p.is_file() and '__pycache__' not in p.parts: c = zlib.crc32(p.name.encode() + crc(p).to_bytes(4, 'little'), c)
             self._recipe = f'{zlib.crc32(repr((self.g.FLAGS, self.g.GROUPS, self.g.LINK, self.g.EBOOT[self.version])).encode(), c):08x}L'
         return self._recipe
@@ -101,6 +130,7 @@ class Install:
         elif not l and not self.have_disc(): n += self.g.DISC_BYTES
         u = self.parts.get('update')
         if u and not self.have('data/game/update/'): n += 2 * u.bytes
+        n += 2 * sum(k.bytes for k in self.packs_to_do())
         return max(self.g.WORK_ROOM // 12, n - sum(p.stat().st_size for p in below(self.work)) if self.work.is_dir() else n)      # what an earlier try has made already
     # ---- steps
     def tell(self, share, detail=''):
@@ -128,17 +158,19 @@ class Install:
             if room < need: raise No(_('There is not enough room: {n} are needed, {f} are free.', n=size(need), f=size(room)))
             self.done = self.read_done(); code_old = self.code_fits(); self.plan = dict(g.SECONDS); upd = self.version == g.UPDATE; have_upd = self.have('data/game/update/')
             exe_old = all(self.old_part('data/' + x[3]) and self.old_right(x) for x in g.encrypted(self.version))
-            if exe_old: self.plan['rpcs3'] = self.plan['decrypt'] = 0
+            todo = self.to_decrypt()
+            if not todo: self.plan['rpcs3'] = self.plan['decrypt'] = 0
             if not upd or have_upd or getattr(self.parts.get('update'), 'folder', False): self.plan['update'] = 0
             made_old = code_old and exe_old and self.have('data/exe/', len(g.encrypted(self.version)) + 1)      # what the translators lay beside the programs: the game reads it at every start
             if code_old: self.plan['compile'] = 0
             if made_old: self.plan['translate'] = 0
             if self.have_disc(): self.plan['disc'] = 0
             if not self.shaders: self.plan['shaders'] = 0
-            if exe_old and self.plan['update']: self.plan['rpcs3'] = g.SECONDS['rpcs3']
+            if self.packs_to_do(): self.plan['update'] = 8 * len(self.packs_to_do())
+            if not todo and self.plan['update']: self.plan['rpcs3'] = g.SECONDS['rpcs3']
             self.log(f'{g.TITLE} {g.VERSION}: version {self.version}, into {self.to.name}; over {self.had.get("version") or "nothing"}, {self.jobs or jobs_now()} jobs, plan {self.plan}')
-            self.begin('rpcs3'); self.make_rpcs3(need_system=not exe_old, need=not exe_old or bool(self.plan['update'])); self.end()
-            self.begin('update'); self.make_update(upd, have_upd); self.end()
+            self.begin('rpcs3'); self.make_rpcs3(need_system=any(x[0][0] == 'system' for x in todo), need=bool(todo) or bool(self.plan['update'])); self.end()
+            self.begin('update'); self.make_update(upd, have_upd); self.make_extra(); self.end()
             self.begin('decrypt'); self.make_exe(exe_old); self.end()
             self.begin('translate'); made_old or self.translate(); self.end()
             self.begin('compile'); code_old or self.compile(); self.end()
@@ -179,7 +211,7 @@ class Install:
     def set_done(self, name, key, files): self.done[name] = dict(key=key, out={p.relative_to(self.work).as_posix(): [p.stat().st_size, crc(p)] for p in files}); write(self.work / 'done.json', json.dumps(self.done).encode())
     def rpcs3_words(self, e):
         return {'start': _('RPCS3 does not start on this device: {w}', w=e.what), 'slow': _('RPCS3 did not answer. Press INSTALL again. If it happens once more: delete the RPCS3 file and get it anew.'), 'window': _('This RPCS3 is too old: it cannot install the PS3 system software by itself. Press "Get what is missing" for a newer one, or get it from rpcs3.net.'), 'system': _('RPCS3 could not install the PS3 system software. Is PS3UPDAT.PUP complete? Get it again.'),
-            'decrypt': _('RPCS3 could not decrypt {w}. Is your copy of the disc complete?', w=e.what), 'package': _('RPCS3 could not install package {w} of the update. Get the package again.', w=e.what), 'unpack': _('"{w}" could not be unpacked. Get RPCS3 again.', w=e.what)}[e.why]
+            'decrypt': _('RPCS3 could not decrypt {w}. Is your copy of the disc complete?', w=e.what), 'package': _('RPCS3 could not unpack {w}. Get it again, or take it out of the folder: then the game is installed without it.', w=e.what) if e.what in getattr(self.g, 'EXTRA', dict(packages={}))['packages'].values() else _('RPCS3 could not install package {w} of the update. Get the package again.', w=e.what), 'unpack': _('"{w}" could not be unpacked. Get RPCS3 again.', w=e.what)}[e.why]
     def make_rpcs3(self, need_system, need):
         self.rp = None; self.flash = None
         if not need: return
@@ -213,7 +245,7 @@ class Install:
         for i, x in enumerate(E):
             (where, name), a, b, to, sha, kind = x; out = self.work / to; self.tell(i / len(E))
             if out.is_file() and hashlib.sha1(out.read_bytes()).hexdigest() == sha: continue
-            if old: data = (self.to / 'data' / to).read_bytes()
+            if old or (self.old_part('data/' + to) and self.old_right(x)): data = (self.to / 'data' / to).read_bytes()
             elif kind == 'data': data = self.source(where, name)       # a file of the system software that is not encrypted (the console's MP3 decoder)
             else: data = self.rp.decrypt(self.source(where, name), a, b)
             if kind == 'library':
@@ -223,12 +255,13 @@ class Install:
             elif hashlib.sha1(data).hexdigest() != sha: raise No(_('{w} is not what this port was made from. Check that your copy of the disc and of the update are as they were made.', w=b))
             write(out, data)
     def source(self, where, name):
+        if where == 'extra': return self.kept().read_bytes()
         if where == 'update': return (self.update_from / name).read_bytes()
         if where == 'system': return (self.flash / name).read_bytes()
         if (l := self.parts.get('game')):
             with self.open_disc(l) as d: return d.read(d.find(name), 1 << 30)
         return (self.to / 'data/game/disc' / name).read_bytes()
-    def open_disc(self, l): return ps3.Iso(l.at) if l.image else ps3.Folder(l.at)
+    def open_disc(self, l): d = ps3.Iso(l.at) if l.image else ps3.Folder(l.at); d.name_rightly(getattr(self.g, 'DISC_NAMES', ())); return d
     def translate(self):
         w = self.work; key = self.recipe()
         if self.is_done('translate', key, None): return
@@ -304,14 +337,24 @@ class Install:
         z, n, k = struct.unpack_from('<HHH', b, 58); s = struct.unpack_from('<Q', b, at + z * k + 24)[0]; names = {b[(i := s + struct.unpack_from('<I', b, at + z * j)[0]):b.index(b'\0', i)] for j in range(n)}
         if names & {b'.init_array', b'.ctors'}: raise No(_('Compiling the game did not work: {w}', w='.init_array'))
     # ---- the disc and the update into the installation. They are the same in every version of ours, so they go to their places at once, each under another name until it is whole
+    def mend_names(self):                                              # an installation made before the names of a copy were looked at: its files get the names of the disc, without a new copy. First of all things, so that nothing asks for a copy or looks for damage under the old names; what was stopped in the middle goes on here
+        F = self.had.get('files', {}); D = 'data/game/disc/'; r, _absent = ps3.true_names({n[len(D):]: v[0] for n, v in F.items() if n.startswith(D)}, getattr(self.g, 'DISC_NAMES', ())); done = {}
+        try:
+            for h, name in r.items():
+                a, b = self.to / D / h, self.to / D / name
+                if a.is_file() and (not b.exists() or a.samefile(b)): b.parent.mkdir(parents=True, exist_ok=True); os.rename(a, b)      # large and small letters may be one file
+                elif a.exists() or not b.is_file(): continue           # done already when the device was switched off in the middle: then only the list lacks it
+                done[D + h] = D + name
+            if done: L = {**self.had, 'files': {done.get(n, n): v for n, v in F.items()}}; write(self.to / LIST, json.dumps(L, indent=0).encode()); self.had = L; self.log(f'{len(done)} files of the disc have their right names now')
+        except OSError as e: self.log(f'the names of the disc: {type(e).__name__}: {e}')      # the next start does it
     def make_disc(self):
         self.L = {}; T = []; old = self.had.get('files', {}); u = self.update_from; l = self.parts.get('game'); disc = None
         if self.have_disc(): T += [(None, n, v) for n, v in old.items() if n.startswith('data/game/disc/')]
         else:
             d = disc = self.open_disc(l); names = [n for n in d.files if not n.startswith('PS3_UPDATE/')]
             # DISC_NEEDED: the files the game cannot do without, named. A game without this list is judged by the number of files, and copying tools add files of their own to some copies
-            need = getattr(self.g, 'DISC_NEEDED', ()); gone = next((n for n in need if not d.find(n)), None)
-            if gone: raise No(_('The copy is damaged or not complete: {f} is missing.', f=gone))
+            need = getattr(self.g, 'DISC_NEEDED', ()); gone = ps3.lacking(d, self.g)
+            if gone: raise No(_('The copy is damaged or not complete: {f} has another size than on the disc.', f=gone[0]) if gone[1] else _('The copy is damaged or not complete: {f} is missing.', f=gone[0]))
             if not need and len(names) < self.g.DISC_FILES: raise No(_('Your copy of the disc is not complete: it has {a} of {b} files.', a=len(names), b=self.g.DISC_FILES))
             T += [((d, n), 'data/game/disc/' + n, [d.bytes(n)]) for n in names]
         if u: T += [((None, u / p.relative_to(u)) if u != self.to / 'data/game/update' else None, 'data/game/update/' + p.relative_to(u).as_posix(), [p.stat().st_size]) for p in below(u)]
@@ -328,7 +371,7 @@ class Install:
                 if src is None: self.L[n] = old.get(n) or [v[0], crc(t), t.stat().st_mtime_ns]; step(v[0]); continue
                 s = t.stat() if t.is_file() and not t.is_symlink() else None; k = seen.get(n) or (old.get(n) if len(old.get(n, [])) > 2 else None)
                 if n not in self.bad and s and s.st_size == v[0] and k and k[0] == v[0] and (k[2] == s.st_mtime_ns or self.repair and n in old and old[n][0] == v[0]): self.L[n] = k; step(v[0]); continue
-                t.parent.mkdir(parents=True, exist_ok=True); part = t.with_name(t.name + '~part'); part.unlink(missing_ok=True); d, name = src; own = name if d is None else d.path / name if isinstance(d, ps3.Folder) else None
+                t.parent.mkdir(parents=True, exist_ok=True); part = t.with_name(t.name + '~part'); part.unlink(missing_ok=True); d, name = src; own = name if d is None else d.at(name) if isinstance(d, ps3.Folder) else None
                 if own is not None and self.second_name(own, part): c = crc(part, None, step)      # a second name for the same file: no second copy
                 else:
                     c = 0

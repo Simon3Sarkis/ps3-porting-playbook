@@ -11,7 +11,7 @@ extern const char* (*more_words)(const std::string& english, int language);     
 std::string tr(const std::string& english);                           // a text of ours in that language. What is not in the list stays as it is, also names of screens and keys
 std::string tr_keys(const std::string& list);                         // "Left Shift, W"
 bool known(const std::string& english);                               // it is in the list, or needs no other words (numbers, names)
-std::string filled(std::string text, const std::string& a, const std::string& b = {});     // %1 and %2 in it
+std::string filled(std::string text, const std::string& a, const std::string& b = {}, const std::string& c = {});     // %1, %2 and %3 in it
 std::string upper(const std::string& text);                           // capitals, also with accents
 size_t letters(const std::string& text);                              // how many, not how many bytes
 }

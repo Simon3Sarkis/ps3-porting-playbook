@@ -15,7 +15,7 @@ unsigned news();                                                      // grows w
 Png picture(uint32_t number);                                         // reads it from the player's copy (some milliseconds: not on the game's threads); empty: there is none
 // A game whose console had no trophies: the port may bring a list of its own (names in our words, no pictures, each with an event for the launcher). file: the folder for the state, "OWN00001_00". Without a call there is no page, no message and no pipe
 void own_list(const std::string& file, All list);
-bool give(uint32_t number);                                           // the port has seen that it is earned (own lists, and tests). false: it was there already
+bool give_earlier(const std::vector<uint32_t>& numbers);      /* several that were earned earlier, quiet and written once */ bool give(uint32_t number, bool quiet = false);      // quiet: it was earned earlier (it stands in a saved game), so no message, and the launcher is told so                                           // the port has seen that it is earned (own lists, and tests). false: it was there already
 uint32_t colour_of(char grade); const char* cup(char grade);          // "Gold trophy", English, for tr()
 // ---- what one game knows about its own trophies: it sets these in its `start`. All may be missing
 namespace game {
@@ -23,7 +23,8 @@ struct Part { float right = 1, top = 0, wide = 1; };                  // where t
 inline bool (*servers)(uint32_t number) = nullptr;                    // can only be earned in games over Sony's network, which are gone
 inline Part (*part)() = nullptr;
 inline bool (*counted)(uint32_t number, int& have, int& of) = nullptr;      // what the game itself has counted so far. false: it does not count this one
-inline bool needs_servers(uint32_t n) { return servers && servers(n); } inline Part first_view() { return part ? part() : Part{}; } inline bool progress(uint32_t n, int& have, int& of) { return counted && counted(n, have, of); }
+inline bool needs_servers(uint32_t n) { return servers && servers(n); } inline const char *word = nullptr, *page = "TROPHIES"; inline bool grades = true;      // for a game with a list of its own: what one of them is called ("Skill point") instead of "Gold trophy", what the page is called, and whether bronze, silver and gold are said
+inline Part first_view() { return part ? part() : Part{}; } inline bool progress(uint32_t n, int& have, int& of) { return counted && counted(n, have, of); }
 std::string state_title();                                            // the first line of the file with the state (trophies.cpp)
 }
 }

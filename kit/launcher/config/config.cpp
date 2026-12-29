@@ -46,14 +46,14 @@ static bool is_damaged(const string& t) { if (t.find('\0') != t.npos) return tru
 using Changes = std::vector<std::pair<string, string>>; static Changes changes(bool all) { Changes c; for (auto& r : pc::rows()) if (all || pc::unsaved(r.key)) c.push_back({ r.key, pc::value(r.key) }); return c; }
 static bool read_again() {                                            // what is changed here and not saved yet stays changed
     string t; const bool there = GetFileAttributesW(file.c_str()) != INVALID_FILE_ATTRIBUTES; seen_file = stamp(); if (there && !ui::read_file(file, t)) return readable = false;
-    if (!there) { Held l(lock_name); if (!l.mine) return readable = false; const Changes c = changes(false); pc::start(file); for (auto& [k, v] : c) pc::set_value(k, v); seen_file = stamp(); damaged = false; return readable = true; }      // the file of a first start, as the game would make it
-    damaged = is_damaged(t); const Changes c = changes(false); pc::start(file); for (auto& [k, v] : c) pc::set_value(k, v); return readable = true;
+    if (!there) { Held l(lock_name); if (!l.mine) return readable = false; const Changes c = changes(false); pc::start(file); for (auto& [k, v] : c) pc::set_value(k, v, false); seen_file = stamp(); damaged = false; return readable = true; }      // the file of a first start, as the game would make it
+    damaged = is_damaged(t); const Changes c = changes(false); pc::start(file); for (auto& [k, v] : c) pc::set_value(k, v, false); return readable = true;
 }
 static bool save() {
     if (readable && !damaged && !pc::unsaved()) { note = "There is nothing to save."; return true; } Held l(lock_name); running = !l.mine; if (running) { note.clear(); return false; }
     note = "The settings cannot be saved: settings.ini is write-protected or another program holds it."; string t; if (GetFileAttributesW(file.c_str()) != INVALID_FILE_ATTRIBUTES && !ui::read_file(file, t)) return false;
-    if (damaged && is_damaged(t)) { const Changes all = changes(true); if (!CopyFileW(file.c_str(), (fs::path(file).parent_path() / "settings_damaged.ini").c_str(), FALSE) || !ui::write_file(file, ui::Settings::default_text())) return false; pc::start(file); for (auto& [k, v] : all) pc::set_value(k, v); damaged = false; }
-    else { const Changes c = changes(false); pc::start(file); for (auto& [k, v] : c) pc::set_value(k, v); damaged = false; }
+    if (damaged && is_damaged(t)) { const Changes all = changes(true); if (!CopyFileW(file.c_str(), (fs::path(file).parent_path() / "settings_damaged.ini").c_str(), FALSE) || !ui::write_file(file, ui::Settings::default_text())) return false; pc::start(file); for (auto& [k, v] : all) pc::set_value(k, v, false); damaged = false; }
+    else { const Changes c = changes(false); pc::start(file); for (auto& [k, v] : c) pc::set_value(k, v, false); damaged = false; }
     if (pc::unsaved() && !pc::save()) { seen_file = stamp(); return false; } readable = true; seen_file = stamp(); note = "The changes are saved."; return true;
 }
 static bool look() {                                                  // once a second: has the game begun or ended, has somebody else written? True: something is to be drawn anew

@@ -4,9 +4,10 @@
 #include <map>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 namespace tmx::ui {
-struct Value { std::string label, value, tip; std::string unavailable; };     // `unavailable`: why this PC cannot have it (shown grey), else empty
+struct Value { std::string label, value, tip; std::string unavailable; std::vector<std::pair<std::string, std::string>> with = {}; };     // `unavailable`: why this PC cannot have it (shown grey), else empty. `with`: rows (key, value) that this choice sets too, for a set of buttons
 struct Option {
     std::string key, page, label, help, part, name, otherwise;        // part and name: where it is in user/settings.ini; otherwise: the value without an entry
     bool ready, live;                                                 // ready: the game reads it. False: hidden from players. live: a change works while the game runs, else at its next start

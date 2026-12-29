@@ -67,6 +67,7 @@ LIB(cellMsgDialogOpen2) {  // (type, text*, callback, the game's own, 0)
     message = dialog_open(d, [f, user](Ppu& c, Answer a, const std::u16string&) { system_event(EVENT_DRAWING_END, 0); if (f) guest_call(c, f, { a == Answer::YES ? 1ull : a == Answer::NO ? 2ull : 3ull, user }); }); return OK;
 }
 LIB(cellMsgDialogOpen) { return lib_cellMsgDialogOpen2(c, m); }        // the older form: the same arguments, of the kinds only 0 (an error) and 1 (a message)
+LIB(cellMsgDialogClose) { Lock l(message_lock); if (!message || !dialog_is_open(message)) return NOT_OPENED; dialog_close(message); system_event(EVENT_DRAWING_END, 0); message = 0; return OK; }      // (milliseconds until then): at once here
 LIB(cellMsgDialogAbort) { Lock l(message_lock); if (message && dialog_is_open(message)) { dialog_close(message); system_event(EVENT_DRAWING_END, 0); } message = 0; return OK; }  // the game calls it at any time, nothing open is no error; the callback is not called
 
 // ---- cellOskDialog: text input. The game waits for FINISHED, fetches the text by unloading, and waits for UNLOADED

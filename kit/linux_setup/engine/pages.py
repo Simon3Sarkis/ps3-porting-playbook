@@ -48,9 +48,11 @@ class Pages:
             if k == 'update':
                 if not s.with_update: l = find.Line(find.NONE, _('Installed without the update, as it came on the disc.'), None, f['update'].text if f['update'].state == find.BAD else game.UPDATE_HELP())
                 elif not l and I.have('data/game/update/'): l = find.Line(find.OK, _('Already installed.'), None)
+            if k == 'extra' and not l and I.has_kept(): l = find.Line(find.OK, _('Added already.'), None)
             R.append(self.row(k, l, name + extra, _('Change') if k != 'update' or l else _('Change')))
         line('game', _('Game')); line('rpcs3', 'RPCS3'); line('system', _('PS3 system software'))
         if game.UPDATE: line('update', _('Update {v}', v=game.UPDATE), ' (' + _('optional') + ')')
+        if getattr(game, 'EXTRA', None): line('extra', game.EXTRA['title'](), ' (' + _('optional') + ')')
         to = s.to(); need, free = I.need(), build.free(to); bad = desk.usable(to) or ('' if free > need else _('There is not enough room: {n} are needed, {f} are free.', n=size(need), f=size(free))); no = app.cannot()
         R.append(dict(t='row', id='to', state='bad' if bad else '', name=(_('Up to date here') if over == game.VERSION else _('Brings version {v} up to date', v=over) if over else _('Installs here')).upper(), where=f'{desk.label(to)[:1].upper() + desk.label(to)[1:]}, {desk.shown(to)}', text=bad or _('Needs {n}, {f} are free.', n=size(need), f=size(free)) + (' ' + _('Saved games and settings stay.') if over else ''), more='', act=_('Change').upper()))
         R.append(dict(t='row', id='folder', state='', name=_('Your files').upper(), where=desk.shown(s.folder), text=f.get('note') or _('Put your copy of the game, RPCS3 and PS3UPDAT.PUP into this folder, in any order. The setup finds them by itself.') if lacks else _('All of them were found by the setup.'), more='', act=_('Other folder').upper()))
@@ -79,7 +81,7 @@ class Pages:
         def tell(where, n):
             if time.time() - last[0] > .15: last[0] = time.time(); self.w.q.put(dict(tell=1, where=where, n=n))
         def then(how, what):
-            if self.s.found is None: self.s.found = dict(game=find.Line(more=game.WHAT_TO_BRING(), text=_('{GAME} was not found here.')), rpcs3=find.Line(text=_('RPCS3 was not found.')), system=find.Line(text=_('The PS3 system software was not found.')), update=find.Line(text=_('Update {v} was not found.', v=game.UPDATE)) if game.UPDATE else None, note='')
+            if self.s.found is None: self.s.found = dict(game=find.Line(more=game.WHAT_TO_BRING(), text=_('{GAME} was not found here.')), rpcs3=find.Line(text=_('RPCS3 was not found.')), system=find.Line(text=_('The PS3 system software was not found.')), update=find.Line(text=_('Update {v} was not found.', v=game.UPDATE)) if game.UPDATE else None, extra=find.Line(text=_('Not found here. The game is installed without it.')) if getattr(game, 'EXTRA', None) else None, note='')
             if how == 'no': self.note = what
             if self.now and self.s.is_update() and not self.s.lacks() and not D.running(): self.now = False; self.install(); return      # out of "Check for updates": the player has agreed already
             self.main_page()
@@ -159,13 +161,13 @@ class Pages:
             if p != at: add('> ' + desk.label(p)[:1].upper() + desk.label(p)[1:], p, desk.shown(p))
         try: E = sorted((e for e in os.scandir(at) if not e.name.startswith('.')), key=lambda e: (not e.is_dir(), e.name.lower()))
         except OSError: E = []
-        fits = dict(game=('.iso',), rpcs3=('.appimage',), system=('.pup',), update=('.pkg',)).get(why, ())
+        fits = dict(game=('.iso',), rpcs3=('.appimage',), system=('.pup',), update=('.pkg',), extra=('.pkg', '.rap', '.elf')).get(why, ())
         for e in E[:600]:
             try:
                 if e.is_dir(): add(e.name + '/', Path(e.path))
                 elif e.name.lower().endswith(fits) and fits: add(e.name, Path(e.path), size(e.stat().st_size))
             except OSError: pass
-        T = dict(folder=_('In which folder are your files?'), to=_('Where shall the game go?'), game=_('Choose your copy of the game: an .iso, or the folder that holds PS3_GAME'), rpcs3=_('Choose RPCS3 for Linux (.AppImage)'), system=_('Choose the PS3 system software (PS3UPDAT.PUP)'), update=_('Choose the folder with the update'))[why]
+        T = dict(folder=_('In which folder are your files?'), to=_('Where shall the game go?'), game=_('Choose your copy of the game: an .iso, or the folder that holds PS3_GAME'), rpcs3=_('Choose RPCS3 for Linux (.AppImage)'), system=_('Choose the PS3 system software (PS3UPDAT.PUP)'), update=_('Choose the folder with the update'), extra=_('Choose the folder with all of it'))[why]
         self.show('browse:' + str(at), I, [('main', _('Back'), False, True), ('take', _('Install here') if why == 'to' else _('This folder'), True, why not in ('rpcs3', 'system'))], 'main', f'{T}\n{desk.shown(at)}', 'go0' if self.list else 'take')
     def take(self, p):
         s = self.s; p = Path(p); why = self.why
@@ -204,7 +206,7 @@ class Pages:
         elif i == 'download': self.download()
         elif i == 'play': self.play = self.over = True
         elif i == 'steam': self.to_steam = 2 if self.to_steam == 1 else 1; self.main_page()
-        elif i in ('folder', 'to', 'game', 'rpcs3', 'system'): self.browse(s.folder if i != 'to' else s.to().parent, i)
+        elif i in ('folder', 'to', 'game', 'rpcs3', 'system', 'extra'): self.browse(s.folder if i != 'to' else s.to().parent, i)
         elif i == 'update': self.update_page()
         elif i == 'u:choose': self.browse(s.folder, 'update')
         elif i == 'u:no': s.with_update = False; self.main_page()

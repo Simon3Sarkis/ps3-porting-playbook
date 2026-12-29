@@ -15,6 +15,7 @@
 #include "waits.h"
 #include "sound_watch.h"
 #include <algorithm>
+#include <utility>
 #pragma comment(lib, "synchronization.lib")
 
 namespace tmx { extern bool (*spu_recognise)(Spu&, const u8*, u32); }

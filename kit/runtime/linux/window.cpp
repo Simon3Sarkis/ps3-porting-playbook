@@ -12,11 +12,14 @@
 #include <poll.h>
 #include <sys/eventfd.h>
 #include <vector>
+#include <sys/uio.h>
 #include <xcb/xcb.h>
+#include <xcb/xcbext.h>
 #include "window.h"
 using namespace tmx::host;
 #define TMX_XCB(X) X(xcb_connect) X(xcb_disconnect) X(xcb_connection_has_error) X(xcb_get_setup) X(xcb_setup_roots_iterator) X(xcb_screen_next) X(xcb_generate_id) X(xcb_flush) X(xcb_get_file_descriptor) X(xcb_poll_for_event) X(xcb_create_window) X(xcb_destroy_window) X(xcb_map_window) X(xcb_unmap_window) X(xcb_configure_window) X(xcb_change_window_attributes) X(xcb_change_property) X(xcb_intern_atom) X(xcb_intern_atom_reply) \
-    X(xcb_send_event) X(xcb_query_pointer) X(xcb_query_pointer_reply) X(xcb_translate_coordinates) X(xcb_translate_coordinates_reply) X(xcb_warp_pointer) X(xcb_set_input_focus) X(xcb_grab_pointer) X(xcb_ungrab_pointer) X(xcb_grab_pointer_reply) X(xcb_create_pixmap) X(xcb_free_pixmap) X(xcb_create_cursor) X(xcb_open_font) X(xcb_create_glyph_cursor) X(xcb_close_font) X(xcb_get_keyboard_mapping) X(xcb_get_keyboard_mapping_reply) X(xcb_get_keyboard_mapping_keysyms) X(xcb_get_geometry) X(xcb_get_geometry_reply)
+    X(xcb_send_event) X(xcb_query_pointer) X(xcb_query_pointer_reply) X(xcb_translate_coordinates) X(xcb_translate_coordinates_reply) X(xcb_warp_pointer) X(xcb_set_input_focus) X(xcb_grab_pointer) X(xcb_ungrab_pointer) X(xcb_grab_pointer_reply) X(xcb_create_pixmap) X(xcb_free_pixmap) X(xcb_create_cursor) X(xcb_open_font) X(xcb_create_glyph_cursor) X(xcb_close_font) X(xcb_get_keyboard_mapping) X(xcb_get_keyboard_mapping_reply) X(xcb_get_keyboard_mapping_keysyms) X(xcb_get_geometry) X(xcb_get_geometry_reply) \
+    X(xcb_query_extension) X(xcb_query_extension_reply) X(xcb_send_request) X(xcb_wait_for_reply)
 #define X(n) static decltype(&::n) p_##n;
 TMX_XCB(X)
 #undef X
@@ -28,6 +31,7 @@ std::recursive_mutex all; std::map<DWORD, std::shared_ptr<Queue>> queues; std::m
 xcb_connection_t* x; xcb_screen_t* screen; bool tried; xcb_atom_t a_protocols, a_delete, a_state, a_full, a_name, a_utf8, a_icon, a_motif, a_ping; xcb_cursor_t arrow, nothing; int screen_rate; DWORD events_thread;
 std::atomic<short> down[256]; std::atomic<HWND> front, hold; std::atomic<int> px, py; bool confined;
 std::vector<xcb_keysym_t> symbols; int symbols_first, symbols_per; std::mutex raw_lock; std::deque<RAWINPUT> raws; std::atomic<bool> raw_wanted;
+int xi_code; bool xi_moves;                                          // the mouse's own way (XInput 2): the number of the extension, 0: not there; its moves come and count, not the pointer's places
 Window* win(HWND h) { return (Window*)h; } bool alive(HWND h) { std::lock_guard l(all); return std::find(windows.begin(), windows.end(), win(h)) != windows.end(); }
 std::shared_ptr<Queue> queue(DWORD t) { std::lock_guard l(all); auto& q = queues[t]; if (!q) q = std::make_shared<Queue>(); return q; }
 void ring(Queue& q) { uint64_t one = 1; (void)!write(q.bell, &one, 8); }
@@ -48,6 +52,25 @@ void set_key(int vk, bool on) { auto put = [&](int k) { short was = down[k]; dow
 int modifiers() { int m = 0; auto on = [](int k) { return down[k] & 0x8000; }; if (on(VK_LBUTTON)) m |= MK_LBUTTON; if (on(VK_RBUTTON)) m |= MK_RBUTTON; if (on(VK_SHIFT)) m |= MK_SHIFT; if (on(VK_CONTROL)) m |= MK_CONTROL; if (on(VK_MBUTTON)) m |= MK_MBUTTON; if (on(VK_XBUTTON1)) m |= MK_XBUTTON1; if (on(VK_XBUTTON2)) m |= MK_XBUTTON2; return m; }
 void raw_key(const Key& k, bool up) { if (!raw_wanted) return; RAWINPUT r{}; r.header = { RIM_TYPEKEYBOARD, sizeof r, nullptr, 0 }; int v = k.vk == VK_LSHIFT || k.vk == VK_RSHIFT ? VK_SHIFT : k.vk == VK_LCONTROL || k.vk == VK_RCONTROL ? VK_CONTROL : k.vk == VK_LMENU || k.vk == VK_RMENU ? VK_MENU : k.vk; r.data.keyboard = { k.scan, (USHORT)((up ? RI_KEY_BREAK : 0) | (k.e0 ? RI_KEY_E0 : 0)), 0, (USHORT)v, up ? WM_KEYUP : WM_KEYDOWN, 0 }; std::lock_guard l(raw_lock); if (raws.size() < 1024) raws.push_back(r); }
 void raw_mouse(int dx, int dy, int buttons, int wheel) { if (!raw_wanted || (!dx && !dy && !buttons)) return; RAWINPUT r{}; r.header = { RIM_TYPEMOUSE, sizeof r, nullptr, 0 }; r.data.mouse.lLastX = dx; r.data.mouse.lLastY = dy; r.data.mouse.usButtonFlags = (USHORT)buttons; r.data.mouse.usButtonData = (USHORT)(short)wheel; std::lock_guard l(raw_lock); if (!buttons && !raws.empty() && raws.back().header.dwType == RIM_TYPEMOUSE && !raws.back().data.mouse.usButtonFlags) { raws.back().data.mouse.lLastX += dx; raws.back().data.mouse.lLastY += dy; } else if (raws.size() < 1024) raws.push_back(r); }
+// The way of the mouse itself. The pointer stops at the edge of the screen and its places with it: until 27 December 2026 the view could turn only as far as the screen is wide (a player on a desktop Linux; the Deck was played with a controller).
+// XInput 2 tells every move of the device ("raw motion"), also at the edge, and XWayland does so too. The requests are written by hand: only libxcb itself is loaded, its part for XInput is not on every Linux.
+struct Fraction { int32_t whole; uint32_t part; double value() const { return whole + part / 4294967296.0; } };
+void* xi_ask(uint8_t what, void* body, size_t size, bool answer) {
+    static xcb_extension_t xi{ "XInputExtension", 0 }; xcb_protocol_request_t q{ 2, &xi, what, (uint8_t)!answer }; uint8_t head[4]{}; iovec v[6]{}; v[2] = { head, 4 }; v[3] = { body, size }; const unsigned n = p_xcb_send_request(x, answer ? XCB_REQUEST_CHECKED : 0, v + 2, &q); xcb_generic_error_t* e = nullptr; if (!answer) return nullptr; void* a = p_xcb_wait_for_reply(x, n, &e); free(e); return a;
+}
+void xi_start() {
+    const char* off = getenv("TMX_NO_XI"); if (off && *off == '1') return; auto* r = p_xcb_query_extension_reply(x, p_xcb_query_extension(x, 15, "XInputExtension"), nullptr); const int code = r && r->present ? r->major_opcode : 0; free(r); if (!code) return;
+    uint16_t version[2] = { 2, 2 }; auto* a = (uint8_t*)xi_ask(47, version, 4, true); const bool two = a && *(uint16_t*)(a + 8) == 2 && *(uint16_t*)(a + 10) >= 1; free(a); if (!two) return;      // 2.1: raw motion also while the pointer is held for a window
+    struct { uint32_t window; uint16_t many, pad, device, words; uint32_t mask; } want{ screen->root, 1, 0, 1, 1, 1u << 17 }; xi_ask(46, &want, sizeof want, false); xi_code = code;
+}
+bool xi_places(uint16_t device) {                                      // does it tell places, not ways (a tablet, a finger, a virtual PC)? Asked once for each
+    static std::map<uint16_t, bool> known; if (auto i = known.find(device); i != known.end()) return i->second; uint16_t q[2] = { device, 0 }; bool places = false; auto* a = (uint8_t*)xi_ask(48, q, 4, true); if (!a) return known[device] = true;
+    const uint8_t *p = a + 32, *end = p + *(uint32_t*)(a + 4) * 4ull; for (int n = *(uint16_t*)(a + 8); n > 0 && p + 12 <= end; n--) { const int classes = *(uint16_t*)(p + 6), name = *(uint16_t*)(p + 8); p += 12 + ((name + 3) & ~3); for (int k = 0; k < classes && p + 8 <= end; k++) { const int type = *(uint16_t*)p, words = *(uint16_t*)(p + 2); if (type == 2 && words >= 11 && *(uint16_t*)(p + 6) < 2) places |= p[40] == 1; if (!words) { p = end; break; } p += words * 4; } } free(a); return known[device] = places;
+}
+void xi_move(const xcb_generic_event_t* e) {                           // 0 type, 8 what, 20 which device it was, 22 words of the mask; from 36 on (libxcb puts a word of its own at 32): mask, the values, the values as the device gave them
+    const uint8_t* p = (const uint8_t*)e; if (*(const uint16_t*)(p + 8) != 17) return; const uint16_t device = *(const uint16_t*)(p + 20), words = *(const uint16_t*)(p + 22); const uint32_t* mask = (const uint32_t*)(p + 36); if (!words || !(mask[0] & 3)) return; if (xi_places(device)) { xi_moves = false; return; } xi_moves = true; if (!front) return;
+    int all_values = 0; for (int i = 0; i < words; i++) all_values += __builtin_popcount(mask[i]); const Fraction* own = (const Fraction*)(mask + words) + all_values; static double rest[2]; int way[2] = {}; for (int i = 0, k = 0; i < 2; i++) if (mask[0] >> i & 1) { rest[i] += own[k++].value(); way[i] = (int)rest[i]; rest[i] -= way[i]; } if (static int tell = getenv("TMX_XI_TELL") ? atoi(getenv("TMX_XI_TELL")) : 0; tell-- > 0) { const Fraction* v = (const Fraction*)(mask + words); fprintf(stderr, "XI device %u from %u, mask %X, %d values: %g %g, own %g %g\n", *(const uint16_t*)(p + 10), device, mask[0], all_values, v[0].value(), all_values > 1 ? v[1].value() : 0, own[0].value(), all_values > 1 ? own[1].value() : 0); } raw_mouse(way[0], way[1], 0, 0);
+}
 bool open_display() {
     std::lock_guard l(all); if (tried) return x != nullptr; tried = true; void* m = dlopen("libxcb.so.1", RTLD_NOW | RTLD_LOCAL); if (!m) return false; bool ok = true;
 #define X(n) ok &= (p_##n = (decltype(p_##n))dlsym(m, #n)) != nullptr;
@@ -59,13 +82,17 @@ bool open_display() {
     xcb_font_t f = p_xcb_generate_id(x); p_xcb_open_font(x, f, 6, "cursor"); arrow = p_xcb_generate_id(x); p_xcb_create_glyph_cursor(x, arrow, f, f, 68, 69, 0, 0, 0, 0xFFFF, 0xFFFF, 0xFFFF); p_xcb_close_font(x, f);
     auto* s = p_xcb_get_setup(x); symbols_first = s->min_keycode; if (auto* r = p_xcb_get_keyboard_mapping_reply(x, p_xcb_get_keyboard_mapping(x, s->min_keycode, (uint8_t)(s->max_keycode - s->min_keycode + 1)), nullptr)) { symbols_per = r->keysyms_per_keycode; auto* v = p_xcb_get_keyboard_mapping_keysyms(r); symbols.assign(v, v + r->length); free(r); }
     if (void* d = dlopen("libxcb-randr.so.0", RTLD_NOW | RTLD_LOCAL)) { struct Info { uint8_t type, rotations; uint16_t sequence; uint32_t length, root, stamp, config_stamp; uint16_t sizes, size, rotation, rate; }; struct Cookie { unsigned n; }; auto ask = (Cookie(*)(xcb_connection_t*, xcb_window_t))dlsym(d, "xcb_randr_get_screen_info"); auto reply = (Info*(*)(xcb_connection_t*, Cookie, xcb_generic_error_t**))dlsym(d, "xcb_randr_get_screen_info_reply"); if (ask && reply) if (auto* r = reply(x, ask(x, screen->root), nullptr)) { screen_rate = r->rate; free(r); } }
-    p_xcb_flush(x); return true;
+    xi_start(); p_xcb_flush(x); return true;
 }
 void screen_size(int& w, int& h) { w = 1280; h = 720; if (!open_display()) return; w = screen->width_in_pixels; h = screen->height_in_pixels; if (auto* r = p_xcb_get_geometry_reply(x, p_xcb_get_geometry(x, screen->root), nullptr)) { w = r->width; h = r->height; free(r); } }
 HWND of_id(xcb_window_t id) { std::lock_guard l(all); for (auto* w : windows) if (w->id == id) return (HWND)w; return nullptr; }
 void put(HWND h, UINT m, WPARAM a, LPARAM b) { Window* w = win(h); auto q = queue(w->thread); { std::lock_guard l(q->lock); if (m == WM_MOUSEMOVE && !q->messages.empty() && q->messages.back().message == m && q->messages.back().hwnd == h) { q->messages.back().wParam = a; q->messages.back().lParam = b; return; } q->messages.push_back({ h, m, a, b, GetTickCount(), { px, py } }); } ring(*q); }
 void activate(HWND h, bool on) { if (on == (front == h)) return; front = on ? h : nullptr; if (!on) for (int k = 1; k < 256; k++) down[k] = 0; put(h, WM_ACTIVATE, on ? 1 : 0, 0); put(h, on ? WM_SETFOCUS : WM_KILLFOCUS, 0, 0); }
-void moved(HWND h, int rx, int ry, int ex, int ey) { static bool known; if (known) raw_mouse(rx - px, ry - py, 0, 0); known = true; px = rx; py = ry; put(h, WM_SETCURSOR, (WPARAM)h, MAKELPARAM(HTCLIENT, WM_MOUSEMOVE)); put(h, WM_MOUSEMOVE, (WPARAM)modifiers(), MAKELPARAM(ex, ey)); }
+void moved(HWND h, int rx, int ry, int ex, int ey) {
+    static bool known, sent, fresh, places; static int cx, cy, wx, wy; if (fresh && std::max(std::abs(rx - cx), std::abs(ry - cy)) > 100 + std::abs(rx - wx) * 4 + std::abs(ry - wy) * 4) { places = true; px = wx; py = wy; } fresh = false; const bool back = sent && std::abs(rx - cx) < 4 && std::abs(ry - cy) < 4; if (back) { sent = false; fresh = true; } if (known && !xi_moves && !back) raw_mouse(rx - px, ry - py, 0, 0); known = true; px = rx; py = ry;
+    if (confined && !xi_moves && !sent && !places) if (Window* w = win(h); rx <= w->at.left + 1 || ry <= w->at.top + 1 || rx >= w->at.right - 2 || ry >= w->at.bottom - 2) { cx = (w->at.left + w->at.right) / 2; cy = (w->at.top + w->at.bottom) / 2; sent = true; wx = rx; wy = ry; p_xcb_warp_pointer(x, XCB_NONE, screen->root, 0, 0, 0, 0, (int16_t)cx, (int16_t)cy); p_xcb_flush(x); }      // no ways of the mouse, only places: at the edge the pointer goes back to the middle, and that is no move. If the very next place is where it was before, the device tells places (a virtual PC, a tablet): it is never sent back again
+    put(h, WM_SETCURSOR, (WPARAM)h, MAKELPARAM(HTCLIENT, WM_MOUSEMOVE)); put(h, WM_MOUSEMOVE, (WPARAM)modifiers(), MAKELPARAM(ex, ey));
+}
 void events() {                                                       // on the thread of the window: everything X has sent
     static xcb_generic_event_t* ahead; auto next = [] { auto* e = ahead ? ahead : p_xcb_poll_for_event(x); ahead = nullptr; return e; };
     while (auto* e = next()) {
@@ -84,6 +111,7 @@ void events() {                                                       // on the 
             RECT was; { std::lock_guard l(all); was = w->at; w->at = { left, top, left + k->width, top + k->height }; } if (was.right - was.left != k->width || was.bottom - was.top != k->height) put(h, WM_SIZE, SIZE_RESTORED, MAKELPARAM(k->width, k->height)); break; }
         case XCB_EXPOSE: { HWND h = of_id(((xcb_expose_event_t*)e)->window); if (h) win(h)->dirty = true; break; }
         case XCB_MAPPING_NOTIFY: break;
+        case 35: if (xi_code && ((const uint8_t*)e)[1] == xi_code) xi_move(e); break;
         case XCB_CLIENT_MESSAGE: { auto* k = (xcb_client_message_event_t*)e; HWND h = of_id(k->window); if (!h || k->type != a_protocols) break; if (k->data.data32[0] == a_delete) put(h, WM_CLOSE, 0, 0); else if (k->data.data32[0] == a_ping) { auto r = *k; r.window = screen->root; p_xcb_send_event(x, 0, screen->root, XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY | XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT, (const char*)&r); p_xcb_flush(x); } break; }
         }
         free(e);
@@ -195,7 +223,7 @@ int tmx_graphics_memory() {                                           // MB of t
 int ShowCursor(BOOL) { return 0; }
 BOOL GetCursorPos(LPPOINT p) { p->x = px; p->y = py; return TRUE; }
 BOOL SetCursorPos(int a, int b) { if (!x) return FALSE; p_xcb_warp_pointer(x, XCB_NONE, screen->root, 0, 0, 0, 0, (int16_t)a, (int16_t)b); p_xcb_flush(x); return TRUE; }
-BOOL ClipCursor(LPCRECT r) { if (!x) return FALSE; if (!r) { if (confined) { p_xcb_ungrab_pointer(x, XCB_CURRENT_TIME); p_xcb_flush(x); } confined = false; return TRUE; } HWND f = front; if (!f || confined) return TRUE; auto* a = p_xcb_grab_pointer_reply(x, p_xcb_grab_pointer(x, 1, win(f)->id, XCB_EVENT_MASK_BUTTON_PRESS | XCB_EVENT_MASK_BUTTON_RELEASE | XCB_EVENT_MASK_POINTER_MOTION, XCB_GRAB_MODE_ASYNC, XCB_GRAB_MODE_ASYNC, win(f)->id, XCB_NONE, XCB_CURRENT_TIME), nullptr); confined = a && a->status == XCB_GRAB_STATUS_SUCCESS; free(a); return confined; }
+BOOL ClipCursor(LPCRECT r) { if (!x) return FALSE; if (!r) { if (confined) { p_xcb_ungrab_pointer(x, XCB_CURRENT_TIME); p_xcb_flush(x); } confined = false; return TRUE; } HWND f = front; if (!f || confined) return TRUE; auto* a = p_xcb_grab_pointer_reply(x, p_xcb_grab_pointer(x, 0, win(f)->id, XCB_EVENT_MASK_BUTTON_PRESS | XCB_EVENT_MASK_BUTTON_RELEASE | XCB_EVENT_MASK_POINTER_MOTION, XCB_GRAB_MODE_ASYNC, XCB_GRAB_MODE_ASYNC, win(f)->id, XCB_NONE, XCB_CURRENT_TIME), nullptr); confined = a && a->status == XCB_GRAB_STATUS_SUCCESS; free(a); return confined; }
 HWND SetCapture(HWND h) { return hold.exchange(h); }                  // X itself keeps the pointer for a window while a button is held
 BOOL ReleaseCapture() { HWND h = hold.exchange(nullptr); if (h && alive(h)) SendMessageW(h, WM_CAPTURECHANGED, 0, 0); return TRUE; }
 HWND GetCapture() { return hold; }

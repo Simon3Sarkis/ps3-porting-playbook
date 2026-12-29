@@ -62,6 +62,7 @@ const char* target_name(Target t) { return t < TARGETS ? kTargets[t].name : ""; 
 const char* target_title(Target t) { return t >= TARGETS ? "" : own && t < (int)INPUTS && own[t].title ? own[t].title : kTargets[t].title; }
 std::vector<int> keys_of(Target t, bool pad) { config_init(); Lock l; return t < TARGETS ? pad ? config.pad[t] : config.key[t] : std::vector<int>{}; }
 void own_keys(const OwnKey* keys, bool photo) { config_init(); Lock l; own = keys; own_photo = photo; for (int t = 0; t < TARGETS; t++) config.key[t] = standard_keys(t); config_version++; }
+const std::vector<int>& pad_keys(int t, bool menu) { static const auto standard = [] { std::array<std::vector<int>, INPUTS> a; for (int i = 0; i < (int)INPUTS; i++) a[(size_t)i] = standard_pad(i); return a; }(); return menu && config.menu_fixed && t < (int)INPUTS ? standard[(size_t)t] : config.pad[t]; }
 void config_init() { static bool done = [] { for (int t = 0; t < TARGETS; t++) { config.key[t] = standard_keys(t); config.pad[t] = standard_pad(t); } return true; }(); (void)done; }
 
 // ---- options that are a choice or a number
@@ -75,6 +76,7 @@ static std::vector<Row>& rows() {
         { "keyboard_shares", "Controllers", "Keyboard shares its player with a controller", "Off: the keyboard is a player of its own in split screen, and controllers take the other places.", "on", SWITCH(keyboard_shares) },
         { "background", "Controllers", "Controllers work in the background", "On: the game also listens to controllers while another window is in front.", "off", SWITCH(background) },
         { "nintendo_labels", "Controllers", "Nintendo buttons by letter", "Off: a button does what lies in the same place on a PlayStation controller. On: A confirms and B goes back.", "off", SWITCH(nintendo_labels) },
+        { "menu_buttons", "Controllers", "Menus keep the standard buttons", "On: a button that you have changed for the game still does in menus what it always did.", "on", SWITCH(menu_fixed) },
         { "swap_sticks", "Controllers", "Swap sticks", "The left stick does what the right one does, and the other way round.", "off", SWITCH(swap_sticks) },
         { "stick_response", "Controllers", "Stick response", "The game ignores the first 29 % of each stick, for old controllers. Direct takes that away and steers finer.", "original", { "original", "direct" }, 0, 0, CHOICE(direct_sticks, 0) },
         { "dead_zone", "Controllers", "Stick dead zone", "Percent of the way that counts as the middle, on top of the game's own. Raise it if a stick drifts.", "0", {}, 0, 50, CHOICE(dead_zone, 0) },
@@ -88,6 +90,7 @@ static std::vector<Row>& rows() {
         { "trigger_motors", "Vibration and light", "Trigger vibration", "Xbox One and newer: the motors in the triggers shake along with the others.", "off", SWITCH(trigger_motors) },
         { "light", "Vibration and light", "Light bar", "Colour of the light on DualShock 4 and DualSense: by player, off, or one colour.", "player", { "player", "off", "red", "green", "blue", "yellow", "orange", "purple", "white" }, 0, 0, CHOICE(light, -1) },
         { "mouse_speed", "Mouse", "Mouse speed", "Percent, for aiming, flying and looking around.", "100", {}, 1, 1000, [] { return (int)std::lround(config.mouse_speed * 10); }, [](int v) { config.mouse_speed = (float)v / 10; }, 10 },
+        { "zoom_speed", "Mouse", "Zoom sensitivity", "Percent, while the view is zoomed. 100: the picture goes as far under the hand as without a zoom. For games that say how far they see (mouse_zoomed).", "100", {}, 1, 1000, [] { return (int)std::lround(config.mouse_zoom * 10); }, [](int v) { config.mouse_zoom = (float)v / 10; }, 10 },
         { "mouse_car", "Mouse", "Mouse in a car", "Look: moves the camera and springs back. Steer: turns the wheels.", "look", { "off", "look", "steer" }, 0, 0, CHOICE(mouse_car, 0) },
         { "mouse_menu", "Mouse", "Mouse moves in menus", "On: a swipe of the mouse is one step, a click chooses, the right button goes back.", "on", SWITCH(mouse_menu) },
         { "invert_y", "Mouse", "Mouse up and down reversed", "For flying and aiming with the mouse.", "off", SWITCH(invert_y) },

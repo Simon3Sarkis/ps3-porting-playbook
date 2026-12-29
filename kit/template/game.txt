@@ -43,8 +43,21 @@ version = 01.00                                  ; the console's system software
 ; package = 01.01 1 0123456789abcdef0123456789abcdef01234567
 ; from_maker = 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef http://b0.ww.np.dl.playstation.net/tppkg/np/ABCD00000/NAME.pkg      ; optional, one for each package: "Get what is missing" brings the update too (docs/INTERFACE.md)
 
+; [extra]                                        ; what the player may bring besides, all of it or nothing: another version of a program, and packages of the console's shop that need it
+; title = Map packs
+; about = one line for the setup: what belongs to it
+; program = main                                 ; whose place it takes
+; sha1 = 1123456789abcdef0123456789abcdef01234567
+; bytes = 2                                      ; another length than the disc's: that tells the two apart
+; hooks = hooks_extra.txt
+; patches = patches_extra.txt
+; natives = natives_extra.txt                    ; in the place of those below [spu]
+; repairs = repairs_extra.txt
+; package = EP0000-ABCD00000_00-0000000000000000 Map pack 1
+
 [disc]
 longest_name = 100                               ; letters of the longest path on the disc
+; names = lists/disc_names.txt            ; "BYTES PATH" for every file of the disc: for images and copies in which a program has cut or changed the names
 ; sample = 1 PS3_GAME/USRDIR/EBOOT.BIN           ; length and path of files that every good copy has
 
 ; [pictures]

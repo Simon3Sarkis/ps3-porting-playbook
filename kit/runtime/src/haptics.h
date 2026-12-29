@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include "felt.h"
 namespace tmx::input {
 struct Happens {                                                       // of one player, now. Everything 0 to 1
     float engine = 0, load = 0;                                        // how fast it turns (0: off), how hard it works
@@ -24,7 +25,8 @@ public:
         if (h.shots != was_.shots) kick(shot_, .34f, .25f, 150, .022f); if (h.heavy != was_.heavy) kick(shot_, .8f, 0, 78, .11f); if (h.blows != was_.blows && h.blow > 0) kick(hit_, .35f + .65f * std::min(h.blow, 1.f), h.side, 48 + 30 * (1 - std::min(h.blow, 1.f)), .09f + .13f * std::min(h.blow, 1.f));
         was_ = h;
     }
-    void quiet() { now_ = {}; was_ = {}; fresh_ = true; large_ = small_ = 0; shot_ = hit_ = {}; }
+    Felt felt;                                                         // and the game's own sounds
+    void quiet() { felt.quiet(); now_ = {}; was_ = {}; fresh_ = true; large_ = small_ = 0; shot_ = hit_ = {}; }
     // Adds nothing up: writes n pairs left, right, each within -1..1, at `rate` a second
     void write(float* out, int n, float rate, Haptics how, float strength) {
         const bool full = how == Haptics::FULL; const float slow = 1 - std::exp(-1 / (rate * .03f)), dt = 1 / rate;
@@ -34,16 +36,18 @@ public:
             if (engine_ > .001f) { const float f = 27 + 58 * engine_, uneven = 1 + .18f * std::sin(6.2832f * d_); d_ = turn(d_ + f * .5f * dt); v += (.05f + .13f * load_) * std::min(engine_ * 8, 1.f) * uneven * (tone(c_, f, dt) + .35f * std::sin(6.2832f * 2 * c_)); }
             if (boost_ > .001f) v += boost_ * .26f * tone(e_, 88 + 14 * noise(), dt); float l = v, r = v;
             if (road_ > .001f) { grit_ += .06f * (noise() - grit_); grit2_ += .06f * (noise() - grit2_); l += road_ * road_ * .9f * grit_; r += road_ * road_ * .9f * grit2_; }
-            blow(shot_, dt, l, r); blow(hit_, dt, l, r); out[2 * i] = soft(l * strength); out[2 * i + 1] = soft(r * strength);
+            blow(shot_, dt, l, r); blow(hit_, dt, l, r); out[2 * i] = l * strength; out[2 * i + 1] = r * strength;
         }
+        if (full) felt.news(), felt.write(out, n, rate, strength); for (int i = 0; i < 2 * n; i++) out[i] = soft(out[i]);
     }
     // The same for a controller that takes tones instead of a signal: for each hand a low and a high one, strength 0..1 and hertz
     struct Tones { float low, low_hz, high, high_hz; };
     void tones(Tones t[2], float dt, Haptics how, float strength) {
-        const bool full = how == Haptics::FULL; const float big = large_ / 255.f; for (int s = 0; s < 2; s++) {
+        const bool full = how == Haptics::FULL; const float big = large_ / 255.f; Felt::Now f; if (full) felt.news(), f = felt.now(dt); for (int s = 0; s < 2; s++) {
             auto part = [&](const Kick& k) { const float way = s ? 1 + k.side : 1 - k.side; return k.t < 5 ? k.force * std::exp(-k.t / k.fall) * std::min(way, 1.f) : 0.f; }; const float shot = part(shot_), hit = part(hit_); const float motor = full && now_.engine > 0 ? .06f + .14f * now_.load : 0, turbo = full ? now_.boost * .3f : 0;
             t[s].low = big * .62f; t[s].low_hz = 60; if (motor > t[s].low) t[s] = { motor, 41 + 58 * now_.engine, 0, 0 }; if (hit > t[s].low) t[s].low = hit, t[s].low_hz = hit_.hz; if (shot > t[s].low && shot_.hz < 100) t[s].low = shot, t[s].low_hz = shot_.hz;
             t[s].high = small_ ? .34f : 0; t[s].high_hz = 172; if (turbo > t[s].high) t[s].high = turbo, t[s].high_hz = 110; if (shot > t[s].high && shot_.hz >= 100) t[s].high = shot, t[s].high_hz = shot_.hz; if (full && now_.road * now_.road * .2f > t[s].high) t[s].high = now_.road * now_.road * .2f, t[s].high_hz = 130 + 60 * noise();
+            if (f.deep[s] > t[s].low) t[s].low = f.deep[s], t[s].low_hz = 62; if (f.crisp[s] > t[s].high) t[s].high = f.crisp[s], t[s].high_hz = 160;
             t[s].low = std::clamp(t[s].low * strength, 0.f, 1.f); t[s].high = std::clamp(t[s].high * strength, 0.f, 1.f); }
         shot_.t += dt; hit_.t += dt;
     }

@@ -150,6 +150,17 @@ REQUEST(sceNpTusGetDataAsync, storage) REQUEST(sceNpTusGetDataVUserAsync, storag
 static bool commerce_on;
 LIB(sceNpCommerce2Init) { NpLock l; if (commerce_on) return COMMERCE_ALREADY_INITIALIZED; if (!np_on) return NP_NOT_INITIALIZED; commerce_on = true; return OK; }
 LIB(sceNpCommerce2Term) { NpLock l; commerce_on = false; return OK; }
+// The shop as the games of 2007 ask for it: a session needs an account that is signed in, so there is never one, and what asks about a session finds none
+LIB(sceNpCommerceCreateCtx) { return NP_OFFLINE; }
+#define OLD_COMMERCE(name) LIB(name) { return COMMERCE_NOT_INITIALIZED; }
+OLD_COMMERCE(sceNpCommerceDestroyCtx) OLD_COMMERCE(sceNpCommerceInitProductCategory) OLD_COMMERCE(sceNpCommerceDestroyProductCategory) OLD_COMMERCE(sceNpCommerceGetProductCategoryStart) OLD_COMMERCE(sceNpCommerceGetProductCategoryFinish)
+OLD_COMMERCE(sceNpCommerceGetProductCategoryResult) OLD_COMMERCE(sceNpCommerceGetNumOfChildProductSku) OLD_COMMERCE(sceNpCommerceGetChildProductSkuInfo) OLD_COMMERCE(sceNpCommerceGetCurrencyInfo) OLD_COMMERCE(sceNpCommerceGetCurrencyCode)
+OLD_COMMERCE(sceNpCommerceGetCurrencyDecimals) OLD_COMMERCE(sceNpCommerceDoCheckoutStartAsync) OLD_COMMERCE(sceNpCommerceDoCheckoutFinishAsync)
+LIB(sceNpManagerGetOnlineId) { return A(0) ? NP_OFFLINE : NP_INVALID_ARGUMENT; }
+LIB(sceNpManagerGetOnlineName) { return A(0) ? NP_OFFLINE : NP_INVALID_ARGUMENT; }
+LIB(sceNpFriendlist) { return NP_OFFLINE; }                            // the list of friends is an account's
+LIB(sceNpBasicAddPlayersHistory) { NpLock l; return basic_on ? (u64)OK : BASIC_NOT_REGISTERED; }      // whom one has met: nobody reads it here
+LIB(sys_prx_unregister_library) { return OK; }
 #define COMMERCE(name, bad_argument, answer) LIB(name) { NpLock l; if (!commerce_on) return COMMERCE_NOT_INITIALIZED; if (bad_argument) return COMMERCE_INVALID_ARGUMENT; return answer; }
 COMMERCE(sceNpCommerce2CreateCtx, !A(1) || !A(4), A(0) > 2 ? COMMERCE_UNSUPPORTED_VERSION : NP_OFFLINE)   // (version, player, callback, argument, context*)
 COMMERCE(sceNpCommerce2DestroyCtx, false, COMMERCE_CTX_NOT_FOUND)
@@ -188,7 +199,7 @@ LIB(sceNpUtilBandwidthTestAbort) { NpLock l; return bandwidth_on ? (u64)OK : NP_
 LIB(sceNpEulaCheckEulaStatus) { return !A(0) || !A(3) ? EULA_INVALID_ARGUMENT : NP_OFFLINE; }   // (communication id, version, options, callback, argument): an account's agreements are on the server
 
 // ---- protected files. The licence is written in the open part of the file: free ones (the update's drmcheck.edat is one) need nothing else, bought ones need a licence file of
-// the account that bought them. The port has no such files, so bought content is not available. Whether the caller's key fits is not checked: that takes a secret of the console.
+// the account that bought them (NAME.rap, which the player brings). The port has no such files: without the player's own, bought content is not available. Whether the caller's key fits is not checked: that takes a secret of the console.
 struct HostFile { FILE* f; ~HostFile() { if (f) fclose(f); } bool read(u64 at, void* to, size_t n) { return !_fseeki64(f, (s64)at, SEEK_SET) && fread(to, 1, n, f) == n; } };
 static bool find_licence(HostFile& f, u8* npd) {                      // the "NPD" block: at the start of data files, among the control blocks of programs
     if (!f.read(0, npd, 0x80)) return false; if (!memcmp(npd, "NPD", 4)) return true; if (memcmp(npd, "SCE", 4)) return false;
@@ -199,7 +210,10 @@ static u64 drm_available(u32 path) {
     HostFile f{ _wfopen(w.c_str(), L"rb") }; if (!f.f) return EACCES_; u8 npd[0x80]; if (!find_licence(f, npd)) { log("licence of %s: not a protected file", name.c_str()); return DRM_FORMAT; }
     u32 version = (u32)ld32(npd + 4), licence = (u32)ld32(npd + 8); if (version > 4) return DRM_UNKNOWN_VERSION; if (licence < 1 || licence > 3) return DRM_FORMAT;   // 1 = asks the server, 2 = bought once, 3 = free
     if (ld64(npd + 0x70) || ld64(npd + 0x78)) stop("%s: its licence is limited in time, which is not written yet", name.c_str());
-    log("licence of %s: %s", name.c_str(), licence == 3 ? "free" : "has to be bought, there is none here"); return licence == 3 ? (u64)OK : DRM_LICENSE_NOT_FOUND;
+    bool ours = false; if (licence != 3) {                                // bought: the player brings the licence file of the console beside what they bought. It is only looked for, not read: nothing here is decrypted with it
+        std::string id((const char*)npd + 0x10, strnlen((const char*)npd + 0x10, 0x30)); if (!id.empty() && id.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-") == id.npos) { std::wstring l; if (!host_path("/dev_hdd0/home/00000001/exdata/" + id + ".rap", false, l)) { const DWORD k = GetFileAttributesW(l.c_str()); ours = k != INVALID_FILE_ATTRIBUTES && !(k & FILE_ATTRIBUTE_DIRECTORY); } }
+    }
+    log("licence of %s: %s", name.c_str(), licence == 3 ? "free" : ours ? "bought, the player's licence file is there" : "has to be bought, there is none here"); return licence == 3 || ours ? (u64)OK : DRM_LICENSE_NOT_FOUND;
 }
 LIB(sceNpDrmIsAvailable) { return drm_available(A(1)); }              // (key*, path); the second one returns sooner on the console
 LIB(sceNpDrmIsAvailable2) { return drm_available(A(1)); }

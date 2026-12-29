@@ -105,7 +105,7 @@ u32 event_queue_by_key(u64 key);
 
 // ---- files
 struct Paths { std::string disc = "game/disc", update = "game/update", user = "user"; };  // nothing is ever written to the first two
-extern Paths paths;
+extern Paths paths; std::vector<std::string> shader_folders();        // where the player's copy lies, for the search for shaders: the disc, the update, and what the player has brought besides ([extra] in game.txt)
 u64 host_path(const std::string& guest, bool to_write, std::wstring& out);
 
 // ---- services

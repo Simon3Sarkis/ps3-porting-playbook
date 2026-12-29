@@ -5,7 +5,9 @@
 #include "nvsdk_ngx_helpers_vk.h"
 #include "dlss_connect.h"
 // ---- what a C runtime keeps in each library by itself. From the published layout of Windows programs
-static const DlssLent* lent; extern "C" { void* dlss_lent[64]; int _fltused = 0x9875; DlssU64 __security_cookie; void* __guard_check_icall_fptr; int _tls_index; }
+static const DlssLent* lent;
+#ifdef _WIN32
+extern "C" { void* dlss_lent[64]; int _fltused = 0x9875; DlssU64 __security_cookie; void* __guard_check_icall_fptr; int _tls_index; }
 #define JUMP(n) __asm__(".globl " #n "\n" #n ":\n jmp qword ptr [rip + dlss_lent + 8*" DLSS_STR(__COUNTER__) "]\n");
 #define DLSS_STR(x) DLSS_STR2(x)
 #define DLSS_STR2(x) #x
@@ -34,6 +36,9 @@ int dlss_start(void*, unsigned, void*) { return 1; }                   // nothin
 #pragma comment(linker, "/merge:.CRT=.rdata")
 namespace std { [[noreturn]] void _Xbad_alloc() { lent->stop("no memory"); for (;;) Sleep(1000); } [[noreturn]] void _Xlength_error(const char* t) { lent->stop(t); for (;;) Sleep(1000); } }
 extern "C" void* malloc(size_t); extern "C" void free(void*); void* operator new(size_t n) { void* p = malloc(n ? n : 1); if (!p) std::_Xbad_alloc(); return p; } void operator delete(void* p) noexcept { free(p); } void operator delete(void* p, size_t) noexcept { free(p); }
+#else
+extern "C" { __attribute__((visibility("hidden"))) void* __dso_handle = &__dso_handle; void* malloc(size_t); void free(void*); }      // the rest comes from the system: nothing to lend
+#endif
 // ---- DLSS
 static const char* const kProject = "6a4d1c52-9f0e-4b57-8c3a-2f1b7e90d6a5";      // a name for this program, made by chance as NVIDIA's guide asks (5.2.1, custom engine)
 static wchar_t folder[600], writes[600]; static const wchar_t* path[1] = { folder }; static NVSDK_NGX_FeatureCommonInfo common; static NVSDK_NGX_Parameter* abilities; static bool on, talks;
@@ -63,9 +68,17 @@ static unsigned work(void* it, const DlssWork* w) {
     const NVSDK_NGX_Result r = NGX_VULKAN_EVALUATE_DLSS_EXT((VkCommandBuffer)w->commands, c.it, c.values, &p); return NVSDK_NGX_FAILED(r) ? (unsigned)r : 0;
 }
 static void end(void* it) { Context* c = (Context*)it; NVSDK_NGX_VULKAN_ReleaseFeature(c->it); NVSDK_NGX_VULKAN_DestroyParameters(c->values); free(c); }
-static void stop(void* device) { if (abilities) NVSDK_NGX_VULKAN_DestroyParameters(abilities); abilities = nullptr; if (on) NVSDK_NGX_VULKAN_Shutdown1((VkDevice)device); on = false; while (ends > 0) at_end[--ends](); }
+static void stop(void* device) { if (abilities) NVSDK_NGX_VULKAN_DestroyParameters(abilities); abilities = nullptr; if (on) NVSDK_NGX_VULKAN_Shutdown1((VkDevice)device); on = false;
+#ifdef _WIN32
+    while (ends > 0) at_end[--ends]();
+#endif
+}
+#ifdef _WIN32
 extern "C" __declspec(dllexport) const DlssPart* dlss_connect(const DlssLent* l) {
     static const DlssPart part = { sizeof(DlssPart), DLSS_CONNECT, extensions, start, make, work, end, stop }; static bool begun; if (!l || l->size != sizeof(DlssLent)) return nullptr; if (begun) return &part; begun = true;
 #define ONE(n) +1
     for (int i = 0; i < 0 DLSS_LENT(ONE); i++) dlss_lent[i] = l->functions[i]; lent = l; __security_cookie = l->cookie; __guard_check_icall_fptr = (void*)no_check; InitializeCriticalSection(lock); for (Fn volatile* f = &dlss_first; f < &dlss_last; f++) if (*f) (*f)(); return &part;
 }
+#else
+extern "C" __attribute__((visibility("default"))) const DlssPart* dlss_connect(const DlssLent* l) { static const DlssPart part = { sizeof(DlssPart), DLSS_CONNECT, extensions, start, make, work, end, stop }; if (!l || l->size != sizeof(DlssLent)) return nullptr; lent = l; return &part; }
+#endif

@@ -15,9 +15,14 @@ struct Panel {
     int corner = 0;                                                   // 0 below on the left, 1 below on the right, 2 on the right in the middle, 3 on the left in the middle
     float wide = 0.604f, field = 0;                                   // wide: as a part of the window's height. field: height of an empty black rectangle between title and lines as a part of the panel's width, 0: none
     bool hidden = false;                                              // only the marks
+    bool more = false;                                                // the caller has more lines below these: a sign for it on a whole page
+    bool screen = false;                                              // not a small window: a whole page of the game's own menu, with its pictures and letters. Only for a look that brings it (LOOK_SCREEN) and when panel_look() has them; else the small window
     // over the whole picture. area: where the picture lies in the window, as parts of it; shape: width / height of the part that counts, what is outside of it is darkened (0: all of it); at: a point of the picture, below 0 there is none
     struct Marks { float area[4] = { 0, 0, 1, 1 }, shape = 0, at[2] = { -1, -1 }, flash = 0; bool thirds = false; std::string note; } marks;
 };
+struct PanelImage { int width = 0, height = 0; std::vector<unsigned> px; };      // blue in the lowest byte, multiplied by alpha
+void panel_look(std::vector<PanelImage> images, std::string letters);    // the pictures of the game's menu, in the order of its look, and its letters (a TrueType file), out of the player's copy: once, any thread
+bool panel_has_screen();                                              // Panel::screen will be a whole page
 void panel(const Panel*);                                             // any thread, seen from the next picture on; nullptr: gone
 bool panel_field(RECT& pixels);                                       // where the empty rectangle lies in the window; false: there is none
 enum PanelPart : int { PANEL_NOTHING = -1, PANEL_TAB = 100, PANEL_BUTTON = 200, PANEL_ITSELF = 300 };

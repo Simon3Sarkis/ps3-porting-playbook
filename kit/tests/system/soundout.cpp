@@ -1,4 +1,5 @@
 // The choice of the sound output and night mode through the whole way from the game's blocks to the device. The devices are made up here (sound_devices_made_up): Windows' own are never opened, nothing is heard. What they are given is judged by numbers.
+#include "game.h"
 #include "sound.h"
 #include "sound_device.h"
 #include "test.h"
@@ -57,6 +58,8 @@ void soundout(Ppu& c) {
     // no device at all, then one appears
     there(2, false); usual = -1; there(0, false); there(1, false); CHECK(until([] { return !all[0]->playing && !all[1]->playing && !all[2]->playing; })); usual = 0; there(0, true); listener->OnDefaultDeviceChanged(eRender, eConsole, all[0]->id.c_str()); CHECK(until([] { return all[0]->playing == 1; }));
     sound_device_set("auto"); CHECK(until([] { return all[0]->playing == 1; }));
+    // a PC that claims eight speakers: a game with surround_is_chosen mixes for two until the player says otherwise (counted once in a process: only alone, as the planted mistakes run, is this the first question)
+    there(2, true); usual = 2; surround_is_chosen = true; CHECK(sound_channels() == 2); surround_is_chosen = false; usual = 0;
     // night mode on the way out: what is quiet gets louder, off it is as it was; quiet (a menu, a pause) goes to nothing and comes back
     level = 0.1f; float plain = loudness(settle(0), 2, 0); CHECK(near_(plain, 0.01207f)); sound_night(true); Sleep(1500); float night = loudness(settle(0), 2, 0); CHECK(night > plain * 1.9f && night < plain * 3); sound_night(false); CHECK(near_(loudness(settle(0), 2, 0), plain)); sound_quiet = true; CHECK(loudness(settle(0), 2, 0) == 0); sound_quiet = false; CHECK(near_(loudness(settle(0), 2, 0), plain));
     printf("  sound output: another device after %.0f ms; night mode lifts %.4f to %.4f\n", took, plain, night); over = true; game.join(); sound_set(false); CHECK(!L(cellAudioQuit));

@@ -4,6 +4,7 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include <utility>
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -25,7 +26,7 @@ std::atomic<int> line_motors{ 0 };
 void line_record() {
     static bool began; const char* n = getenv("TMX_HAPTICS_TELL"); if (!n || std::exchange(began, true)) return; const std::string name = n;
     std::thread([name] {
-        FILE* tell = fopen((name + ".txt").c_str(), "w"); FILE* wav = fopen((name + ".wav").c_str(), "wb"); if (!tell || !wav) return; Feeling f; const double t0 = now(); uint32_t frames = 0; std::vector<float> two; std::vector<int16_t> out;
+        FILE* tell = fopen((name + ".txt").c_str(), "w"); FILE* wav = fopen((name + ".wav").c_str(), "wb"); if (!tell || !wav) return; Feeling f; say("haptics: the recording begins"); const double t0 = now(); uint32_t frames = 0; std::vector<float> two; std::vector<int16_t> out;
         auto head = [&] { const uint32_t d = frames * 4, h[11] = { 0x46464952, d + 36, 0x45564157, 0x20746D66, 16, 2 << 16 | 1, 8000, 32000, 16 << 16 | 4, 0x61746164, d }; fseek(wav, 0, SEEK_SET); fwrite(h, 4, 11, wav); fseek(wav, 0, SEEK_END); fflush(wav); fflush(tell); }; head();
         for (int i = 0;; i++) { std::this_thread::sleep_for(std::chrono::milliseconds(8)); const double t = now() - t0; Happens h; if (host.happens) host.happens(0, h); const int m = line_motors; f.motors(m >> 8 ? 1 : 0, (uint8_t)m); f.happens(h); const int c = std::clamp((int)(t * 8000) - (int)frames, 0, 8000); two.resize(2 * c); out.resize(2 * c); f.write(two.data(), c, 8000, Haptics::FULL, 1);
             for (int k = 0; k < 2 * c; k++) out[k] = (int16_t)(two[k] * 32767); fwrite(out.data(), 4, c, wav); frames += c; if (i % 4 == 0) fprintf(tell, "%.3f %.3f %.3f %.3f %.3f %u %u %u %.2f %.2f %d %.1f\n", t, h.engine, h.load, h.road, h.boost, h.shots, h.heavy, h.blows, h.blow, h.side, m, h.left_fires); if (i % 100 == 99) head(); }

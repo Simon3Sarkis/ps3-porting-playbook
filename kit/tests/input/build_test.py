@@ -10,8 +10,8 @@ if known: os.environ.setdefault('TMX_MAPPINGS', str(known[0]))
 os.environ.update({k: '0' for k in ('SDL_JOYSTICK_HIDAPI', 'SDL_XINPUT_ENABLED', 'SDL_JOYSTICK_RAWINPUT', 'SDL_JOYSTICK_DIRECTINPUT', 'SDL_JOYSTICK_WGI', 'SDL_JOYSTICK_GAMEINPUT')})      # a real controller that is plugged in would take a place
 CL = where.CLANG_CL
 FLAGS = '-nologo -std:c++20 -O2 -Z7 -EHsc -W4 -arch:AVX2 -clang:-ffp-contract=off -clang:-frounding-math -D_CRT_SECURE_NO_WARNINGS -Wno-unused-function -Wno-missing-field-initializers -Wno-unused-label'.split(); LIBS = 'user32 gdi32 shell32 winmm imm32 setupapi version ole32 oleaut32 advapi32 cfgmgr32'.split()
-PARTS = {'input': ['input', 'input_options', 'input_devices', 'input_haptics'], 'buttons': ['input', 'input_options', 'input_devices', 'input_haptics', 'button_pictures', 'game_file']}; what = sys.argv[1]
-def cc(src, obj, first=None): r = subprocess.run([str(CL), *FLAGS, *([f'-I{first}'] if first else []), *SRC.includes, f'-I{SDL / "include"}', f'-I{K / "runtime/include"}', '-c', str(src), f'-Fo{obj}'], capture_output=True, text=True); return r.returncode, r.stdout + r.stderr
+PARTS = {'input': ['input', 'input_options', 'input_devices', 'input_haptics', 'felt'], 'felt': ['input', 'input_options', 'input_devices', 'input_haptics', 'felt'], 'buttons': ['input', 'input_options', 'input_devices', 'input_haptics', 'felt', 'button_pictures', 'game_file']}; what = sys.argv[1]
+def cc(src, obj, first=None): r = subprocess.run([str(CL), *FLAGS, *([f'-I{first}'] if first else []), *SRC.includes, f'-I{SDL / "include"}', f'-I{K / "runtime/include"}', f'-I{K / "third_party"}', '-c', str(src), f'-Fo{obj}'], capture_output=True, text=True); return r.returncode, r.stdout + r.stderr
 def link(objs, exe): r = subprocess.run([str(CL), '-nologo', *map(str, objs), str(SDL / 'SDL3-static.lib'), f'-Fe{exe}', '-link', *[x + '.lib' for x in LIBS]], capture_output=True, text=True); return r.returncode, r.stdout + r.stderr
 def build():
     jobs = [(SRC / f'{p}.cpp', O / f'{p}.obj') for p in PARTS[what]] + [(TESTS / f'{what}_test.cpp', O / f'{what}_test.obj')] + ([(R / 'build/made/game_text.cpp', O / 'game_text.obj')] if what == 'buttons' else [])
@@ -22,7 +22,7 @@ def build():
     c, o = link([o for _, o in jobs], O / f'{what}_test.exe')
     if c: sys.exit(o[:4000])
 def command(exe, out, args):
-    if what == 'input': return [str(exe), *args]
+    if what in ('input', 'felt'): return [str(exe), *args]
     for d in ('user', 'files'): shutil.rmtree(out / d, ignore_errors=True); (out / d).mkdir(parents=True)
     return [str(exe), 'game', str(out / 'user'), str(out / 'files'), *args]
 def mutant(m):
@@ -30,7 +30,7 @@ def mutant(m):
     if s.count(a) != 1: return k, f'text found {s.count(a)} times', False
     d = O / f'm_{what}{k}'; d.mkdir(exist_ok=True); (d / f).write_text(s.replace(a, b), encoding='utf8'); own = f if f.endswith('.cpp') else 'button_pictures.cpp'
     if what == 'input' and own != f:                                  # a header of the layer: everything that sees it is compiled with the changed one
-        for x in SRC.glob('input*'):
+        for x in [*SRC.glob('input*'), *SRC.glob('felt*')]:
             if x.name != f: shutil.copy2(x, d / x.name)
         objs = []
         for x in [d / f'{q}.cpp' for q in PARTS[what]] + [H / 'input_test.cpp']:

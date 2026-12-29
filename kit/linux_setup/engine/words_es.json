@@ -195,5 +195,17 @@
 "What came was not the right file. Nothing was kept, and your game is as it was.": "Lo recibido no era el archivo correcto. No se guardó nada y tu juego está como antes.",
 "The download broke off. Try again: it goes on where it was. Your game is as it was.": "La descarga se interrumpió. Prueba otra vez: sigue donde estaba. Tu juego está como antes.",
 "The download could not be unpacked. Is the drive full? Nothing of your game was changed.": "No se pudo descomprimir la descarga. ¿Está llena la unidad? No se cambió nada de tu juego.",
-"A setup is working on a new version already.": "Una instalación ya está trabajando en una versión nueva."
+"A setup is working on a new version already.": "Una instalación ya está trabajando en una versión nueva.",
+"Without {l}: the licence file (.rap) is missing.": "Sin {l}: falta el archivo de licencia (.rap).",
+"Not found here. The game is installed without it.": "No se encontró aquí. El juego se instala sin ello.",
+"the updated program of the game that lies there is another version": "el programa actualizado del juego que hay ahí es de otra versión",
+"the updated program of the game": "el programa actualizado del juego",
+"the packages (.pkg)": "los paquetes (.pkg)",
+"the licence files (.rap)": "los archivos de licencia (.rap)",
+"Missing: {l}.": "Falta: {l}.",
+"Added already.": "Ya añadido.",
+"Choose the folder with all of it": "Elige la carpeta que lo contiene todo",
+"Not complete, get it again: {l}.": "Incompleto, consíguelo otra vez: {l}.",
+"{w} is damaged: what is in it does not match its own checksum. Get it again, or take \"{f}\" out of the folder: then the game is installed without it.": "{w} está dañado: su contenido no coincide con su propia suma de comprobación. Consíguelo otra vez, o saca «{f}» de la carpeta: entonces el juego se instala sin ello.",
+"RPCS3 could not unpack {w}. Get it again, or take it out of the folder: then the game is installed without it.": "RPCS3 no pudo descomprimir {w}. Consíguelo otra vez, o sácalo de la carpeta: entonces el juego se instala sin ello."
 }

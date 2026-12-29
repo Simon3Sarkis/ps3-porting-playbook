@@ -165,6 +165,7 @@ VkSamplerCreateInfo sampler_info(const State& s, u32 unit, bool vertex, const Te
     bool levels = smaller >= 3 && smaller <= 6 && i.levels > 1; o.magFilter = !vertex && (filter >> 24 & 7) != 1 ? VK_FILTER_LINEAR : VK_FILTER_NEAREST; o.minFilter = !vertex && (smaller == 2 || smaller == 4 || smaller >= 6) ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;   // 1, 2: one level; 3..6: nearest or linear inside, then between levels; 7: the chip's own soft filter
     o.mipmapMode = levels && smaller >= 5 ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST;
     if (levels) { o.minLod = std::min((control >> 19 & 0xFFF) / 256.0f, (float)(i.levels - 1)); o.maxLod = std::clamp((control >> 7 & 0xFFF) / 256.0f, o.minLod, (float)(i.levels - 1)); o.mipLodBias = std::clamp((float)((s32)(filter << 19) >> 19) / 256.0f, -15.0f, 15.0f); }
+    if (!vertex && cut_outs_fine.load(std::memory_order_relaxed) && cut_out(s)) { o.maxLod = o.minLod; o.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST; }
     if (o.maxLod < 0.25f) o.maxLod = 0.25f;                           // still the first level, but Vulkan can tell between the two filters
     static const float ratio[8] = { 1, 2, 4, 6, 8, 10, 12, 16 }; o.maxAnisotropy = vertex || o.minFilter == VK_FILTER_NEAREST ? 1 : ratio[control >> 4 & 7]; o.anisotropyEnable = o.maxAnisotropy > 1;
     // The chip compares the texture with the coordinate, Vulkan the coordinate with the texture: less and greater change places (the game's shadow map: drawn with "less or equal", read with 6).

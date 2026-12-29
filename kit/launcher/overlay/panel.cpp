@@ -5,7 +5,9 @@
 #include "../src/resources.h"
 #include "../src/pointer.h"
 #include <ui/overlay/pause_menu_draw.h>
+#include <rex/ui/fonts_inter.h>
 #include <atomic>
+#include <memory>
 #include <cmath>
 #include <mutex>
 namespace tmx::ui::overlay {
@@ -25,7 +27,16 @@ static const PanelInk ink = panel_ink(); constexpr bool on_box = true;
 #else
 struct PanelInk { uint32_t title, line, tab, tab_open, tab_line, text, focused, grey, arrow, track, bar, bar_focused, knob, thumb, hint, note; }; static const PanelInk ink{ 0xF2ECE2FF, 0xB4181AFF, 0xB9B0A6FF, 0xFFFFFFFF, 0x8A6A5490, 0xDED6CAFF, 0xFFFFFFFF, 0x81796FFF, 0xB9B0A6B0, 0xF2ECE230, 0xC4302AFF, 0xFFE6D6FF, 0xFFFFFFFF, 0xB8241FFF, 0xE2DACFFF, 0xCE1D1CFF }; constexpr bool on_box = false;
 #endif
-static ImFont* heavy; void panel_let_go() { heavy = nullptr; }
+static ImFont* heavy; static ImFont* games;                           // games: the letters of the game's own menu, for a whole page
+static std::vector<std::unique_ptr<Texture>> images; static string letters; static bool have; void panel_look(std::vector<PanelImage> p, string l) { std::lock_guard g(lock); if (have || p.empty() || l.empty()) return; for (auto& x : p) { Picture q; q.width = x.width; q.height = x.height; q.px.assign(x.px.begin(), x.px.end()); images.push_back(std::make_unique<Texture>(std::move(q))); } letters = std::move(l); have = true; news++; }
+bool panel_has_screen() {
+#ifdef LOOK_SCREEN
+    std::lock_guard g(lock); return have;
+#else
+    return false;
+#endif
+}
+void panel_let_go() { heavy = games = nullptr; }
 static ImU32 of(uint32_t c) { return IM_COL32(c >> 24, c >> 16 & 255, c >> 8 & 255, c & 255); }       // 0xRRGGBBAA
 struct Pen {
     ImDrawList* d; World& w; float u; ImVec2 size(ImFont* f, float s, const char* a, const char* b = nullptr) const { return f->CalcTextSizeA(s, FLT_MAX, 0, a, b); }
@@ -50,8 +61,39 @@ static void marks(const Pen& p, const Panel::Marks& m, float W, float H) {
     if (!m.note.empty()) { const float s = 21 * p.u, room = W * 0.7f; auto v = p.wrap(p.w.strong, s, m.note, room); float wide = 0; for (auto& l : v) wide = std::max(wide, p.wide(p.w.strong, s, l)); const float h = (float)v.size() * s * 1.3f, x = (W - wide) / 2, y = 34 * p.u; d.AddRectFilled({ x - 20 * p.u, y - 10 * p.u }, { x + wide + 20 * p.u, y + h + 8 * p.u }, of(0x0E0B0AE0)); d.AddRectFilled({ x - 20 * p.u, y - 10 * p.u }, { x - 15 * p.u, y + h + 8 * p.u }, of(ink.note)); for (size_t i = 0; i < v.size(); i++) p.text(p.w.strong, s, x, y + (float)i * s * 1.3f, 0xFFFFFFFF, v[i]); }
     if (m.flash > 0) d.AddRectFilled({ 0, 0 }, { W, H }, IM_COL32(255, 255, 255, (int)(255 * std::min(m.flash, 1.f))));
 }
+#ifdef LOOK_SCREEN
+// A whole page as the game's own: its pictures on its grid of 1280x720, its letters, its places (screen_look() in launcher/look/look.h). Wider windows get the middle, the rest is dark
+static void screen_draw(World& world, const Panel& v, float W, float H) {
+    static const ScreenLook k = screen_look(); decltype(laid) at; if (!games) { ImFontConfig own, rest; own.FontDataOwnedByAtlas = false; own.OversampleH = 2; auto* fonts = ImGui::GetIO().Fonts; games = fonts->AddFontFromMemoryTTF(letters.data(), (int)letters.size(), 24, &own); rest.MergeMode = true; rest.OversampleH = 2; if (games) fonts->AddFontFromMemoryCompressedBase85TTF(rex::ui::GetInterBoldCompressedBase85(), 24, &rest); else games = world.strong; }
+    const float u = std::min(W / 1280, H / 720), ox = (W - 1280 * u) / 2, oy = (H - 720 * u) / 2; auto X = [&](float x) { return ox + x * u; }; auto Y = [&](float y) { return oy + y * u; }; auto* d = ImGui::GetForegroundDrawList(); const Pen p{ d, world, u }; const pm::Rect window{ 0, 0, W, H }, page{ X(0), Y(0), X(1280), Y(720) };
+    std::vector<pm::PictureRef> r; for (auto& t : images) r.push_back({ t->id(), (float)t->width, (float)t->height }); pm::SetPictures(std::move(r)); d->AddRectFilled({ 0, 0 }, { W, H }, of(k.beside)); pm::DrawShapes(d, k.page, page, window, u); pm::SetPictures({});
+    // the size of the letters by how high a capital stands: every game's file counts its size in another way
+    const float probe = 100; float cap = 70; if (ImFontBaked* b = games->GetFontBaked(24)) if (const ImFontGlyph* g = b->FindGlyph('H')) cap = (g->Y1 - g->Y0) / 24 * probe; auto size = [&](float high) { return high * u * probe / std::max(cap, 20.f); }; auto middle = [&](float s, float y) { float top = 0; if (ImFontBaked* b = games->GetFontBaked(24)) if (const ImFontGlyph* g = b->FindGlyph('H')) top = (g->Y0 + g->Y1) / 2 / 24 * s; return Y(y) - top; };
+    const float ts = size(k.title_high), ls = size(k.row_high), hs = size(k.hint_high), bs = size(k.button_high), left = X(k.left), right = X(k.right), room = right - left; auto spot = [&](float x, float y, float w, float h, int what, int part) { at.spots.push_back({ { (LONG)floorf(x), (LONG)floorf(y), (LONG)ceilf(x + w), (LONG)ceilf(y + h) }, what, part }); }; at.any = true; at.all = { 0, 0, (LONG)W, (LONG)H };
+    p.text(games, ts, left, middle(ts, k.title), k.ink_title, p.cut(games, ts, v.title, room * 0.8f)); d->AddRectFilled({ X(k.bar_left), Y(k.line) }, { X(k.bar_right), Y(k.line) + 2 * u }, of(k.ink_line));
+    const size_t n = v.lines.size(), most = std::min(n, (size_t)k.rows); int first = 0; if (v.focus >= (int)most) first = v.focus - (int)most + 1; const float step = k.step * u;
+    for (size_t i = (size_t)first; i < (size_t)first + most; i++) {
+        const PanelLine& l = v.lines[i]; const bool on = (int)i == v.focus; const float c = k.first + (float)(i - (size_t)first) * k.step, top = Y(c) - step / 2; const uint32_t q = l.grey ? k.ink_grey : on ? k.ink_focused : k.ink_text;
+        if (on) { const float a = X(k.bar_left), e = X(k.bar_right), m = a + (e - a) * 0.12f, z = a + (e - a) * 0.88f, y0 = Y(c - k.bar_high / 2), y1 = Y(c + k.bar_high / 2); const ImU32 full = of(k.bar), none = of(k.bar & ~255u); d->AddRectFilledMultiColor({ a, y0 }, { m, y1 }, none, full, full, none); d->AddRectFilled({ m, y0 }, { z, y1 }, full); d->AddRectFilledMultiColor({ z, y0 }, { e, y1 }, full, none, none, full); }
+        spot(X(k.bar_left), top, X(k.bar_right) - X(k.bar_left), step, (int)i, 0); float end = right;
+        if (l.bar >= 0) { const float w = 150 * u, b = end - w, m = Y(c); d->AddRectFilled({ b, m - 2 * u }, { b + w, m + 2 * u }, of((q & ~255u) | 0x50)); d->AddRectFilled({ b, m - 2 * u }, { b + w * std::min(l.bar, 1.f), m + 2 * u }, of(q)); d->AddRectFilled({ b + w * std::min(l.bar, 1.f) - 2 * u, m - 7 * u }, { b + w * std::min(l.bar, 1.f) + 2 * u, m + 7 * u }, of(q)); spot(b - 4 * u, top, w + 8 * u, step, (int)i, 2); end = b - 14 * u; }
+        if (!l.value.empty()) { const bool arrows = on && l.chooses; const string t = p.cut(games, ls, l.value, room * 0.7f); const float w = p.wide(games, ls, t), arrow = arrows ? p.wide(games, ls, "< ") : 0; p.text(games, ls, end - w - arrow, middle(ls, c), q, t); if (arrows) { p.text(games, ls, end - w - 2 * arrow, middle(ls, c), q, "<"); p.text(games, ls, end - p.wide(games, ls, ">"), middle(ls, c), q, ">"); spot(end - w - 2 * arrow - 8 * u, top, arrow + 8 * u, step, (int)i, -1); spot(end - arrow, top, arrow + 12 * u, step, (int)i, 1); } end -= w + 2 * arrow; }
+        p.text(games, ls, left, middle(ls, c), q, p.cut(games, ls, l.label, end - left - 16 * u));
+    }
+    if (first + most < n || v.more) { const string v_ = "v"; p.text(games, ts * 0.8f, X(k.right) - p.wide(games, ts * 0.8f, v_), middle(ts * 0.8f, k.title + 1), k.ink_title, v_); }      // more lines below
+    if (most < n) { const float a = Y(k.first - k.step / 2), b = Y(k.first + ((float)most - 0.5f) * k.step), x = X(k.bar_right) + 5 * u; d->AddRectFilled({ x, a }, { x + 3 * u, b }, of(0x00000080)); d->AddRectFilled({ x, a + (b - a) * (float)first / (float)n }, { x + 3 * u, a + (b - a) * (float)(first + (int)most) / (float)n }, of(k.ink_line)); }
+    if (!v.hint.empty()) { auto lines = p.wrap(games, hs, v.hint, room); const bool tight = lines.size() > 2; for (size_t i = 0; i < lines.size(); i++) p.text(games, hs, left, middle(hs, (tight ? k.hint_tight : k.hint) + (tight ? k.tight_step : k.hint_step) * (float)i), k.ink_text, lines[i]); }
+    const float first_button = X(k.button_left); int shown = 0, words = 0; for (auto& b : v.buttons) words += !b.second.empty(); const float apart = words > 3 ? (k.bar_right - k.button_left) / (float)words * 1.06f : k.button_step; float x = first_button; for (size_t i = 0; i < v.buttons.size(); i++) {
+        const float from = x; const string& name = v.buttons[i].first; if (v.keys) { string key = name; for (char& c : key) if (c >= 'a' && c <= 'z') c -= 32; const float s = 12 * u, w = name == "Enter" ? 20 * u : std::max(p.wide(world.strong, s, key) + 6 * u, 20 * u), h = 17 * u, y = Y(k.buttons) - h / 2; d->AddRectFilled({ x, y }, { x + w, y + h }, of(0x14150EE0), 2 * u); d->AddRect({ x, y }, { x + w, y + h }, of(k.ink_text), 2 * u, 0, u); if (name == "Enter") { const ImVec2 c{ x + w / 2, y + h / 2 }; const ImU32 q = of(k.ink_focused); d->AddLine({ c.x + 5 * u, c.y - 4 * u }, { c.x + 5 * u, c.y + 2 * u }, q, 1.5f * u); d->AddLine({ c.x + 5 * u, c.y + 2 * u }, { c.x - 4 * u, c.y + 2 * u }, q, 1.5f * u); d->AddTriangleFilled({ c.x - 7 * u, c.y + 2 * u }, { c.x - 2 * u, c.y - 1.5f * u }, { c.x - 2 * u, c.y + 5.5f * u }, q); } else d->AddText(world.strong, s, { x + (w - p.wide(world.strong, s, key)) / 2, y + (h - s) / 2 }, of(k.ink_focused), key.c_str()); x += w + 6 * u; } else x += button(p, name, x, Y(k.buttons) - 9 * u, 18 * u, true, false) + 6 * u;
+        if (v.buttons[i].second.empty()) continue; p.text(games, bs, x, middle(bs, k.buttons), k.ink_button, v.buttons[i].second); x += p.wide(games, bs, v.buttons[i].second); spot(from, Y(k.buttons) - 18 * u, x - from, 36 * u, PANEL_BUTTON + (int)i, 0); x = std::max(x + 20 * u, first_button + apart * u * (float)++shown); }
+    std::lock_guard l(lock); if (there) laid = std::move(at);
+}
+#endif
 void panel_draw(World& world, float W, float H) {
     Panel v; { std::lock_guard l(lock); if (!there) return; v = now; } if (!heavy) { static string ttf; if (ttf.empty()) ttf = resource(ID_FONT_TITLE); if (!ttf.empty()) { ImFontConfig f; f.FontDataOwnedByAtlas = false; heavy = ImGui::GetIO().Fonts->AddFontFromMemoryTTF(ttf.data(), (int)ttf.size(), 24, &f); } if (!heavy) heavy = world.strong; }
+#ifdef LOOK_SCREEN
+    if (v.screen && !v.hidden && panel_has_screen()) { screen_draw(world, v, W, H); return; }
+#endif
     static const auto style = make_pause_style(); auto* d = ImGui::GetForegroundDrawList(); float u = H / 1080; decltype(laid) at; const Pen p0{ d, world, u }; marks(p0, v.marks, W, H); if (v.hidden) { std::lock_guard l(lock); laid = {}; return; }
     const float wide = std::min(std::max(v.wide * H, std::min(420.f, W * 0.6f)), W * 0.94f); u = std::max(u, wide / 760 * (v.wide < 0.5f ? 1.25f : 1.f)); const Pen p{ d, world, u }; const float in = 24 * u, room = wide - 2 * in, ts = 32 * u, ls = 20 * u, row = 36 * u, hs = 17.5f * u, bs = 17 * u, gap = 26 * u;
     // heights first: hint and buttons need as many lines as they need

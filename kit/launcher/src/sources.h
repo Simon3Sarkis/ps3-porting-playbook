@@ -40,12 +40,16 @@ bool too_long(const fs::path& folder, size_t longest_below);          // the nam
 std::string utf8(const fs::path&);
 bool has_old_folders(const fs::path& data);                           // one of the folders that game.txt calls `renamed` is there under its old name
 std::vector<std::string> take_over_folders(const fs::path& data);     // gives them their names of today, so that nothing that an older version of the port has made is made again. What was done or could not be done, for the log. Overwrites nothing
+extern const char* disc_names_from; const std::vector<GameFile::Sized>& disc_names();                     // [disc] names of game.txt: every file of the disc. Empty if the game has no such list. disc_names_from: a test puts its own list there, before the first look
+std::vector<std::pair<size_t, std::string>> true_names(const std::vector<GameFile::Sized>& have, std::vector<std::string>* absent);      // which of them has another name than on the disc, and what its true one is. absent: what is not there under any name
+std::vector<std::pair<std::string, std::string>> mend_names(const fs::path& disc);      // OUR copy of the disc, never the player's own: gives files their true names. Before, after
 struct Image {                                                        // a disc image (ISO 9660, files in several pieces as PS3 discs have them)
     struct Piece { uint64_t at, bytes; }; struct File { std::string path; uint64_t bytes; std::vector<Piece> pieces; }; std::vector<File> files; std::string error;
-    ~Image(); bool open(const fs::path&, bool only_head = false); const File* find(const std::string& path) const; bool read(const File&, uint64_t at, void* to, size_t bytes);
+    ~Image(); bool open(const fs::path&, bool only_head = false); const File* find(const std::string& path) const; bool read(const File&, uint64_t at, void* to, size_t bytes); std::vector<std::string> absent;      // absent: files of the disc that are not in it, by the list of game.txt
+    std::map<uint64_t, std::string> first_names;                      // where a file lies on the disc -> its name in the other list, when that is not the one that was taken: a version before 29 December 2026 unpacked it under that name
     uint64_t end = 0;                                                 // where the last file ends: a shorter image is not complete. only_head: just what lies directly in the disc and in PS3_GAME, for a quick look at whose it is
 private:
-    void* handle = nullptr; bool head = false; bool raw(uint64_t at, void* to, size_t bytes); bool folder(uint32_t sector, uint32_t bytes, const std::string& path, int depth);
+    void* handle = nullptr; bool head = false, wide = false, more = false; std::string last; int again = 1; bool lists(const fs::path&, bool only_head); bool raw(uint64_t at, void* to, size_t bytes); bool folder(uint32_t sector, uint32_t bytes, const std::string& path, int depth);
 };
 // What the texts say about the game: all of it comes from game.txt
 const std::string& title_id(); std::string update_number(), system_number();      // "1.23", "4.56"

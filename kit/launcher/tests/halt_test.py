@@ -23,7 +23,7 @@ code, out = run(W / 'right'); print(out)
 if code or not mutants: sys.exit(code)
 M = [('closing does not stop the threads', 'std::lock_guard l(work_lock); ending = true; } work_there.notify_all(); }', 'std::lock_guard l(work_lock); } work_there.notify_all(); }'), ('a draw still makes one', "p->exact == Pipe::IMPOSSIBLE || ending) return p;", "p->exact == Pipe::IMPOSSIBLE) return p;"), ('left out counts as impossible', 'enough ? Pipe::NOTHING : Pipe::IMPOSSIBLE', 'enough ? Pipe::IMPOSSIBLE : Pipe::IMPOSSIBLE'),
      ('closing before the start is forgotten', 'if (halted) ending = true;', ''), ('whoever waits for all is forgotten', 'return ending || (filled && jobs.empty() && !busy)', 'return filled && jobs.empty() && !busy'), ('nobody is told that it is off', 'p.exact.notify_all(); return true;', 'if (!ending) p.exact.notify_all(); return true;'), ('the next start is still closed', 'clears = VK_NULL_HANDLE; halted = false; }', 'clears = VK_NULL_HANDLE; }'),
-     ('the end does not wait for the threads', 'for (auto& t : pool) t.join(); pool.clear();', 'for (auto& t : pool) t.detach(); pool.clear();')]
+     ('the end does not wait for the threads', 'for (auto& t : pool) t.join(); pool.clear();', 'for (auto& t : pool) t.detach(); pool.clear();'), ('whoever waits for the shaders waits for a search', 'const bool late = step_done;', 'const bool late = false;'), ('what the search finds is not kept', 'met_new = true; } save_met(); return false;', '} save_met(); return false;'), ('programs met in play are searched for', '&& !kept[0].count(r.vertex)', '')]
 src = (SRC / 'pipes.cpp').read_text('utf8')
 def one(i):
     what, was, now = M[i]

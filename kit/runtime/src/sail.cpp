@@ -137,6 +137,7 @@ struct Player {
     std::mutex lock; std::condition_variable news; u32 at = 0, allocate = 0, release = 0, allocator_arg = 0, handler = 0, handler_arg = 0, session = 0; State state = INITIALIZED; bool paused = false, repeat = false, leave = false, gone = false; std::deque<Order> orders; u32 sound = 0, graphics = 0, descriptor = 0, files[7]{}; bool own_files = false;
     // the film that runs. The clock is in seconds since its start and never goes back when it begins anew
     double heard = 0, since = 0; u64 since_at = 0, asked_at = 0; bool sound_there = false, all_read = false; std::deque<float> samples; std::deque<Shown> pictures; double last_due = 0;
+    double even = 0, even_for = 0, frame = 0, lean = 0, taken = -1; u64 even_at = 0;                                  // the clock for the pictures, see even_clock
 };
 struct Descriptor { u32 player = 0, type = 0; string uri; sail::Avi avi; int sound = -1, picture = -1; bool open = false; };
 struct Adapter { u32 make_up = 0, clean_up = 0, changed = 0, allocate = 0, release = 0, arg = 0; u8 wanted[32]{}; u32 player = 0; std::vector<u32> buffers; u32 next = 0, tag = 0, width = 0, height = 0; };
@@ -170,6 +171,17 @@ static double clock_now(Player& p) {                                  // the loc
     const u64 now = micros(); if (p.state != RUNNING || p.paused) return p.heard; const bool by_sound = p.sound_there && (!p.all_read || !p.samples.empty()) && now - p.asked_at < 1000000;
     if (by_sound) { p.since = p.heard; p.since_at = now; return p.heard; } if (!p.since_at) p.since_at = now, p.since = p.heard; p.heard = std::max(p.heard, p.since + (double)(now - p.since_at) / 1e6); return p.heard;
 }
+// The sound goes on in steps, one for each piece that the game fetches. Pictures chosen by it stand now shorter, now longer. So they get a clock that runs with the time of day and is drawn towards the sound, slowly enough that nobody sees it. The lock is held
+static double even_clock(Player& p) {
+    const double heard = clock_now(p); const u64 now = micros(); if (p.state != RUNNING || p.paused) { p.even_at = 0; return heard; } const double gone = (double)(now - p.even_at) / 1e6; const bool fresh = !p.even_at || gone > 0.25; p.even_at = now;
+    if (!fresh) p.even += gone, p.even_for += gone, p.frame += (gone - p.frame) * (p.frame ? 0.05 : 1); const double off = heard - p.even;
+    if (fresh || std::abs(off) > 0.1) p.even = heard, p.even_for = 0, p.lean = 0, p.taken = -1; else p.even += off * std::min(gone / std::clamp(p.even_for, 0.5, 4.0), 1.0); return p.even + p.lean;
+}
+// A film of 30 pictures on a screen of 60 or 120: each stands a whole number of frames. When its time falls together with a frame, tiny differences decide, and it stands one frame too long, the next one too short, for seconds. So the clock leans away from there, by half a frame at most. The lock is held
+static void even_taken(Player& p, double when, double now) {
+    const double apart = when - p.taken, frames = p.frame > 0 ? apart / p.frame : 0, late = p.frame > 0 ? (now - when) / p.frame : 0; const bool next = p.taken >= 0 && apart > 0; p.taken = when; if (!next || frames < 0.9 || std::abs(frames - std::round(frames)) > 0.03) return;
+    if (late < 0.2) p.lean += 0.3 * p.frame; else if (late > 0.8) p.lean -= 0.3 * p.frame; p.lean = std::clamp(p.lean, -0.5 * p.frame, 0.5 * p.frame);
+}
 namespace {
 struct Film {                                                         // what the player's thread needs while a film is open
     FilmFile file; std::shared_ptr<Descriptor> d; sail::Pictures pictures; sail::Sound sound; std::deque<std::vector<u8>> waiting; std::vector<u8> chunk; double length = 0, offset = 0; u32 number = 0, shown = 0; bool ended = false; bool has_sound = false;
@@ -178,14 +190,10 @@ struct Film {                                                         // what th
     bool begin() { const sail::Avi& a = d->avi; if (!file.open(d->uri)) return false; const sail::Stream& v = video(); pictures.start(a.width, a.height, v.tag ? v.tag : v.handler); if (has_sound = d->sound >= 0; has_sound) { const sail::Stream& s = a.stream[(size_t)d->sound]; if (s.tag != 0x55) stop("a film has sound of kind %X, which is not written yet (MP3 is 55)", s.tag); sound.start(s.frequency, s.channels); } length = (double)v.length * v.scale / v.rate; rewind(); return true; }
     void rewind() { file.seek(d->avi.movie); number = shown = 0; ended = false; waiting.clear(); }
     void add(Player& p, std::vector<u8>&& x, LONGLONG n) { const sail::Stream& v = video(); const double t = (double)n * v.scale / v.rate; shown = std::max(shown, (u32)n + 1); std::lock_guard l(p.lock); p.last_due = offset + (double)(n + 1) * v.scale / v.rate; p.pictures.push_back({ std::move(x), offset + t, (u64)(t * 90000) }); }
-#ifdef _WIN32
-    static constexpr size_t kNothing = 8;                             // a piece of 8 bytes says "no new picture" (DivX packs two into the piece before it). Windows' decoder has given both already
-#else
-    static constexpr size_t kNothing = 0;                             // libavcodec keeps the second one back until this piece comes: left out, the film behind a menu fell into blocks (Steam Deck, 27 December 2026)
-#endif
     bool step(Player& p) {                                             // one piece of work; false: there is enough ahead
         size_t ready; double ahead; { std::lock_guard l(p.lock); ready = p.pictures.size(); ahead = (double)p.samples.size() / 2 / RATE; }
-        if (ready < 6 && !waiting.empty()) { std::vector<u8> x = std::move(waiting.front()); waiting.pop_front(); if (x.size() > kNothing && !pictures.picture(x.data(), (u32)x.size(), number, [&](std::vector<u8>&& y, LONGLONG n) { add(p, std::move(y), n); })) log("film: picture %u is damaged", number); number++; return true; }
+        // A piece of 8 bytes says "no new picture" (DivX packs two into the piece before it). It has to reach the decoder too: without it, libavcodec fell into blocks and Windows' decoder gave both pictures the number of the first piece, so that one of the two was never seen
+        if (ready < 6 && !waiting.empty()) { std::vector<u8> x = std::move(waiting.front()); waiting.pop_front(); if (!x.empty() && !pictures.picture(x.data(), (u32)x.size(), number, [&](std::vector<u8>&& y, LONGLONG n) { add(p, std::move(y), n); })) log("film: picture %u is damaged", number); number++; return true; }
         if (ended) { if (ready >= 6) return false; bool again; { std::lock_guard l(p.lock); again = p.repeat; if (!again && !p.all_read) { p.all_read = true; } else if (!again) return false; } pictures.end([&](std::vector<u8>&& y, LONGLONG n) { add(p, std::move(y), n); }); if (again) { offset += length; pictures.flush(); rewind(); return true; } return true; }
         if (!waiting.empty() && (!has_sound || ahead > 0.4)) return false;
         u8 h[12]; if (file.read(h, 8) != 8) { ended = true; return true; } u32 id = sail::letters(h), n = sail::le32(h + 4), stream; bool wave;
@@ -196,7 +204,7 @@ struct Film {                                                         // what th
     }
 };
 }
-static void quiet(Player& p) { std::lock_guard l(p.lock); p.samples.clear(); p.pictures.clear(); p.heard = p.since = p.last_due = 0; p.since_at = 0; p.all_read = false; p.asked_at = 0; }
+static void quiet(Player& p) { std::lock_guard l(p.lock); p.samples.clear(); p.pictures.clear(); p.heard = p.since = p.last_due = 0; p.since_at = 0; p.all_read = false; p.asked_at = 0; p.even_at = 0; }
 static std::mutex now_lock; static std::string now_name; static u32 now_number, films_begun;      // the film that runs, for skipping it (skip.h) and whoever wants to know
 u32 film_playing(std::string* name) { std::lock_guard l(now_lock); if (name) *name = now_name; return now_number; }
 static void film_now(const Descriptor* d) { std::lock_guard l(now_lock); now_name = d ? d->uri : ""; now_number = d ? ++films_begun : 0; }
@@ -300,7 +308,7 @@ LIB(cellSailGraphicsAdapterFinalize) { return end_adapter(A(0)); }
 LIB(cellSailGraphicsAdapterSetPreferredFormat) { auto a = find(adapters, A(0)); if (!a) return SAIL_BAD; memcpy(a->wanted, m + A(1), 32); if (m[A(1)] != 1) stop("cellSail: pictures of coding %u are not written yet", m[A(1)]); return OK; }      // { coding, order of lines, bits a colour, rate, width, height (16 bits), bytes a line, alpha, matrix, aspect, range, -, -, - }
 LIB(cellSailGraphicsAdapterGetFormat) { auto a = find(adapters, A(0)); if (!a || !A(1)) return SAIL_BAD; memcpy(m + A(1), a->wanted, 32); if (a->width) { st16(m + A(1) + 4, (u16)a->width); st16(m + A(1) + 6, (u16)a->height); st32(m + A(1) + 8, a->width * 4); } return OK; }
 LIB(cellSailGraphicsAdapterGetFrame) {  // (adapter, { pixels*, session, tag, state, time (64 bits) }*): the newest picture whose time has come, each one once. -> like the one for sound not 0 but how much there is: a game takes a picture only if that is 256 or more. Which number the console gives is not known; here the lines
-    auto a = find(adapters, A(0)); if (!a || !A(1)) return SAIL_BAD; auto p = find(players, a->player); if (!p) return SAIL_STATE; Shown x; u32 session; { std::lock_guard l(p->lock); if (p->state != RUNNING || a->buffers.empty()) return SAIL_EMPTY; const double now = clock_now(*p); session = p->session; while (!p->pictures.empty() && p->pictures.front().when <= now) { x = std::move(p->pictures.front()); p->pictures.pop_front(); } } if (x.pixels.empty()) return SAIL_EMPTY;
+    auto a = find(adapters, A(0)); if (!a || !A(1)) return SAIL_BAD; auto p = find(players, a->player); if (!p) return SAIL_STATE; Shown x; u32 session; { std::lock_guard l(p->lock); if (p->state != RUNNING || a->buffers.empty()) return SAIL_EMPTY; const double now = even_clock(*p); session = p->session; while (!p->pictures.empty() && p->pictures.front().when <= now) { x = std::move(p->pictures.front()); p->pictures.pop_front(); } if (!x.pixels.empty()) even_taken(*p, x.when, now); } if (x.pixels.empty()) return SAIL_EMPTY; if (static const bool tell = getenv("TMX_FILM_TELL"); tell) log("film: gives %.4f s at %.4f s; frame %.3f ms, lean %.2f ms, clock %.2f ms before the sound", x.when, (double)micros() / 1e6, p->frame * 1000, p->lean * 1000, (p->even - p->heard) * 1000);
     if (!(a->tag % 250)) log("film: picture %u at %.1f s, sound heard for %.1f s", a->tag, (double)x.pts / 90000, p->heard); p->news.notify_all(); const u32 to = a->buffers[a->next++ % a->buffers.size()]; memcpy(m + to, x.pixels.data(), x.pixels.size()); st32(m + A(1), to); st32(m + A(1) + 4, session); st32(m + A(1) + 8, ++a->tag); st32(m + A(1) + 12, 0); st64(m + A(1) + 16, x.pts); return a->height;
 }
 LIB(cellSailGraphicsAdapterPtsToTimePosition) { return position(m, A64(1), A(2)); }

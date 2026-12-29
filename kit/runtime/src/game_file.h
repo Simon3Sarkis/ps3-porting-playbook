@@ -7,6 +7,7 @@
 #include <vector>
 namespace tmx {
 extern const char* const kGameText;                                   // build/made/game_text.cpp
+extern const char* const kDiscNames;                                  // the same file: what [disc] names has, a line for each file of the disc: "BYTES PATH". Empty if the game names no list
 extern const char* const kGameLists[];                                 // the same file: what lists each program has, "62 hooks, no patches", as they were when this was built
 struct GameFile {
     struct Sized { uint64_t bytes = 0; std::string path; }; struct Package { std::string version; uint64_t bytes = 0; std::string sha1; }; struct Renamed { std::string before, now; }; struct FromMaker { std::string sha256, url; };
@@ -14,8 +15,10 @@ struct GameFile {
     struct Program : Plain { std::string start, code, spu, hooks, patches; }; struct Library : Plain { uint32_t place = 0, imports_from = 0; };
     std::string title, title_id, program, short_name, version, icon, edition, edition_short, what_to_bring, lost_by_leaving, copy_size, page; std::vector<std::string> other_editions, sounds_like;
     std::vector<Program> programs; std::vector<Library> libraries; std::vector<Plain> data; std::string system_version;
-    bool has_update = false; std::string update_version; std::vector<Sized> update_must_have; std::vector<Package> packages; std::vector<FromMaker> from_maker; uint64_t longest_name = 0; std::vector<Sized> samples;
+    bool has_update = false; std::string update_version; std::vector<Sized> update_must_have; std::vector<Package> packages; std::vector<FromMaker> from_maker; uint64_t longest_name = 0; std::vector<Sized> samples; std::string names;
     std::string states, places, sizes, natives, repairs; std::vector<std::string> not_in_picture, second_cache, sound_threads; std::vector<Renamed> renamed; std::vector<std::pair<std::string, std::string>> start;      // start: what the game is told at every start, if nobody says something else
+    struct Sold { std::string id, title; }; struct Extra { std::string title, about, program, sha1, hooks, patches, natives, repairs; uint64_t bytes = 0; std::vector<Sold> packages; bool there() const { return bytes; } } extra;      // [extra]: what the player may bring besides: another version of one of the programs, and packages of the console's shop that need it
+    const Program* extra_program() const { return extra.there() ? program_named(extra.program) : nullptr; }      // the one that it takes the place of. Which of the two lies there is told by its length
     std::vector<const Plain*> plain() const { std::vector<const Plain*> v; for (auto& x : programs) v.push_back(&x); for (auto& x : libraries) v.push_back(&x); for (auto& x : data) v.push_back(&x); return v; }      // everything that is decrypted, in this order
     std::vector<std::string> program_files() const { std::vector<std::string> v; for (auto& x : programs) v.push_back(x.file); return v; }      // shaders are looked for in all of them
     const Program* program_named(std::string_view n) const { for (auto& x : programs) if (x.name == n) return &x; return nullptr; }

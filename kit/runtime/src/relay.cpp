@@ -54,7 +54,7 @@ enum Number { NONE,
 #define X(n) N_##n,
     PLAIN(X)
 #undef X
-    N_END, N_POLYGON, N_CLAMP };
+    N_END, N_POLYGON, N_CLAMP, N_MARK };
 
 // ---- those that point to something. Each struct holds the arguments, what it points to stands behind it
 #define REAL(name) PFN_##name real_##name
@@ -114,7 +114,7 @@ VkResult VKAPI_PTR queue_idle(VkQueue q) { if (!stranger()) drain(); std::lock_g
 VkResult VKAPI_PTR wait_semaphores(VkDevice d, const VkSemaphoreWaitInfo* i, uint64_t t) { if (stranger()) return real_vkWaitSemaphores(d, i, t); tell(); for (;;) { if (VkResult e = last_error()) return e; const uint64_t some = std::min<uint64_t>(t, 100'000'000); VkResult r = real_vkWaitSemaphores(d, i, some); t -= some; if (r != VK_TIMEOUT || !t) return r; }      /* in pieces: a submission that failed is never done, and its own error says more than a wait of ten seconds */ }
 PFN_vkVoidFunction VKAPI_PTR address(VkDevice d, const char* n) {     // functions of extensions that others look up themselves
     PFN_vkVoidFunction r = real_vkGetDeviceProcAddr(d, n); if (!r) return r; if (!strcmp(n, "vkCmdBeginConditionalRenderingEXT")) { real_vkCmdBeginConditionalRenderingEXT = (PFN_vkCmdBeginConditionalRenderingEXT)r; return (PFN_vkVoidFunction)begin_condition; }
-    if (!strcmp(n, "vkCmdEndConditionalRenderingEXT")) { using P = Plain<N_END, PFN_vkCmdEndConditionalRenderingEXT>; P::real = (P::F)r; return (PFN_vkVoidFunction)P::call; } if (!strcmp(n, "vkCmdSetPolygonModeEXT")) { using P = Plain<N_POLYGON, PFN_vkCmdSetPolygonModeEXT>; P::real = (P::F)r; return (PFN_vkVoidFunction)P::call; } if (!strcmp(n, "vkCmdSetDepthClampEnableEXT")) { using P = Plain<N_CLAMP, PFN_vkCmdSetDepthClampEnableEXT>; P::real = (P::F)r; return (PFN_vkVoidFunction)P::call; }
+    if (!strcmp(n, "vkCmdEndConditionalRenderingEXT")) { using P = Plain<N_END, PFN_vkCmdEndConditionalRenderingEXT>; P::real = (P::F)r; return (PFN_vkVoidFunction)P::call; } if (!strcmp(n, "vkCmdSetPolygonModeEXT")) { using P = Plain<N_POLYGON, PFN_vkCmdSetPolygonModeEXT>; P::real = (P::F)r; return (PFN_vkVoidFunction)P::call; } if (!strcmp(n, "vkCmdSetDepthClampEnableEXT")) { using P = Plain<N_CLAMP, PFN_vkCmdSetDepthClampEnableEXT>; P::real = (P::F)r; return (PFN_vkVoidFunction)P::call; } if (!strcmp(n, "vkCmdSetCheckpointNV")) { using P = Plain<N_MARK, PFN_vkCmdSetCheckpointNV>; P::real = (P::F)r; return (PFN_vkVoidFunction)P::call; }      // lost.h: a mark goes the same way as its command
     return r;
 }
 #define POINTING(X) X(vkCmdSetViewport, set_viewport) X(vkCmdSetScissor, set_scissor) X(vkCmdSetBlendConstants, set_blend) X(vkCmdBindDescriptorSets, bind_sets) X(vkCmdPushDescriptorSetKHR, push_set) X(vkCmdPushConstants, push_constants) X(vkCmdBeginRendering, begin_rendering) X(vkCmdPipelineBarrier2, barrier) X(vkCmdCopyBuffer, copy_buffer) X(vkCmdCopyImage, copy_image) X(vkCmdBlitImage, blit_image) \
@@ -124,7 +124,7 @@ PFN_vkVoidFunction VKAPI_PTR address(VkDevice d, const char* n) {     // functio
 bool running;
 }
 void relay_start(VkDevice) {
-    const char* e = getenv("TMX_RELAY"); if (e ? !atoi(e) : true) return; if (const char* m = getenv("TMX_MARKS"); m && atoi(m)) { log("graphics: no recorder with TMX_MARKS"); return; } if (const char* b = getenv("TMX_RELAY_BATCH")) batch = (u64)std::max(1, atoi(b)) << 10;
+    const char* e = getenv("TMX_RELAY"); if (e ? !atoi(e) : true) return; if (const char* b = getenv("TMX_RELAY_BATCH")) batch = (u64)std::max(1, atoi(b)) << 10;
     ring = (u8*)_aligned_malloc(kSize, 4096); at = told = last_copy = 0; head = tail = 0; bell = 0; asleep = 0; ending = false; failed = 0; relay_stats = {}; writer = 0; halted = inside = false;
 #define X(n) { using P = Plain<N_##n, PFN_##n>; P::real = n; if (n) n = P::call; }
     PLAIN(X)

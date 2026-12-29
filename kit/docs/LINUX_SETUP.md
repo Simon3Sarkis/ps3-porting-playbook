@@ -49,7 +49,7 @@ Clang and LLD 20.1.8 of apt.llvm.org with all their libraries (259 MB, 80 packed
 - The last step (new files take their places) is written down before (`moving.json`) and can be done again from any point.
 - A second name (hard link) for the player's own file means one damage in both. After fetching a damaged file again its sum is compared with the old one.
 - A folder that was begun and not finished is ours too (`~setup/busy`), else going on after a restart begins anew beside it.
-- A Linux may have libavcodec without H.264 (Fedora): outside SteamOS our own decoder is always used.
+- A Linux may have libavcodec without H.264 (Fedora): outside SteamOS our own decoder is always used. It has to know every kind of film the game has: cellSail's need MPEG-4 part 2 and MP3 too. `linux_setup/pack/pack_films.sh` builds it from the sources, and its `--check FOLDER` belongs into every packing. A library with H.264 alone stopped a released game at its first film on every Linux but SteamOS, and the tests on the Deck could not show it. Play the installed game on another Linux (WSL draws with the processor: allow three minutes) before a release.
 - The software renderer (lavapipe, WSL) shows menus, films and signs right, the scene of a match not. The same shaders, made by our small library, are right on the Deck's chip.
 
 ## Tests

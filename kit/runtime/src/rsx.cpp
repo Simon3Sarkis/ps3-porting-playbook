@@ -99,7 +99,7 @@ static u32 colour_mask(const State& s, u32 target) {
 
 struct StencilSide { u32 fail, pass, depth_fail, compare, read, write, reference; bool operator==(const StencilSide&) const = default; };
 struct Dynamic {                                                      // the state that is sent when it changes
-    float viewport[2], from; s32 scissor[4]; float line, bias[2], blend[4], bounds[2]; u32 cull, front, topology, restart, depth_test, depth_write, depth_compare, bounds_test, bias_on, stencil_on; StencilSide side[2];
+    float viewport[2], from, low; s32 scissor[4]; float line, bias[2], blend[4], bounds[2]; u32 cull, front, topology, restart, depth_test, depth_write, depth_compare, bounds_test, bias_on, stencil_on; StencilSide side[2];
 };
 struct Unit { TextureInfo info; TextureKind kind; bool on; VkDescriptorImageInfo image; };
 struct Report { std::vector<u32> slots; u64 number, value; bool known, ever; float pixels; };   // pixels: host pixels for one of the chip's
@@ -108,7 +108,7 @@ struct Chip {
     State* s; VkPhysicalDeviceFeatures can; VkPhysicalDeviceLimits limits;
     // draws
     u32 primitive, dirty = DIRTY; bool indexed; std::vector<Primitive> parts; std::vector<u32> inline_data, inline_indices, single; Geometry geo;      // single: vertices given one by one, the values of all 16 attributes for each
-    Bound bound; float scale[2]; bool have_targets, touched, with_depth, depth_alone; struct Range { Space space; u32 begin, end; } range[kTargets + 1]; Unit unit[kTextures + kVertexTextures]; u8 unit_components[kTextures + kVertexTextures]; const FragmentPart* units_for; u32 unit_dirty = ~0u, unit_bound /* image is right */, unit_apart /* does not lie in what is drawn on */; TextureKind kinds[kTextures];
+    Bound bound; float scale[2]; bool have_targets, touched, with_depth, depth_alone; struct Range { Space space; u32 begin, end; } range[kTargets + 1]; Unit unit[kTextures + kVertexTextures]; u8 unit_components[kTextures + kVertexTextures]; const FragmentPart* units_for; bool fine = false /* cut_outs_fine counts for this draw */; u32 unit_dirty = ~0u, unit_bound /* image is right */, unit_apart /* does not lie in what is drawn on */; TextureKind kinds[kTextures];
     u32 programs, vertex_from[29]; u64 vertex_now, fragment_now; VertexPart* vs; FragmentPart* fs; PipeKey key; Pipe* pipe; bool restart, was_flat; u32 what;                // pipes.cpp owns them
     // what the command buffer has
     u64 state, sent_number; u32 unsent; bool in_pass, recorded; Dynamic sent; VkPipeline sent_pipe; u32 offsets[2]; VkDescriptorSet set; VkBuffer sent_index_buffer; VkIndexType sent_index_type;
@@ -203,7 +203,7 @@ static void dynamic_state(const Chip& c, const State& s, Dynamic& d) {
 }
 static void send_dynamic(Chip& c, VkCommandBuffer b, const Dynamic& d, bool all) {
     const Dynamic& o = c.sent; const StencilSide &f = d.side[0], &k = d.side[1], &of = o.side[0], &ok = o.side[1]; const VkStencilFaceFlags both = VK_STENCIL_FACE_FRONT_AND_BACK;
-    if (all || memcmp(d.viewport, o.viewport, sizeof d.viewport) || d.from != o.from) { VkViewport v{ d.from, d.viewport[1], d.viewport[0], -d.viewport[1], 0, 1 }; vkCmdSetViewport(b, 0, 1, &v); }       // y turned: Vulkan counts from the top, clip space from the bottom
+    if (all || memcmp(d.viewport, o.viewport, sizeof d.viewport) || d.from != o.from || d.low != o.low) { VkViewport v{ d.from, d.low + d.viewport[1], d.viewport[0], -d.viewport[1], 0, 1 }; vkCmdSetViewport(b, 0, 1, &v); }       // y turned: Vulkan counts from the top, clip space from the bottom
     if (all || memcmp(d.scissor, o.scissor, sizeof d.scissor)) { VkRect2D r{ { d.scissor[0], d.scissor[1] }, { (u32)d.scissor[2], (u32)d.scissor[3] } }; vkCmdSetScissor(b, 0, 1, &r); }
     if (all || d.line != o.line) vkCmdSetLineWidth(b, d.line); if (all || d.cull != o.cull) vkCmdSetCullMode(b, d.cull); if (all || d.front != o.front) vkCmdSetFrontFace(b, (VkFrontFace)d.front); if (all || d.topology != o.topology) vkCmdSetPrimitiveTopology(b, (VkPrimitiveTopology)d.topology); if (all || d.restart != o.restart) vkCmdSetPrimitiveRestartEnable(b, d.restart);
     if (all || d.depth_test != o.depth_test) vkCmdSetDepthTestEnable(b, d.depth_test); if (all || d.depth_write != o.depth_write) vkCmdSetDepthWriteEnable(b, d.depth_write); if (all || d.depth_compare != o.depth_compare) vkCmdSetDepthCompareOp(b, (VkCompareOp)d.depth_compare);
@@ -286,11 +286,13 @@ static bool vertex_as_before(Chip& c, const State& s) {
     u32 r[29], n = 0; r[n++] = c.programs; for (u32 m : { 0x1EA0u, 0x1478u, 0x1FF4u, 0x1FF8u }) r[n++] = s(m); for (u32 k = 0; k < kAttributes; k++) { u32 f = s(0x1740 + k * 4); r[n++] = (f & 0xFF) | (f >> 16 ? 0x100 : 0); }
     for (u32 t = 0; t < kVertexTextures; t++) { r[n++] = s(0x90C + t * 32) >> 31; r[n++] = s(0x904 + t * 32) & 0x40F4; } if (c.vs && !memcmp(r, c.vertex_from, sizeof r)) return true; memcpy(c.vertex_from, r, sizeof r); return false;
 }
+// The game may put another program in the place of one that was sent (GameFunctions::vertex_program). Asked again whenever other words were sent, so what it says may change at any time
+static void other_program(const State& s) { alignas(16) static u32 to[kProgram][4]; s.other = nullptr; if (game.vertex_program && game.vertex_program(s, to)) s.other = to; }
 static bool shaders(Chip& c, const State& s) {
     c.values_old |= c.unit_dirty || c.dirty & (VERTEX | FRAGMENT);
     if (u32 d = c.unit_dirty) { c.unit_dirty = 0; for (u32 i = 0; i < kTextures + kVertexTextures; i++) if (d >> i & 1 && unit_info(c, s, i)) c.dirty |= i < kTextures ? FRAGMENT : VERTEX; }
     if (c.dirty & VERTEX) {
-        c.dirty &= ~VERTEX; bool before = vertex_as_before(c, s); u64 k = before ? c.vertex_now : vertex_key(s); chip_stats.vertex_keys += !before; if (k != c.vertex_now || !c.vs) { Ticks t{ chip_stats.translating }; c.vs = vertex_part(s, k); c.vertex_now = k; if (c.vs->reads.empty()) vertex_constants(s, c.vs->reads); if (moves_on && !c.vs->place.known) vertex_place(s, c.vs->place); }
+        c.dirty &= ~VERTEX; bool before = vertex_as_before(c, s); if (!before) other_program(s); u64 k = before ? c.vertex_now : vertex_key(s); chip_stats.vertex_keys += !before; if (k != c.vertex_now || !c.vs) { Ticks t{ chip_stats.translating }; c.vs = vertex_part(s, k); c.vertex_now = k; if (c.vs->reads.empty()) vertex_constants(s, c.vs->reads); if (moves_on && !c.vs->place.known) vertex_place(s, c.vs->place); }
     }
     if (c.dirty & FRAGMENT) {
         c.dirty &= ~FRAGMENT; for (u32 i = 0; i < kTextures; i++) { c.kinds[i] = c.unit[i].kind; if (c.unit[i].on && c.kinds[i].compare && c.kinds[i].type == VK_IMAGE_VIEW_TYPE_CUBE) ONCE("rsx: unit %u compares with the depth in a cube, which is not written: if a shader reads it, that light is wrong", i); } std::span<const TextureKind, kTextures> kinds(c.kinds); u64 k = fragment_key(s, kinds); chip_stats.fragment_keys++;
@@ -300,6 +302,7 @@ static bool shaders(Chip& c, const State& s) {
 }
 static u32 units_used(const Chip& c) { return (c.fs->info.textures & 0xFFFF) | (c.vs->info.textures & 15) << kTextures; }
 static void textures(Chip& c, const State& s, u32 used) {
+    if (const bool fine = cut_outs_fine.load(std::memory_order_relaxed) && cut_out(s); fine != c.fine) { c.fine = fine; c.unit_bound &= ~0xFFFFu; }      // the same picture is looked up in another way
     auto components = [&](u32 i) { const u32 x = i < kTextures ? c.fs->info.components[i] : 15; return x ? x : 15; };
     if (c.fs != c.units_for) { c.units_for = c.fs; for (u32 m = used & c.unit_bound; m; m &= m - 1) { const u32 i = (u32)std::countr_zero(m); if (components(i) & ~c.unit_components[i]) c.unit_bound &= ~(1u << i); } }      // another program may look at more of a picture
     for (u32 m = used & ~c.unit_bound; m; m &= m - 1) {
@@ -417,19 +420,20 @@ static u64 steps_base; static bool draw(Chip& c, State& s, bool again) {
     VkCommandBuffer b = open_pass(c); c.recorded = c.touched = true;
     VkViewport second{}; VkRect2D second_part{};
     const Flat flat = game.flat ? game.flat(s, c.primitive, c.inline_data) : Flat{};
-    const bool all = fresh(c), other = all || c.dirty & STATE || !c.pipe || c.key.vertex != c.vertex_now || c.key.fragment != c.fragment_now || c.sent.topology != (u32)c.geo.topology || c.restart != c.geo.restart || flat.part != 1 || flat.from || c.was_flat;      // otherwise nothing that pipe_key() and dynamic_state() look at is new
+    const bool all = fresh(c), other = all || c.dirty & STATE || !c.pipe || c.key.vertex != c.vertex_now || c.key.fragment != c.fragment_now || c.sent.topology != (u32)c.geo.topology || c.restart != c.geo.restart || !flat.plain() || c.was_flat;      // otherwise nothing that pipe_key() and dynamic_state() look at is new
     if (other) { PipeKey k; pipe_key(c, s, k); if (!c.pipe || !(k == c.key)) { c.pipe = pipe_of(k, s, std::span<const TextureKind, kTextures>(c.kinds), c.vs, c.fs); c.key = k; } } const VkPipeline now = c.pipe->now.load(std::memory_order_acquire); if (!now) { chip_stats.lost++; return false; }     // it may become another one: the exact one, made in the background
     if (all || c.sent_pipe != now) { bind_pipe(b, *c.pipe, now); c.sent_pipe = now; chip_stats.binds++; }
     if (other) {
         Dynamic d; dynamic_state(c, s, d);
-    c.was_flat = flat.part != 1 || flat.from; if (const Flat& f = flat; c.was_flat) {      // a sign in a picture wider than 16:9: it takes only this part of the width, so its circles stay round
+    c.was_flat = !flat.plain(); if (const Flat& f = flat; c.was_flat) {      // a sign in a picture wider than 16:9: it takes only this part of the width, so its circles stay round
         const float w = d.viewport[0]; d.from = f.from * w; d.viewport[0] = f.part * w; const float x0 = d.from + d.scissor[0] * f.part, x1 = x0 + d.scissor[2] * f.part; d.scissor[0] = std::max(0, (s32)std::floor(x0)); d.scissor[2] = std::max(0, std::min((s32)std::ceil(x1), (s32)std::ceil(w)) - d.scissor[0]);
+        if (f.tall != 1 || f.top) { const float h = d.viewport[1]; d.low = f.top * h; d.viewport[1] = f.tall * h; const float y0 = d.low + d.scissor[1] * f.tall, y1 = y0 + d.scissor[3] * f.tall; d.scissor[1] = std::max(0, (s32)std::floor(y0)); d.scissor[3] = std::max(0, std::min((s32)std::ceil(y1), (s32)std::ceil(h)) - d.scissor[1]); }
         if (const s32 left = (s32)std::floor(d.from), right = (s32)std::ceil(d.from + d.viewport[0]); f.alone && c.bound.colour[0]) for (u32 k = 0; k < 2; k++) if (const s32 at = k ? right : 0, end = k ? (s32)std::ceil(w) : left; end > at) {
             VkClearAttachment black{ VK_IMAGE_ASPECT_COLOR_BIT, 0, {} }; black.clearValue.color.float32[3] = 1; const VkClearRect q{ { { at, 0 }, { (u32)(end - at), (u32)std::ceil(d.viewport[1]) } }, 0, 1 }; vkCmdClearAttachments(b, 1, &black, 1, &q);
         }
     }
-    if (flat.right >= 0) {                                             // two halves: the viewport and the scissor of the second one wait until the first is drawn
-        const float middle = d.from + d.viewport[0] / 2, x = flat.right * d.viewport[0] / flat.part, to = x + d.viewport[0] / 2; const s32 end = d.scissor[0] + d.scissor[2]; const float moved = x - d.from; second = { x, d.viewport[1], d.viewport[0], -d.viewport[1], 0, 1 };
+    if (flat.right > -1) {                                             // two halves: the viewport and the scissor of the second one wait until the first is drawn
+        const float middle = d.from + d.viewport[0] / 2, x = flat.right * d.viewport[0] / flat.part, to = x + d.viewport[0] / 2; const s32 end = d.scissor[0] + d.scissor[2]; const float moved = x - d.from; second = { x, d.low + d.viewport[1], d.viewport[0], -d.viewport[1], 0, 1 };
         const s32 from = std::max((s32)std::lround(to), d.scissor[0] + (s32)std::floor(moved)); second_part = { { from, d.scissor[1] }, { (u32)std::max(0, end + (s32)std::ceil(moved) - from), (u32)d.scissor[3] } }; d.scissor[2] = std::max(0, std::min(end, (s32)std::lround(middle)) - d.scissor[0]);
     }
     send_dynamic(c, b, d, all); c.restart = c.geo.restart; c.dirty &= ~STATE;
@@ -439,9 +443,11 @@ static u64 steps_base; static bool draw(Chip& c, State& s, bool again) {
     if (s(0x17CC) & 1) { if (c.active < 0) begin_query(c, b); } else end_query(c);
     if (c.condition == Chip::ASK) { VkConditionalRenderingBeginInfoEXT i{ VK_STRUCTURE_TYPE_CONDITIONAL_RENDERING_BEGIN_INFO_EXT }; i.buffer = c.condition_buffer; i.offset = c.condition_slot * 4; c.begin_condition(b, &i); }
     if (all) c.sent_index_buffer = VK_NULL_HANDLE;                    // also when this draw has no indices: the next one must not take it for bound
+    static VkPipeline told_pipe; const auto tell_about = [&] { if (!lost::mark) return; u64 x = 1ull << 31 | (u64)c.geo.count << 32; for (u32 i = 0; i < kTargets; i++) { if (i < c.key.targets && c.key.mask[i]) x |= 1ull << i; if (c.bound.colour[i]) x |= 1ull << (9 + i); } if (c.bound.depth) x |= 1ull << 13; if (c.what & 16) x |= 1ull << 4; if (c.active >= 0) x |= 1ull << 5; if (c.condition == Chip::ASK) x |= 1ull << 6; if (c.pipe->exact == Pipe::THERE) x |= 1ull << 7; if (now != told_pipe) { x |= 1ull << 8; told_pipe = now; } lost::about[0] = c.key.vertex; lost::about[1] = c.key.fragment; lost::about[2] = (u64)s(0x210) << 32 | s(0x214); lost::about[3] = x; };
+    tell_about();
     const auto paint = [&] { if (c.geo.indexed) { const VkBuffer indices_in = c.geo.ready ? shelf_memory().buffer : r.buffer; const VkIndexType type = c.geo.as_shorts ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32; if (indices_in != c.sent_index_buffer || type != c.sent_index_type) { vkCmdBindIndexBuffer(b, indices_in, 0, type); c.sent_index_buffer = indices_in; c.sent_index_type = type; } vkCmdDrawIndexed(b, c.geo.count, 1, (u32)((c.geo.ready ? c.geo.got.at : index_at) / (c.geo.as_shorts ? 2 : 4)), c.geo.as_shorts ? -(s32)c.geo.lowest : 0, 0); } else vkCmdDraw(b, c.geo.count, 1, 0, 0); };
     if (static const bool each = getenv("TMX_STEP_DRAWS") != nullptr; each) { char t[160]; snprintf(t, sizeof t, "draw %4u: %6u corners, program %llX %llX, colour %X %ux%u, report %u, condition %d", (u32)(chip_stats.draws - steps_base), c.geo.count, (unsigned long long)c.vertex_now, (unsigned long long)c.fragment_now, s(0x210), c.bound.width, c.bound.height, s(0x17CC) & 1, (int)c.condition); step_mark(t); }
-    paint(); if (flat.right >= 0) { vkCmdSetViewport(b, 0, 1, &second); vkCmdSetScissor(b, 0, 1, &second_part); paint(); c.sent.from = -1; c.sent.scissor[2] = -1; }
+    paint(); if (flat.right > -1) { vkCmdSetViewport(b, 0, 1, &second); vkCmdSetScissor(b, 0, 1, &second_part); paint(); c.sent.from = -1; c.sent.scissor[2] = -1; }
     if (moves_on && scene_draw(c, s) && s(0xA74) & 1 && s(0xA70) & 1 && !c.vs->info.textures && c.inline_data.empty())      // the scene: a target with two samples a pixel
     { if (!c.vs->place.known) vertex_place(s, c.vs->place); if (!c.vs->way_asked) moves_seen_first(c.vs); scene_depth = c.bound.depth; for (u32 i = 0; i < 4; i++) { scene_view[i] = c.vblock.clip_scale[i]; scene_view[i + 4] = c.vblock.clip_offset[i]; } scene_view[4] -= shifted(c, 0); scene_view[5] -= shifted(c, 1);
         moves_note(s, c.vs->place, c.vertex_now, c.vs->info.attributes, c.indexed, c.parts, { c.vs, r.buffer, c.sent_index_buffer, c.offsets[0], (u32)c.geo.topology, c.sent.cull, c.sent.front, c.geo.count, (u32)((c.geo.ready ? c.geo.got.at : index_at) / (c.geo.as_shorts ? 2 : 4)), c.geo.as_shorts ? -(s32)c.geo.lowest : 0, (u8)c.geo.as_shorts, c.geo.indexed, c.geo.restart }, c.vblock); if (std::abs(scene_view[0]) < 0.99f || std::abs(scene_view[1]) < 0.99f) scene_halves = true; }

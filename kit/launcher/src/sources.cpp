@@ -1,7 +1,10 @@
 #include "sources.h"
 #include <algorithm>
 #include <cstring>
+#include <format>
 #include <iterator>
+#include <map>
+#include <set>
 #include <windows.h>
 #include <bcrypt.h>
 #include <shlobj.h>
@@ -41,6 +44,27 @@ Library library_kind(std::string& b, const std::string& sha) {
     const std::string v = game_file().system_version; const auto digit = [&](size_t i) { return v[i] - '0'; }; const char high_ = (char)(digit(1) << 4 | digit(3)), low_ = (char)(digit(4) << 4); std::string c = b; for (auto [h, l] : most->second) c[h + 2] = 0, c[h + 3] = high_, c[l + 2] = low_, c[l + 3] = 0;      // "04.92": 0x49, 0x2000
     if (sha1_in(c) != sha) return Library::OTHER; b = std::move(c); return Library::SAME;
 }
+// ---- names that another program has changed. Images and copies are made by many programs, and some cut long names, or put _ for a dot. The contents are whole then, and the game finds no film and no speech (29 December 2026, a player's report: 593 files, all of them, and 108 "not there")
+static std::string lowered(std::string s) { for (char& c : s) if (c >= 'A' && c <= 'Z') c += 32; return s; } static std::string letters(const std::string& path) { std::string o; for (char c : lowered(path.substr(path.rfind('/') + 1))) if (isalnum((unsigned char)c)) o += c; return o; }
+const char* disc_names_from = kDiscNames;
+const std::vector<GameFile::Sized>& disc_names() { static const std::vector<GameFile::Sized> v = [] { std::vector<GameFile::Sized> v; for (const char* p = disc_names_from; *p;) { const char* e = strchr(p, '\n'); if (!e) e = p + strlen(p); char* x; const uint64_t n = strtoull(p, &x, 10); if (x < e) v.push_back({ n, std::string((const char*)x + 1, e) }); p = *e ? e + 1 : e; } return v; }(); return v; }
+std::vector<std::pair<size_t, std::string>> true_names(const std::vector<GameFile::Sized>& have, std::vector<std::string>* absent) {
+    std::map<std::string, size_t> there; for (size_t i = 0; i < have.size(); i++) there.emplace(lowered(have[i].path), i); std::vector<const GameFile::Sized*> gone; std::set<size_t> right; for (auto& w : disc_names()) if (auto i = there.find(lowered(w.path)); i == there.end()) gone.push_back(&w); else right.insert(i->second); std::vector<std::pair<size_t, std::string>> r; if (gone.empty()) return r;
+    auto folder = [](const std::string& p) { return lowered(p.substr(0, p.rfind('/') + 1)); }; std::multimap<std::pair<std::string, uint64_t>, size_t> free; for (size_t i = 0; i < have.size(); i++) if (!right.count(i) && have[i].bytes) free.insert({ { folder(have[i].path), have[i].bytes }, i });
+    struct Pair { size_t alike, want, i; }; std::vector<Pair> all; for (size_t k = 0; k < gone.size(); k++) for (auto [a, b] = free.equal_range({ folder(gone[k]->path), gone[k]->bytes }); a != b; ++a) { const std::string x = letters(gone[k]->path), y = letters(have[a->second].path); size_t n = 0; while (n < x.size() && n < y.size() && x[n] == y[n]) n++; if (n >= std::min<size_t>({ 6, x.size(), y.size() }) && n) all.push_back({ n, k, a->second }); }      // same folder, same length to the byte, and it begins with the same letters
+    std::stable_sort(all.begin(), all.end(), [](auto& a, auto& b) { return a.alike > b.alike; }); std::set<size_t> done, used; for (auto& p : all) if (!done.count(p.want) && !used.count(p.i)) done.insert(p.want), used.insert(p.i), r.push_back({ p.i, gone[p.want]->path }); if (absent) for (size_t k = 0; k < gone.size(); k++) if (!done.count(k) && gone[k]->bytes) absent->push_back(gone[k]->path); return r;      // an empty file is no loss
+}
+static std::vector<std::string> not_there(const fs::path& disc) { std::vector<std::string> v; for (auto& w : disc_names()) if (!is_file(disc / fs::u8path(w.path))) v.push_back(w.path); return v; }
+static std::vector<GameFile::Sized> files_of(const fs::path& disc) {
+    std::vector<GameFile::Sized> have; std::error_code e; for (auto i = fs::recursive_directory_iterator(disc, fs::directory_options::skip_permission_denied, e); !e && i != fs::recursive_directory_iterator(); i.increment(e)) if (std::error_code w; i->is_regular_file(w)) { std::string n = utf8(i->path().lexically_relative(disc)); std::replace(n.begin(), n.end(), '\\', '/'); have.push_back({ i->file_size(w), n }); } return have;
+}
+std::vector<std::pair<std::string, std::string>> mend_names(const fs::path& disc) {
+    std::vector<std::pair<std::string, std::string>> done; if (disc_names().empty() || !is_dir(disc) || not_there(disc).empty()) return done; const auto have = files_of(disc); std::error_code e;
+    for (auto& [i, to] : true_names(have, nullptr)) { fs::rename(disc / fs::u8path(have[i].path), disc / fs::u8path(to), e); if (!e) done.push_back({ have[i].path, to }); } return done;
+}
+static std::vector<std::string> gone_from(const fs::path& folder) { std::vector<std::string> v; if (!not_there(folder).empty()) true_names(files_of(folder), &v); return v; }      // under no name at all
+static void no_loss(std::vector<std::string>& v) { std::erase_if(v, [](auto& n) { return n.find("/USRDIR/") == n.npos; }); }      // the pictures for the console's menu
+static std::string lacks(std::vector<std::string> v) { no_loss(v); return v.empty() ? "" : v.size() == 1 ? " One of its files is missing: " + v[0] + ". The game can be installed, but something will not be there in it." : std::format(" {} of its files are missing, for example {}. The game can be installed, but films or voices will not be there in it.", v.size(), v[0]); }
 // ---- disc images
 Image::~Image() { if (handle) CloseHandle(handle); }
 bool Image::raw(uint64_t at, void* to, size_t n) { while (n) { OVERLAPPED o{}; o.Offset = (DWORD)at; o.OffsetHigh = (DWORD)(at >> 32); DWORD got = 0, want = (DWORD)std::min<size_t>(n, 1 << 26); if (!ReadFile(handle, to, want, &got, &o) || !got) return false; at += got; n -= got; to = (char*)to + got; } return true; }
@@ -48,13 +72,26 @@ bool Image::folder(uint32_t sector, uint32_t bytes, const std::string& path, int
     if (depth > 12 || bytes > 64 << 20) return false; std::vector<uint8_t> d(bytes); if (!raw((uint64_t)sector * 2048, d.data(), bytes)) return false;
     for (size_t at = 0; at + 33 < d.size();) {
         uint8_t len = d[at]; if (!len) { at = (at / 2048 + 1) * 2048; continue; } if (len < 34 || at + len > d.size()) return false; const uint8_t* e = &d[at]; at += len; uint32_t where = le(e + 2, 4), size = le(e + 10, 4); uint8_t flags = e[25], n = e[32]; if (33 + n > len) return false; if (n == 1 && e[33] <= 1) continue;
-        std::string name((const char*)e + 33, n); if (size_t c = name.find(';'); c != name.npos) name.resize(c); if (!name.empty() && name.back() == '.' && !(flags & 2)) name.pop_back(); std::string full = path + name; if (name.find_first_of("/\\:") != name.npos || name == "..") return false;
-        if (flags & 2) { if (head && full != "PS3_GAME") continue; if (!folder(where, size, full + "/", depth + 1)) return false; continue; } if (full.compare(0, 11, "PS3_UPDATE/")) end = std::max(end, (uint64_t)where * 2048 + size); if (!files.empty() && files.back().path == full) { files.back().pieces.push_back({ (uint64_t)where * 2048, size }); files.back().bytes += size; } else files.push_back({ full, size, { { (uint64_t)where * 2048, size } } });
+        std::string name((const char*)e + 33, n); if (wide) { std::wstring w; for (int i = 0; i + 1 < n; i += 2) w += (wchar_t)(e[33 + i] << 8 | e[34 + i]); name.assign(w.size() * 3, 0); name.resize((size_t)WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), name.data(), (int)name.size(), nullptr, nullptr)); } if (size_t c = name.find(';'); c != name.npos) name.resize(c); if (!name.empty() && name.back() == '.' && !(flags & 2)) name.pop_back(); std::string full = path + name; if (name.find_first_of("/\\:") != name.npos || name == "..") return false;
+        if (flags & 2) { if (head && full != "PS3_GAME") continue; if (!folder(where, size, full + "/", depth + 1)) return false; continue; } if (full.compare(0, 11, "PS3_UPDATE/")) end = std::max(end, (uint64_t)where * 2048 + size); /* the same name once more: the next piece of a large file, or another file whose name was cut to the same (then it is told apart, and the list of the disc says by the length which it is) */ const bool same = !files.empty() && last == full; if (same && (more || files.back().pieces.back().bytes >= 0xFFFFF800u)) { files.back().pieces.push_back({ (uint64_t)where * 2048, size }); files.back().bytes += size; } else { again = same ? again + 1 : 1; files.push_back({ same ? full + "~" + std::to_string(again) : full, size, { { (uint64_t)where * 2048, size } } }); } last = full; more = flags & 0x80;
     } return true;
 }
 bool Image::open(const fs::path& p, bool only_head) {
+    absent.clear(); if (!lists(p, only_head)) return false; if (head || disc_names().empty()) return true; std::vector<GameFile::Sized> have; for (auto& f : files) have.push_back({ f.bytes, f.path });
+    std::map<std::string, const std::string*> true_case; for (auto& w : disc_names()) true_case[lowered(w.path)] = &w.path; for (auto& f : files) if (auto t = true_case.find(lowered(f.path)); t != true_case.end()) f.path = *t->second;
+    for (auto& [i, to] : true_names(have, &absent)) { if (!files[i].pieces.empty()) first_names.emplace(files[i].pieces[0].at, files[i].path); files[i].path = to; }
+    for (auto& w : disc_names()) if (auto* f = find(w.path); f ? f->bytes != w.bytes : false) absent.push_back(w.path); return true;
+}
+bool Image::lists(const fs::path& p, bool only_head) {
     files.clear(); head = only_head; end = 0; if (handle) CloseHandle(handle); handle = CreateFileW(far_name(p).c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr); if (handle == INVALID_HANDLE_VALUE) { handle = nullptr; error = "The disc image cannot be opened."; return false; }
-    uint8_t v[2048]; if (!raw(16 * 2048, v, 2048) || memcmp(v + 1, "CD001", 5) || v[0] != 1) { error = "This file is not a disc image."; return false; } if (!folder(le(v + 156 + 2, 4), le(v + 156 + 10, 4), "", 0)) { error = "The disc image is damaged: its list of files cannot be read."; return false; } return true;
+    uint8_t v[2048]; if (!raw(16 * 2048, v, 2048) || memcmp(v + 1, "CD001", 5) || v[0] != 1) { error = "This file is not a disc image."; return false; } wide = false; first_names.clear(); const bool ok = folder(le(v + 156 + 2, 4), le(v + 156 + 10, 4), "", 0);
+    // An image that a program on a PC made out of a folder can have two lists of the same files: names in the first one are cut to about 30 letters, in capitals and with one dot at most, and only the second one (Joliet, two bytes a letter, up to 64) has the true ones. A disc of the PS3 has true names in the first. The list that says more is taken
+    for (int k = 17; k < 32; k++) {
+        uint8_t w[2048]; if (!raw(k * 2048, w, 2048) || memcmp(w + 1, "CD001", 5) || w[0] == 255) break; if (w[0] != 2 || w[88] != '%' || w[89] != '/' || !strchr("@CE", w[90]) || !w[90]) continue;
+        auto one = std::move(files); const uint64_t one_end = end; files.clear(); end = 0; wide = true; const bool two = folder(le(w + 156 + 2, 4), le(w + 156 + 10, 4), "", 0); wide = false;
+        auto says = [](const std::vector<File>& l) { size_t n = 0, little = 0; for (auto& f : l) for (char c : f.path) n++, little += c >= 'a' && c <= 'z'; return std::pair(n, little); }; if (two && (!ok || (files.size() >= one.size() && says(files) > says(one)))) { if (ok) for (auto& f : one) if (f.bytes && !f.pieces.empty()) first_names[f.pieces[0].at] = f.path; return true; } files = std::move(one); end = one_end; break;
+    }
+    if (!ok) { error = "The disc image is damaged: its list of files cannot be read."; return false; } return true;
 }
 const Image::File* Image::find(const std::string& p) const { for (auto& f : files) if (!_stricmp(f.path.c_str(), p.c_str())) return &f; return nullptr; }
 bool Image::read(const File& f, uint64_t at, void* to, size_t n) { for (auto& p : f.pieces) { if (at >= p.bytes) { at -= p.bytes; continue; } size_t k = (size_t)std::min<uint64_t>(n, p.bytes - at); if (!raw(p.at + at, to, k)) return false; to = (char*)to + k; n -= k; at = 0; if (!n) return true; } return !n; }
@@ -78,12 +115,13 @@ Found check_disc(const fs::path& p) {
         if (x == ".pkg") { f.message = "This is a package, not the disc. Choose the disc image or the folder with PS3_GAME."; return f; } f.image = true; Image i; if (!i.open(p)) { f.message = i.error; return f; } auto* s = i.find("PS3_GAME/PARAM.SFO"); if (!s) { f.message = "This disc image is not a PlayStation 3 disc: it has no PS3_GAME folder."; return f; }
         std::string b((size_t)std::min<uint64_t>(s->bytes, 1 << 16), 0); if (!i.read(*s, 0, b.data(), b.size())) { f.message = "The disc image ends too early: it is not complete."; return f; } if (!about_disc(read_sfo(b), f)) { if (f.id.empty()) f.id = sfb_id(i); return f; } if (size_of(p) < i.end) { f.message = "The disc image ends too early: it is not complete."; return f; }
         for (auto& k : game_file().samples) { auto* q = i.find(k.path); if (!q || q->bytes != k.bytes) { f.message = k.path + (q ? " has another size than on the disc" : " is missing") + ": the disc image is damaged or not complete."; return f; } } auto* q = i.find("PS3_GAME/USRDIR/EBOOT.BIN"); char m[4] = {}; if (!q || !i.read(*q, 0, m, 4) || memcmp(m, "SCE\0", 4)) { f.message = "This disc image is encrypted: this program can see that it is a PlayStation 3 disc, but not read what is in it. A decrypted copy of your disc is needed: an .iso, or a folder with PS3_GAME in it. The program that copied your disc can usually save it decrypted too."; return f; }
-        for (auto& k : i.files) if (k.path.compare(0, 11, "PS3_UPDATE/")) f.bytes += k.bytes; f.at = p; f.ok = true; f.message = game_file().title + ", " + game_file().edition_short + " (" + title_id() + "): a disc image."; return f;
+        for (auto& k : i.files) if (k.path.compare(0, 11, "PS3_UPDATE/")) f.bytes += k.bytes; /* two files whose names were cut to the same, for example: many programs keep only one of them */ no_loss(i.absent); if (!i.absent.empty()) { f.message = (i.absent.size() == 1 ? "One file of the game is missing or damaged in this disc image: " + i.absent[0] : std::format("{} files of the game are missing or damaged in this disc image, for example {}", i.absent.size(), i.absent[0])) + ". Make the image again, or choose a folder with PS3_GAME in it."; f.bytes = 0; return f; }
+        f.at = p; f.ok = true; f.message = game_file().title + ", " + game_file().edition_short + " (" + title_id() + "): a disc image."; return f;
     }
     if (!is_dir(p)) { f.message = "This folder is not there any more."; return f; } fs::path r = p; std::string n = utf8(r.filename()); if (is_dir(r / "PS3_GAME")) {} else if (!_stricmp(n.c_str(), "PS3_GAME")) r = r.parent_path(); else if (!_stricmp(n.c_str(), "USRDIR") && !_stricmp(utf8(r.parent_path().filename()).c_str(), "PS3_GAME")) r = r.parent_path().parent_path();
     else { fs::path one; int found = 0; for (auto i = fs::directory_iterator(r, fs::directory_options::skip_permission_denied, e); !e && i != fs::directory_iterator(); i.increment(e)) if (std::error_code w; i->is_directory(w) && is_dir(i->path() / "PS3_GAME")) { std::string b; slurp(i->path() / "PS3_GAME/PARAM.SFO", b); if (read_sfo(b)["TITLE_ID"] == title_id()) one = i->path(), found++; } if (found != 1) { if (store_edition(r, f)) return f; f.message = is_file(r / "PARAM.SFO") && is_dir(r / "USRDIR") ? "This is an installed update or game, not a copy of the disc. Choose the folder that holds PS3_GAME." : "There is no PS3_GAME folder in it. Choose the folder that a copy of the disc was made into."; return f; } r = one; }
     std::string b; if (!slurp(r / "PS3_GAME/PARAM.SFO", b)) b.clear(); if (!about_disc(read_sfo(b), f)) return f; if (too_long(r, (size_t)game_file().longest_name)) { f.message = kTooLong; return f; } for (auto& k : game_file().samples) if (uint64_t s = size_of(r / fs::u8path(k.path)); s != k.bytes) { f.message = k.path + (is_file(r / fs::u8path(k.path)) ? " has another size than on the disc" : " is missing") + ": the copy is damaged or not complete. Copy the disc again."; return f; }
-    f.at = r; f.ok = true; f.message = game_file().title + ", " + game_file().edition_short + " (" + title_id() + "): a folder."; return f;
+    f.at = r; f.ok = true; f.message = game_file().title + ", " + game_file().edition_short + " (" + title_id() + "): a folder." + lacks(gone_from(r)); return f;
 }
 // ---- the update, installed (a folder with PARAM.SFO) or still in its packages (packages.cpp)
 static bool ends_in(const fs::path& p, const char* x) { return !_stricmp(utf8(p.extension()).c_str(), x); }

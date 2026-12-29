@@ -7,6 +7,12 @@
 #include "vk.h"
 #include <algorithm>
 #include "fsr3/made/miniz.h"
+#ifndef _WIN32
+#include <windows.h>
+#include "fsr3/api/internal/ffx_internal_types.h"
+#undef FFX_SDK_DEFAULT_CONTEXT_SIZE                                    // AMD's number of words for a context counts on letters of 2 bytes in the names; Linux has 4
+#define FFX_SDK_DEFAULT_CONTEXT_SIZE (1024 * 256)
+#endif
 #include "fsr3/api/internal/ffx_assert.cpp"
 #include "fsr3/api/internal/ffx_message.cpp"
 #include "fsr3/api/internal/ffx_object_management.cpp"

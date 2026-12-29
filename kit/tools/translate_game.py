@@ -5,7 +5,7 @@ The same recipe for a player's PC is launcher/code/prepare.txt."""
 import subprocess, sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent)); import game_file, where
-K = where.enter(); a = sys.argv[1:]; jobs = []; G = game_file.of()
+K = where.enter(); a = sys.argv[1:]; jobs = []; G = game_file.of().as_it_lies()      # with the version of a program that the player may bring, if that one lies in exe
 if '--jobs' in a: i = a.index('--jobs'); jobs = a[i:i + 2]; del a[i:i + 2]
 STEPS = ('libraries', 'images', 'ppu', 'spu'); want = a or STEPS
 if set(want) - set(STEPS): sys.exit(__doc__)

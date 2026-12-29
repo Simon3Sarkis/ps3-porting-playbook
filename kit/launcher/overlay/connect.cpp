@@ -47,16 +47,17 @@ static bool ask_first(HWND h) {
         if (a == Answer::YES) { sure = true; PostMessageW((HWND)h, WM_CLOSE, 0, 0); } else log("the player stays"); question = false; return 0; }, h, 0, nullptr)); return true;
 }
 static constexpr UINT kTakeOver = WM_APP + 77;                        // the window was there before the game: what its messages said until now
+static HCURSOR own_shape(HWND h) { RECT c{}; GetClientRect(h, &c); return ui::menu_cursor(rex::ui::MenuCursorHeight((uint32_t)std::max(c.bottom, (LONG)600), 1), GetKeyState(VK_LBUTTON) < 0); }      // at once in the right shape: Windows' arrow first and ours behind it was seen while the mouse moved fast (a player, 27 December 2026)
 static void own_pointer(HWND h, UINT m, LPARAM b) {                   // where the port shows Windows' arrow, the game's menus have the port's own pointer
     if (!(m == WM_SETCURSOR && LOWORD(b) == HTCLIENT) && m != WM_TIMER && m != WM_APP + 78) return; if (GetCursor() != LoadCursorW(nullptr, (LPCWSTR)IDC_ARROW)) return; RECT c; POINT p; if (!GetClientRect(h, &c)) return; if (m != WM_SETCURSOR && !(GetCursorPos(&p) && WindowFromPoint(p) == h && ScreenToClient(h, &p) && PtInRect(&c, p))) return;
-    SetCursor(ui::menu_cursor(rex::ui::MenuCursorHeight((uint32_t)std::max(c.bottom, (LONG)600), 1), GetKeyState(VK_LBUTTON) < 0));
+    SetCursor(own_shape(h));
 }
 static bool message(HWND h, UINT m, WPARAM a, LPARAM b, LRESULT& r) {
     if (m == WM_CLOSE) { if (ask_first(h)) { r = 0; return true; } sound_quiet = true; }      // the window is gone at once, so the sound is too
     if (m == WM_ACTIVATEAPP) pause_self(PAUSE_BACKGROUND, !a);      // another program has the front, or we have it again. Only a window that had it hears that it has lost it
     if (m == WM_QUERYENDSESSION) { r = TRUE; return true; } if (m == WM_ENDSESSION && a) { r = 0; for (int i = 0; i < 40 && saves_running(); i++) Sleep(100); finish(0, "Windows is being shut down or the user logs off"); }
     if (m == kTakeOver) { r = 0; LRESULT x; if (theirs.message) { theirs.message(h, WM_CREATE, 0, 0, x); if (GetForegroundWindow() == h) theirs.message(h, WM_ACTIVATE, WA_ACTIVE, 0, x); } return true; }
-    window = h; if (m == WM_CREATE) for (int big : { 0, 1 }) if (HANDLE i = LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(big ? SM_CXICON : SM_CXSMICON), GetSystemMetrics(big ? SM_CYICON : SM_CYSMICON), LR_SHARED)) PostMessageW(h, WM_SETICON, big, (LPARAM)i);       // the port's own icon
+    window = h; own_arrow = [](void* w) -> void* { return own_shape((HWND)w); }; if (m == WM_CREATE) for (int big : { 0, 1 }) if (HANDLE i = LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(big ? SM_CXICON : SM_CXSMICON), GetSystemMetrics(big ? SM_CYICON : SM_CYSMICON), LR_SHARED)) PostMessageW(h, WM_SETICON, big, (LPARAM)i);       // the port's own icon
     if (!asking && ov::message(h, m, a, b, r)) return true; bool done = theirs.message && theirs.message(h, m, a, b, r); own_pointer(h, m, b); return done;
 }
 static void picture_of(const gpu::Cover& t) {                         // on black where the game shows through

@@ -1,20 +1,25 @@
 // See upscale_fetch.h
 #include "upscale_fetch.h"
 #include "upscale_inner.h"
+#ifdef _WIN32
 #include <winhttp.h>
+#pragma comment(lib, "winhttp.lib")
+#else
+#include <sys/wait.h>
+#endif
 #include <algorithm>
 #include <cstring>
 #include <mutex>
 #include <thread>
-#pragma comment(lib, "winhttp.lib")
 namespace tmx::rt::gpu::upscale {
 static std::mutex m; static Fetching now_; static std::string text; static std::atomic<bool> halt; static bool new_ones[MAKERS];
-#ifdef TMX_FETCH_TEST
+#if defined(TMX_FETCH_TEST) && defined(_WIN32)
 wchar_t test_host[] = L"127.0.0.1"; int test_port = getenv("TMX_FETCH_PORT") ? atoi(getenv("TMX_FETCH_PORT")) : 0;      // only in test programs: a server on this PC, without encryption
 #endif
 static void set_state(Fetch s, const char* trouble = nullptr) { std::lock_guard l(m); now_.state = s; now_.trouble = trouble; }
 static std::wstring wide(const char* s) { std::wstring w; while (*s) w += (wchar_t)(unsigned char)*s++; return w; }      // our own names, all plain letters
 // One file from GitHub's place for the files of projects, over HTTPS, without following it anywhere else. Written beside its place, checked, then put there
+#ifdef _WIN32
 static const char* bring(const Far& f, const std::wstring& to) {
     struct Close { HINTERNET h = nullptr; ~Close() { if (h) WinHttpCloseHandle(h); } } s, c, r; s.h = WinHttpOpen(L"upscaler-files", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0); if (!s.h) return "net"; WinHttpSetTimeouts(s.h, 10000, 10000, 15000, 20000);
 #ifdef TMX_FETCH_TEST
@@ -28,6 +33,15 @@ static const char* bring(const Far& f, const std::wstring& to) {
     while (!bad) { DWORD got = 0, put = 0; if (halt) { bad = "stop"; break; } if (!WinHttpReadData(r.h, b.data(), (DWORD)b.size(), &got)) { bad = "net"; break; } if (!got) break; all += got; if (all > f.bytes) { bad = "wrong"; break; } if (!WriteFile(h, b.data(), got, &put, nullptr) || put != got) { bad = "disk"; break; } std::lock_guard l(m); now_.done += got; }
     CloseHandle(h); if (!bad && all != f.bytes) bad = "net"; if (!bad && !right(part, f)) bad = "wrong"; if (!bad && !MoveFileExW(part.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING)) bad = "disk"; if (bad) DeleteFileW(part.c_str()); return bad;
 }
+#else
+static const char* bring(const Far& f, const std::wstring& to) {      // Linux has no such library that is always there: the setup of the installation brings it (linux_setup/engine/newer.py, maker), as it does for "Check for updates". It says every quarter second how much has come
+    const char* s = getenv("PORT_SETUP"); const std::wstring part = to + L".part"; std::string w; for (wchar_t c : part) w += c == L'\\' ? '/' : c < 128 ? (char)c : '?'; { char b[8192]; const int n = WideCharToMultiByte(CP_UTF8, 0, part.c_str(), -1, b, sizeof b, nullptr, nullptr); if (n <= 0) return "disk"; w = b; std::replace(w.begin(), w.end(), '\\', '/'); }
+    if (!s || !*s) { log("upscaling: the setup of the installation is not there: nothing can be downloaded"); return "net"; } const auto quoted = [](const std::string& x) { std::string r = "'"; for (char c : x) if (c == '\'') r += "'\\''"; else r += c; return r + "'"; };
+    FILE* p = popen((quoted(s) + " --new-version maker " + quoted(f.address) + " " + std::to_string(f.bytes) + " " + quoted(w) + " 2>/dev/null").c_str(), "r"); if (!p) return "net"; const char* bad = nullptr; uint64_t all = 0; char line[64];
+    while (fgets(line, sizeof line, p)) { const uint64_t n = strtoull(line, nullptr, 10); if (halt) { bad = "stop"; break; } if (n > all && n <= f.bytes) { std::lock_guard l(m); now_.done += n - all; all = n; } }      // stopped: it ends by itself with the next number it cannot say
+    const int r = pclose(p), code = WIFEXITED(r) ? WEXITSTATUS(r) : 10; if (!bad && code) bad = code == 13 ? "disk" : code == 14 ? "wrong" : "net"; if (!bad && !right(part, f)) bad = "wrong"; if (!bad && !MoveFileExW(part.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING)) bad = "disk"; if (bad) DeleteFileW(part.c_str()); return bad;
+}
+#endif
 static std::wstring place(const Pack& p) { const std::wstring all = upscaler_folder(); for (size_t i = all.find(L'\\', 3); i != all.npos; i = all.find(L'\\', i + 1)) CreateDirectoryW(all.substr(0, i).c_str(), nullptr); const std::wstring d = all + wide(p.folder) + L"\\"; CreateDirectoryW(d.c_str(), nullptr); return d; }
 static void ended(const Pack& p, const std::wstring& d, const char* bad) { if (bad) { remove_pack(p, d); const bool stopped = !strcmp(bad, "stop"); log("upscaling: %s: %s", p.title, stopped ? "stopped" : bad); set_state(stopped ? Fetch::STOPPED : Fetch::FAILED, stopped ? nullptr : bad); } }
 bool ask(Maker k) {

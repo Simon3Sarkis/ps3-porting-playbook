@@ -35,7 +35,7 @@ static std::atomic<bool> resting; void rest(bool on) { resting = on; }
 static u32 model_of(Maker m) { return m == DLSS ? preset_wanted.load() : 0; }
 Choice wanted() { const Maker m = (Maker)maker_wanted.load(); return { m, step_of(m), model_of(m) }; }
 const char* why_not(Maker m) { if (m == OFF) return nullptr; if (!doors[m]) return "absent"; if (!effects) return "effects"; const char *b = broken[m], *f = files_now ? files_now(m) : nullptr; return f && (!b || !strcmp(b, "files")) ? f : b; }
-bool card_can(Maker m) { const char* b = broken[m]; return doors[m] && !(b && !strcmp(b, "card")); }
+bool card_can(Maker m) { const char* b = broken[m]; return doors[m] && !(b && (!strcmp(b, "card") || !strcmp(b, "linux"))); }
 bool can(Maker m) { return !why_not(m); }
 Choice now() { if (resting) return {}; Maker m = (Maker)maker_wanted.load(); if (m != OFF && !can(m)) m = m != FSR3 && can(FSR3) ? FSR3 : OFF; return { m, step_of(m), model_of(m) }; }
 double ratio_now() { const Choice c = now(); const Step* l; return c.maker == OFF || !steps(c.maker, l) ? 0 : l[c.step].ratio; }

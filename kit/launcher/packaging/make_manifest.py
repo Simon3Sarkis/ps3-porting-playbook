@@ -10,7 +10,7 @@ rows = json.loads(Path(sys.argv[1]).read_text('utf-8')); here = where.GAME / 'la
 for r in rows:
     key = f"{r['part']}/{r['name']}"
     if r['is_key'] or len(r['values']) < 2: continue      # RecompLauncher refuses the whole file when a row has one choice only: the sound outputs of a PC are not known while packing. The row stays in the game and in its settings program
-    settings.append({'id': r['key'], 'label': r['label'], 'help': r['help'], 'group': r['page'], 'choices': [{'label': v['label'], 'set': {key: v['value']}} for v in r['values']], 'defaults': {key: r['otherwise']}})
+    settings.append({'id': r['key'], 'label': r['label'], 'help': r['help'], 'group': r['page'], 'choices': [{'label': v['label'], 'set': {key: v['value'], **v.get('with', {})}} for v in r['values']], 'defaults': {key: r['otherwise'], **next((v.get('with', {}) for v in r['values'] if v['value'] == r['otherwise']), {})}})
 # [buttons] is left out: those are buttons of a controller, and the launcher's page would write names of keys into them. They are changed in the game: PC SETTINGS, CONTROLLER BUTTONS
 names = {'Return': 'Enter', 'Escape': 'Esc', 'Shift': 'Left Shift', 'Ctrl': 'Left Ctrl', 'Alt': 'Left Alt', 'Up': 'Up arrow', 'Down': 'Down arrow', 'Left': 'Left arrow', 'Right': 'Right arrow', 'Mouse Left': 'Left mouse button', 'Mouse Right': 'Right mouse button',
          'Mouse Middle': 'Middle mouse button', 'Mouse 4': 'Mouse button 4', 'Mouse 5': 'Mouse button 5', 'Wheel Up': 'Wheel up', 'Wheel Down': 'Wheel down'}      # what RecompLauncher calls a key, and what settings.ini calls it (options.cpp, kKeys). A name the game does not know leaves the action on its old keys

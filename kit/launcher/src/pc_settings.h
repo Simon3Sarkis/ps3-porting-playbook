@@ -24,7 +24,7 @@ std::vector<Row> rows(std::string_view page = {});                    // of one 
 bool row(std::string_view key, Row& out);                             // false: there is no such row (or players may not see it yet)
 std::string value(std::string_view key);                              // as it stands in the file, "1280x704"; empty: no such row
 // Changing. Each one works at once where Row::live is true. Nothing of it is written before save(): the player is asked first (menu_book.cpp, overlay/connect.cpp)
-bool set(std::string_view key, int index); bool set_value(std::string_view key, const std::string& value);       // false: no such row or choice, or not possible on this PC
+bool set(std::string_view key, int index); bool set_value(std::string_view key, const std::string& value, bool with = true);       // false: no such row or choice, or not possible on this PC
 bool step(std::string_view key, int by, double now);                  // a number: one up or down; more, to round numbers, when it is called many times quickly. now: seconds
 bool set_keys(std::string_view key, const std::string& names);        // "W, Up arrow"; the names come from key_name(). Takes the keys away from no other row: see key_used_by
 void defaults(std::string_view page = {});                            // one page, or everything
@@ -49,6 +49,7 @@ bool can_set_up();                                                    // false u
 // ---- for the port itself, not for menus
 bool started(); void start(const std::wstring& file); void finish();                  // finish: what is not saved is gone
 void on_change(std::function<void(const std::string& part, const std::string& name, const std::string& value)>);       // told of every changed row that is live, on the thread that changed it. Add as many as wanted
-struct Pc { int width = 0, height = 0, graphics_memory = 0; std::string graphics; bool built_in() const { return graphics_memory < 1500; } }; Pc this_pc(); std::string suits(const ui::Option&, const Pc&);       // the main display in pixels, the graphics card's own memory in MB and its name; built_in: it shares the PC's memory; the value of the first start and of defaults() on such a PC
+struct Pc { int width = 0, height = 0, graphics_memory = 0; std::string graphics; bool built_in() const { return graphics_memory < 1500; } }; Pc this_pc(); std::string key_default(const ui::Option&, const std::function<std::string(const ui::Option&)>& now);      // the value of a key or button without an entry: that of the chosen set of buttons
+std::string suits(const ui::Option&, const Pc&);       // the main display in pixels, the graphics card's own memory in MB and its name; built_in: it shares the PC's memory; the value of the first start and of defaults() on such a PC
 void add_update(); enum class Leave { quit, restart, setup, update }; void on_leave(std::function<void(Leave)>);
 }

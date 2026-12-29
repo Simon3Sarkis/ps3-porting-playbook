@@ -197,4 +197,8 @@
  ('rsx.cpp', 'paint(); c.sent.from = -1; c.sent.scissor[2] = -1; }', 'paint(); c.sent.from = -1; }', 'rsx'),
  ('rsx.cpp', 'to = x + d.viewport[0] / 2;', 'to = x;', 'rsx'),
  ('rsx.cpp', '(s32)std::lround(middle)) - d.scissor[0])', 'end) - d.scissor[0])', 'rsx'),
+ ('rsx.cpp', 's.other = nullptr; if (game.vertex_program', 'if (game.vertex_program', 'rsx'),
+ ('rsx.cpp', 'if (!before) other_program(s);', '', 'rsx'),
+ ('rsx.cpp', 'c.fine = fine; c.unit_bound &= ~0xFFFFu;', 'c.fine = fine;', 'rsx'),
+ ('rsx.cpp', 'cut_outs_fine.load(std::memory_order_relaxed) && cut_out(s); fine != c.fine', 'cut_outs_fine.load(std::memory_order_relaxed); fine != c.fine', 'rsx'),
 ]

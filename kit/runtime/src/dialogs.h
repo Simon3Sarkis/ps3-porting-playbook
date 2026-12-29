@@ -21,6 +21,7 @@ u32 dialog_open(const Dialog& d, Then then = {});                     // `then` 
 bool dialog_is_open(u32 id);
 Answer dialog_wait(u32 id);                                           // for functions that hold the game up until the player has decided
 inline Answer dialog_ask(const Dialog& d) { return dialog_wait(dialog_open(d)); }
+inline void* (*own_arrow)(void* window) = nullptr;                                // the port's own pointer in place of Windows' arrow, asked with every move of the mouse
 void dialog_progress(u32 id, u32 bar, u32 percent);
 void dialog_close(u32 id);
 void notice(const std::string& text, u32 colour = 0);                 // a small text at the edge of the picture that nobody has to answer: a trophy (0xRRGGBB, the colour of its cup), "saving"

@@ -217,10 +217,10 @@ struct VertexTranslator {
     const State& s; string body; std::bitset<64> temporaries; std::bitset<2> cc, address; u32 attributes = 0, textures = 0, outputs = 0; bool indexed_input = false, calls = false; int last = 0; std::bitset<kProgram> reached;
     const bool general = false;                                       // for all vertex formats and all outputs that are on: gpu.h
     explicit VertexTranslator(const State& state, bool g = false) : s(state), general(g) {}
-    VertexWords at(u32 pc) const { return { s.program[pc % kProgram] }; }
+    VertexWords at(u32 pc) const { return { s.step(pc % kProgram) }; }
 
     void reach() {                                                    // which instructions can run
-        std::vector<u32> todo{ s(0x1EA0) % kProgram }; while (!todo.empty()) { u32 pc = todo.back(); todo.pop_back(); for (; pc < kProgram && !reached[pc]; pc++) { reached[pc] = true; last = std::max(last, (int)pc); VertexWords i = at(pc); bool always = i.test() == 7 && i.scalar() != S_BRB && i.scalar() != S_CLB;
+        std::vector<u32> todo{ s.first_step() }; while (!todo.empty()) { u32 pc = todo.back(); todo.pop_back(); for (; pc < kProgram && !reached[pc]; pc++) { reached[pc] = true; last = std::max(last, (int)pc); VertexWords i = at(pc); bool always = i.test() == 7 && i.scalar() != S_BRB && i.scalar() != S_CLB;
             if (i.jump() || i.call()) { todo.push_back(i.target()); if (i.target() >= 512) far_jump = pc << 16 | i.target(); } calls |= i.call() || i.scalar() == S_RET; if (i.end() || (always && (i.jump() || i.scalar() == S_RET))) break; } }
     }
     Source operand(const VertexWords& i, int k) {
@@ -278,7 +278,7 @@ struct VertexTranslator {
     }
     void structured(const std::vector<Region>& all) {
         struct Open { u32 end, otherwise; bool loop; }; std::vector<Open> open;
-        for (u32 pc = s(0x1EA0) % kProgram; pc <= (u32)last + 1; pc++) {
+        for (u32 pc = s.first_step(); pc <= (u32)last + 1; pc++) {
             while (!open.empty() && open.back().end == pc) { body += open.back().loop ? "break; }\n" : "}\n"; open.pop_back(); } if (pc > (u32)last) break;
             for (auto& o : open) if (o.otherwise == pc) body += "} else {\n";
             std::vector<u32> loops; for (auto& r : all) if (r.loop && r.from == pc) loops.push_back(r.to); std::sort(loops.rbegin(), loops.rend()); for (u32 e : loops) { body += "for (;;) {\n"; open.push_back({ e, 0, true }); }
@@ -288,7 +288,7 @@ struct VertexTranslator {
         }
     }
     void numbered() {
-        std::bitset<kProgram + 1> start; u32 first = s(0x1EA0) % kProgram; start[first] = true; for (u32 pc = 0; pc < kProgram; pc++) if (reached[pc]) { VertexWords i = at(pc); if (i.jump() || i.call()) start[i.target()] = start[pc + 1] = true; else if (i.scalar() == S_RET || i.end()) start[pc + 1] = true; }
+        std::bitset<kProgram + 1> start; u32 first = s.first_step(); start[first] = true; for (u32 pc = 0; pc < kProgram; pc++) if (reached[pc]) { VertexWords i = at(pc); if (i.jump() || i.call()) start[i.target()] = start[pc + 1] = true; else if (i.scalar() == S_RET || i.end()) start[pc + 1] = true; }
         body += "int next = " + n(first) + ", stack[8], depth = 0;\nfor (int steps = 0; steps < 65536; steps++) switch (next) {\n"; bool open = false;                        // the chip ends programs that run too long
         for (u32 pc = 0; pc <= (u32)last; pc++) { if (!reached[pc]) { if (open) body += "return;\n"; open = false; continue; } if (start[pc] || !open) body += "case " + n(pc) + ":\n"; open = true; VertexWords i = at(pc); one(pc);
             if (i.jump()) body += "if (" + taken(i) + ") { next = " + n(i.target()) + "; continue; }\n"; else if (i.call()) body += "if (" + taken(i) + " && depth < 8) { stack[depth++] = " + n(pc + 1) + "; next = " + n(i.target()) + "; continue; }\n";
@@ -326,9 +326,9 @@ struct VertexTranslator {
 };
 // All that decides the GLSL, quickly: a superset of what matters, so equal numbers mean equal GLSL but not the other way round
 u64 vertex_raw(const State& s) {
-    Hash h(1); u32 start = s(0x1EA0) % kProgram, far_end = start, attributes = 0, units = 0; bool low = false, bits = false, relative = false;
+    Hash h(1); u32 start = s.first_step(), far_end = start, attributes = 0, units = 0; bool low = false, bits = false, relative = false;
     auto one = [&](const u32* w) { VertexWords i{ w }; h.words(w); if (i.jump() || i.call()) { u32 t = i.target(); far_end = std::max(far_end, t); low |= t < start; bits |= i.scalar() >= S_BRB; } for (int k = 0; k < 3; k++) if ((i.source(k) & 3) == 2) attributes |= 1u << i.bits(1, 8, 4); if (i.vector() == V_TXL) units |= 1u << (i.source(1) >> 2 & 3); relative |= i.bits(0, 27, 1); return i.end() || (i.scalar() == S_RET && i.test() == 7); };
-    for (u32 pc = start; pc < kProgram; pc++) if (one(s.program[pc]) && pc >= far_end) break; if (low) for (u32 pc = 0; pc < start; pc++) one(s.program[pc]);
+    for (u32 pc = start; pc < kProgram; pc++) if (one(s.step(pc)) && pc >= far_end) break; if (low) for (u32 pc = 0; pc < start; pc++) one(s.step(pc));
     h.add(start, (u64)s(0x1478) << 32 | s(0x1FF4)); if (bits) h.add(s(0x1FF8)); if (relative) attributes = 0xFFFF;
     for (u32 k = 0; k < 16; k++) if (attributes >> k & 1) { u32 f = s(0x1740 + k * 4); h.add(k << 16 | (formatted(f) ? f & 0xFF : 0) | (f >> 16 ? 0x100 : 0)); }
     for (u32 t = 0; t < 4; t++) if (units >> t & 1) h.add(t << 16 | (s(0x90C + t * 32) >> 31 ? 0x10000000 | (s(0x904 + t * 32) & 0x40F4) : 0)); return h.done();
@@ -596,7 +596,7 @@ bool store_read(const string& name, const u64 key[2], std::vector<u32>& words) {
 bool store_write(const string& name, const u64 key[2], const std::vector<u32>& words) {
     static std::atomic<u32> count{ 0 }; std::wstring to = wide_path(name), part = to + L"." + std::to_wstring(GetCurrentProcessId()) + L"_" + std::to_wstring(count++) + L".part"; HANDLE f = CreateFileW(part.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr); if (f == INVALID_HANDLE_VALUE) return false;
     FileHead h{ kMagic, kVersion, { key[0], key[1] }, check_words(words), (u32)words.size(), 0 }; DWORD a = 0, b = 0; bool ok = WriteFile(f, &h, sizeof h, &a, nullptr) && WriteFile(f, words.data(), (DWORD)words.size() * 4, &b, nullptr) && a == sizeof h && b == words.size() * 4; CloseHandle(f);
-    if (ok && MoveFileExW(part.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING)) return true; DeleteFileW(part.c_str()); return false;       // a full disk, or somebody else has the same file open: a shader of theirs is as good
+    if (ok && MoveFileExW(part.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING)) return true; const DWORD why = GetLastError(); DeleteFileW(part.c_str()); SetLastError(why); return false;       // a full disk, or somebody else has the same file open: a shader of theirs is as good
 }
 }
 
@@ -615,25 +615,25 @@ void general_values(const State& s, std::span<const TextureKind, kTextures> k, V
 }
 bool general_fits(const FragmentShader& g, std::span<const TextureKind, kTextures> k) { for (u32 u = 0; u < kTextures; u++) if (g.textures >> u & 1) { int x = general_kind(k[u]); if (x < 0 || (x > 1 && g.flat_units >> u & 1)) return false; } return true; }
 u64 vertex_code(const State& s, u32& attributes, u32& units) {        // the same walk as vertex_raw
-    Hash h(5); u32 start = s(0x1EA0) % kProgram, far_end = start; bool low = false, relative = false; attributes = units = 0;
+    Hash h(5); u32 start = s.first_step(), far_end = start; bool low = false, relative = false; attributes = units = 0;
     auto one = [&](const u32* w) { VertexWords i{ w }; h.words(w); if (i.jump() || i.call()) { u32 t = i.target(); far_end = std::max(far_end, t); low |= t < start; } for (int k = 0; k < 3; k++) if ((i.source(k) & 3) == 2) attributes |= 1u << i.bits(1, 8, 4); if (i.vector() == V_TXL) units |= 1u << (i.source(1) >> 2 & 3); relative |= i.bits(0, 27, 1); return i.end() || (i.scalar() == S_RET && i.test() == 7); };
-    for (u32 pc = start; pc < kProgram; pc++) if (one(s.program[pc]) && pc >= far_end) break; if (low) for (u32 pc = 0; pc < start; pc++) one(s.program[pc]); if (relative) attributes = 0xFFFF; return h.done();
+    for (u32 pc = start; pc < kProgram; pc++) if (one(s.step(pc)) && pc >= far_end) break; if (low) for (u32 pc = 0; pc < start; pc++) one(s.step(pc)); if (relative) attributes = 0xFFFF; return h.done();
 }
 void vertex_constants(const State& s, std::vector<Span>& to) {         // the same walk again
-    to.clear(); u32 start = s(0x1EA0) % kProgram, far_end = start; bool low = false, all = false; u64 used[8] = {};
+    to.clear(); u32 start = s.first_step(), far_end = start; bool low = false, all = false; u64 used[8] = {};
     auto one = [&](const u32* w) { VertexWords i{ w }; if (i.jump() || i.call()) { u32 t = i.target(); far_end = std::max(far_end, t); low |= t < start; } for (int k = 0; k < 3; k++) if ((i.source(k) & 3) == 3) { u32 c = i.bits(1, 12, 10) & 511; used[c >> 6] |= 1ull << (c & 63); all |= i.bits(3, 1, 1); } return i.end() || (i.scalar() == S_RET && i.test() == 7); };
-    for (u32 pc = start; pc < kProgram; pc++) if (one(s.program[pc]) && pc >= far_end) break; if (low) for (u32 pc = 0; pc < start; pc++) one(s.program[pc]); if (all) { to.push_back({ 0, 512 }); return; }
+    for (u32 pc = start; pc < kProgram; pc++) if (one(s.step(pc)) && pc >= far_end) break; if (low) for (u32 pc = 0; pc < start; pc++) one(s.step(pc)); if (all) { to.push_back({ 0, 512 }); return; }
     for (u32 c = 0; c < 512; c++) if (used[c >> 6] >> (c & 63) & 1) { if (!to.empty() && c < to.back().to + 4) to.back().to = c + 1; else to.push_back({ c, c + 1 }); }
 }
 // Backwards through the program: what does output 0 depend on? With jumps nothing is ever settled and the walk is repeated until nothing is added
 void vertex_place(const State& s, VertexPlace& to) {
-    to = {}; to.known = true; u32 start = s(0x1EA0) % kProgram, last = start; bool jumps = false; for (u32 pc = start; pc < kProgram; pc++) { VertexWords i{ s.program[pc] }; jumps |= i.jump() || i.call() || i.scalar() == S_RET; if (i.jump() || i.call()) last = std::max(last, i.target()); if (i.end() && pc >= last) { last = pc; break; } last = std::max(last, pc); }
+    to = {}; to.known = true; u32 start = s.first_step(), last = start; bool jumps = false; for (u32 pc = start; pc < kProgram; pc++) { VertexWords i{ s.step(pc) }; jumps |= i.jump() || i.call() || i.scalar() == S_RET; if (i.jump() || i.call()) last = std::max(last, i.target()); if (i.end() && pc >= last) { last = pc; break; } last = std::max(last, pc); }
     u8 temporary[64] = {}, codes[2] = {}, counts[2] = {}, output = 15; auto turned = [](u32 m) { return (m >> 3 & 1) | (m >> 1 & 2) | (m << 1 & 4) | (m << 3 & 8); }; bool more = true;
     auto want = [&](const VertexWords& i, int k, u32 mask, bool each) {      // operand k is needed; mask: the parts of the result; each: every part of the result needs only its own part
         const u32 x = i.source(k); u32 parts = 0; for (u32 j = 0; j < 4; j++) if (!each || mask >> j & 1) parts |= 1u << (x >> (14 - 2 * j) & 3); const bool relative = (x & 3) == 3 ? i.bits(3, 1, 1) : i.bits(0, 27, 1); auto add = [&](u8& to, u32 m) { if (m & ~(u32)to) { to |= (u8)m; more = true; } };
         if ((x & 3) == 3) { const u32 c = i.bits(1, 12, 10) & 511; if (relative) to.indexed = true; else to.fixed[c >> 6] |= 1ull << (c & 63); } else if ((x & 3) != 2) add(temporary[x >> 2 & 63], parts); if (relative && (x & 3) >= 2) add(counts[i.bits(0, 24, 1)], 1u << i.bits(0, 0, 2)); };
     for (int round = 0; more && round < 32; round++) { more = false; for (u32 pc = last + 1; pc-- > start;) {
-        VertexWords i{ s.program[pc] }; const u32 v = i.vector(), sc = i.scalar(), vt = i.bits(0, 15, 6), st = i.bits(3, 7, 6), out = i.bits(3, 2, 5), ccs = i.bits(0, 25, 1); const bool to_output = i.bits(0, 30, 1), update = i.bits(0, 29, 1) || i.bits(0, 14, 1), maybe = i.bits(0, 13, 1) && i.test() != 7; const u32 vm = turned(i.bits(3, 13, 4)), sm = turned(i.bits(3, 17, 4));
+        VertexWords i{ s.step(pc) }; const u32 v = i.vector(), sc = i.scalar(), vt = i.bits(0, 15, 6), st = i.bits(3, 7, 6), out = i.bits(3, 2, 5), ccs = i.bits(0, 25, 1); const bool to_output = i.bits(0, 30, 1), update = i.bits(0, 29, 1) || i.bits(0, 14, 1), maybe = i.bits(0, 13, 1) && i.test() != 7; const u32 vm = turned(i.bits(3, 13, 4)), sm = turned(i.bits(3, 17, 4));
         u32 need_v = 0, need_s = 0; const bool address = v == V_ARL || v == V_ARR || v == V_ARA; if (address) need_v = counts[vt & 1] & vm; else if (v) { if (vt != 63) need_v |= temporary[vt] & vm; if (to_output && out == 0) need_v |= output & vm; if (update) need_v |= codes[ccs] & vm; }
         if (sc && !i.jump() && !i.call()) { if (st != 63) need_s |= temporary[st] & sm; else if (out == 0) need_s |= output & sm; if (update && !v) need_s |= codes[ccs] & sm; }
         if (!jumps && !maybe) { if (address) counts[vt & 1] &= ~vm; else if (v) { if (vt != 63) temporary[vt] &= ~vm; if (to_output && out == 0) output &= ~vm; } if (sc) { if (st != 63) temporary[st] &= ~sm; else if (out == 0) output &= ~sm; } }
@@ -648,8 +648,8 @@ u64 fragment_code(const State& s, u32& units, u32& inputs) {
 u64 bare_code(const u8* p, size_t bytes, bool fragment, size_t& length);
 bool raw_program(const State& s, bool fragment, u64 code, std::vector<u8>& text) {      // the program that is set now, as it would stand in a file. code: its number, to be sure. false: it cannot be moved (it jumps, and does not begin at the first place)
     size_t n = 0; if (fragment) { ProgramText t(s); if (bare_code(t.p, sizeof t.copy, true, n) != code) return false; text.assign(t.p, t.p + n); return true; }
-    const u32 start = s(0x1EA0) % kProgram; std::vector<u8> d((kProgram - start) * 16); for (u32 i = 0; i < (kProgram - start) * 4; i++) { const u32 w = s.program[start + i / 4][i % 4]; for (u32 b = 0; b < 4; b++) d[i * 4 + b] = (u8)(w >> (24 - b * 8)); }
-    if (bare_code(d.data(), d.size(), false, n) != code) return false; if (start) for (u32 i = 0; i < n / 16; i++) { VertexWords x{ s.program[start + i] }; if (x.jump() || x.call()) return false; } d.resize(n); text = std::move(d); return true;
+    const u32 start = s.first_step(); std::vector<u8> d((kProgram - start) * 16); for (u32 i = 0; i < (kProgram - start) * 4; i++) { const u32 w = s.step(start + i / 4)[i % 4]; for (u32 b = 0; b < 4; b++) d[i * 4 + b] = (u8)(w >> (24 - b * 8)); }
+    if (bare_code(d.data(), d.size(), false, n) != code) return false; if (start) for (u32 i = 0; i < n / 16; i++) { VertexWords x{ s.step(start + i) }; if (x.jump() || x.call()) return false; } d.resize(n); text = std::move(d); return true;
 }
 u64 bare_code(const u8* p, size_t bytes, bool fragment, size_t& length) {      // the same walks over a file
     Hash h(fragment ? 6 : 5); u32 far_end = 0; const u32 slots = (u32)std::min<size_t>(bytes / 16, fragment ? kLongest - 1 : kProgram); length = 0;
@@ -671,7 +671,7 @@ void shader_store(const char* folder) { AcquireSRWLockExclusive(&store_lock); st
 static string in_store(const char* name) { AcquireSRWLockShared(&store_lock); string f = store_folder; ReleaseSRWLockShared(&store_lock); return f.empty() ? f : f + "/" + name; }
 static constexpr u64 kOtherFile[2] = { 0x54584D5400000001, 0 };
 bool stored(const char* name, std::vector<u32>& words) { string f = in_store(name); return !f.empty() && store_read(f, kOtherFile, words); }
-bool store(const char* name, const std::vector<u32>& words) { string f = in_store(name); return !f.empty() && !words.empty() && store_write(f, kOtherFile, words); }
+bool store(const char* name, const std::vector<u32>& words) { string f = in_store(name); if (f.empty() || words.empty()) return false; for (int i = 0; i < 40; i++) { if (store_write(f, kOtherFile, words)) return true; if (const DWORD e = GetLastError(); e != ERROR_SHARING_VIOLATION && e != ERROR_ACCESS_DENIED && e != ERROR_LOCK_VIOLATION) return false; Sleep(50); } return false; }      // a virus scanner may still look at the last one: up to two seconds
 bool store_has(const char* name) {
     HANDLE f = CreateFileW(wide_path(in_store(name)).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr); if (f == INVALID_HANDLE_VALUE) return false; FileHead h{}; DWORD got = 0; LARGE_INTEGER size{};
     bool ok = GetFileSizeEx(f, &size) && ReadFile(f, &h, sizeof h, &got, nullptr) && got == sizeof h && h.magic == kMagic && h.version == kVersion && (u64)size.QuadPart == sizeof h + (u64)h.words * 4; CloseHandle(f); return ok;

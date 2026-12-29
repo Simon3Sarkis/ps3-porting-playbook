@@ -11,5 +11,6 @@
     ('audio', "~Tell() { if (!ok) sound_device_failed(); }", "", 'soundout'),
     ('audio', "if (play(all, changed)) Sleep(10); else if", "play(all, changed); if", 'soundout'),
     ('audio', "HANDLE events[2] = { changed, wake.h };", "HANDLE events[2] = { CreateEventW(nullptr, FALSE, FALSE, nullptr), wake.h };", 'soundout'),
+    ('audio', "if (surround_is_chosen) return 2; static const u32 count = [] { u32 n = 0; if (!wanted())", "static const u32 count = [] { u32 n = 0; if (!wanted())", 'soundout'),
     ('settings', "if (s.kind == 6) return !v.empty() && v.size() < 200;", "", 'soundout'),
 ]

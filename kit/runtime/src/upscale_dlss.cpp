@@ -6,9 +6,13 @@
 #include <cstdlib>
 #include <cstring>
 // the C runtime's functions by their linker names, whatever C++ calls them
+#ifdef _WIN32
 #define LENT(n) " .quad " #n "\n"
 __asm__(".section .rdata,\"dr\"\n .p2align 3\n .globl dlss_lent_table\ndlss_lent_table:\n" DLSS_LENT(LENT) " .text\n"); extern "C" void* const dlss_lent_table[];
 extern "C" uintptr_t __security_cookie;
+#else
+static void* const* const dlss_lent_table = nullptr; static const uintptr_t __security_cookie = 0;      // there the connector takes these from the system by itself
+#endif
 namespace tmx::rt::gpu::upscale {
 static HMODULE library; static const DlssPart* part; static bool wished; static std::vector<std::string> names;
 static const char* suits() { return card.properties.vendorID == 0x10DE && strstr(card.properties.deviceName, "RTX") ? nullptr : "card"; }
@@ -24,7 +28,10 @@ static const char* load(const std::wstring& d) {
     auto f = (DlssConnect)(void*)GetProcAddress(library, "dlss_connect"); part = f ? f(&lent) : nullptr; if (!part || part->size != sizeof(DlssPart) || part->version != DLSS_CONNECT) { part = nullptr; log("upscaling: the connector for DLSS does not fit this program"); return "broken"; } return nullptr;
 }
 static const char* wish(std::vector<const char*>& e, VkPhysicalDeviceFeatures2&) {
-    wished = false; const std::wstring d = files_of(DLSS); if (d.empty()) return "files"; if (const char* w = load(d)) return w; const std::wstring writes = d + L"logs"; CreateDirectoryW(writes.c_str(), nullptr);      // its own folder, nothing else
+    wished = false; std::wstring d = files_of(DLSS); if (d.empty()) return "files"; if (const char* w = load(d)) return w; std::wstring writes = d + L"logs"; CreateDirectoryW(writes.c_str(), nullptr);      // its own folder, nothing else
+#ifndef _WIN32
+    for (auto* t : { &d, &writes }) for (auto& c : *t) if (c == L'\\') c = L'/';
+#endif
     const char* n[64]; unsigned count = 0; if (const unsigned r = part->extensions(card.instance, card.physical, d.c_str(), writes.c_str(), getenv("TMX_DLSS_LOG") != nullptr, n, 64, &count)) { log("upscaling: DLSS does not say what it needs (%X)", r); return "driver"; }
     names.assign(n, n + count); for (auto& s : names) { if (!has_extension(s.c_str())) return "driver"; if (s != "VK_EXT_buffer_device_address") want(e, s.c_str()); } wished = true; return nullptr;      // that one is part of Vulkan 1.2 by now, and both at once are not allowed
 }

@@ -19,7 +19,8 @@ SECTIONS = {
  'library': ('*', True, {'file': ('1', 'prx'), 'sha1': ('1', 'sha1'), 'bytes': ('1', 'number'), 'from': ('1', 'from'), 'place': ('1', 'hex'), 'imports_from': ('1', 'number')}),
  'data': ('*', True, {'file': ('1', 'path'), 'sha1': ('1', 'sha1'), 'bytes': ('1', 'number'), 'from': ('1', 'from')}),
  'update': ('0', False, {'version': ('1', 'version'), 'must_have': ('*', 'sized'), 'package': ('*', 'package'), 'from_maker': ('*', 'maker')}),
- 'disc': ('1', False, {'longest_name': ('1', 'number'), 'sample': ('*', 'sized')}),
+ 'extra': ('0', False, {'title': ('1', 'text'), 'about': ('1', 'text'), 'program': ('1', 'word'), 'sha1': ('1', 'sha1'), 'bytes': ('1', 'number'), 'hooks': ('0', 'list'), 'patches': ('0', 'list'), 'natives': ('0', 'list'), 'repairs': ('0', 'list'), 'package': ('*', 'content')}),
+ 'disc': ('1', False, {'longest_name': ('1', 'number'), 'names': ('0', 'list'), 'sample': ('*', 'sized')}),
  'pictures': ('0', False, {'states': ('0', 'list'), 'places': ('0', 'list')}),
  'spu': ('0', False, {'sizes': ('0', 'list'), 'natives': ('0', 'list'), 'repairs': ('0', 'list'), 'not_in_picture': ('0', 'words'), 'policies_apart': ('0', 'yes')}),
  'threads': ('0', False, {'second_cache': ('0', 'words'), 'sound': ('0', 'words')}),
@@ -39,9 +40,12 @@ MAKER = 'http://b0.ww.np.dl.playstation.net/'                          # where S
 def maker(v): x = split(v); return bool(x) and re.fullmatch(r'[0-9a-f]{64}', x[0]) is not None and x[1].startswith(MAKER) and x[1].endswith('.pkg') and re.fullmatch(r'[A-Za-z0-9_./:\-]+', x[1]) is not None
 def variable(v): x = split(v); return bool(x) and re.fullmatch(r'TMX_[A-Z0-9_]+', x[0]) is not None and word(x[1])
 def from_(v): x = split(v); return bool(x) and x[0] in ('disc', 'update', 'system') and path(x[1])
+CONTENT = re.compile(r'[A-Z]{2}[0-9]{4}-[A-Z]{4}[0-9]{5}_[0-9]{2}-[A-Z0-9]{16}')      # how the console's shop names what it sells
+def content(v): x = split(v); return bool(x) and CONTENT.fullmatch(x[0]) is not None
 def tight(v): return path(v) and ' ' not in v                         # what stands in a command of the recipe
 FORMS = {   # form: (is it right?, what it has to look like, in words for the person who writes the file)
  'page': (lambda v: v.count('/') == 1 and all(map(word, v.split('/'))), 'OWNER/NAME'), 'yes': (lambda v: v == 'yes', 'yes, or no line at all'), 'text': (lambda v: True, 'text'), 'word': (word, 'one word of letters, digits, _ . -'), 'words': (lambda v: all(map(word, words(v))), 'words of letters, digits, _ . -'), 'small': (lambda v: all(map(matches(r'[a-z0-9]+'), words(v))), 'words of small letters and digits'), 'name': (matches(r'[^\\/:*?"<>|]*[^\\/:*?"<>|. ]'), 'a name that a file can have'),
+ 'content': (content, 'a name of the shop like EP0000-XXXX00000_00-0000000000000000, and what the player calls it'),
  'title_id': (matches(r'[A-Z]{4}[0-9]{5}'), 'four capital letters and five digits'), 'version': (version, 'a version as the console writes it, like 01.23'), 'number': (number, 'a whole number above 0'), 'hex': (matches(r'[0-9A-F]{1,8}'), 'a hexadecimal number of capital letters and digits'),
  'sha1': (sha1, '40 hexadecimal digits in small letters'), 'path': (path, 'a path below the folder of the game with / between the folders'), 'guest': (lambda v: v[0] == '/' and path(v[1:]), 'a path of the console, like /dev_bdvd/...'),
  'list': (tight, 'a path below the folder of the game, without a blank'), 'exe': (lambda v: tight(v) and v.startswith('exe/'), 'a path below exe/, without a blank'), 'prx': (lambda v: tight(v) and v.startswith('exe/') and v.endswith('.prx') and v[-5] != '/', 'a path below exe/ that ends in .prx, without a blank'), 'code': (matches(r'generated/[a-z0-9_]+'), 'generated/ and one name of small letters, digits and _'),
@@ -65,7 +69,7 @@ def value_of(form, v):
     if form in ('words', 'small'): return words(v)
     if form == 'sized': n, p = split(v); return int(n), p
     if form == 'package': a, x = split(v); n, h = split(x); return a, int(n), h
-    if form in ('from', 'variable', 'maker'): return split(v)
+    if form in ('from', 'variable', 'maker', 'content'): return split(v)
     if form == 'renamed': return renamed(v)
     return v
 class Game:
@@ -108,7 +112,7 @@ class Game:
                 if many == '1': wrong(x.line, f'[{x.kind}{" " + x.name if x.name else ""}] lacks {k}')
                 x[k] = [] if many == '*' or form in ('words', 'small') else None
         one = lambda kind: next((x for x in s.sections if x.kind == kind), None); all_ = lambda kind: [x for x in s.sections if x.kind == kind]
-        s.game, s.system, s.update, s.disc = (one(k) for k in ('game', 'system', 'update', 'disc')); s.programs, s.libraries, s.data = (all_(k) for k in ('program', 'library', 'data'))
+        s.game, s.system, s.update, s.disc, s.extra = (one(k) for k in ('game', 'system', 'update', 'disc', 'extra')); s.programs, s.libraries, s.data = (all_(k) for k in ('program', 'library', 'data'))
         s.pictures, s.spu, s.threads, s.folders, s.start = (one(k) or Section({'kind': k, 'name': '', 'line': 0, 'lines': {}, **{n: [] if m == '*' or f in ('words', 'small') else None for n, (m, f) in SECTIONS[k][2].items()}}) for k in ('pictures', 'spu', 'threads', 'folders', 'start'))
         for x in s.libraries:
             if not FIRST_IMPORT <= x.imports_from <= LAST_IMPORT: wrong(x.lines['imports_from'], f'imports_from is not a number from {FIRST_IMPORT} to {LAST_IMPORT}: {x.imports_from}')
@@ -134,13 +138,23 @@ class Game:
         for i, (x, k, n) in enumerate(named := s.named()):             # they lie in one folder in the release (tools/game)
             for y, j, m in named[:i]:
                 if low(last(n)) == low(last(m)): wrong(x.lines[k], f'{k} names a list called {last(n)}, as line {y.lines[j]} does: every list needs a name of its own')
+        if s.extra:
+            x = next((x for x in s.programs if x.name == s.extra.program), None)
+            if not x: wrong(s.extra.lines['program'], f'{s.extra.program} is none of the programs')
+            if x.bytes == s.extra.bytes: wrong(s.extra.lines['bytes'], f'bytes is the same as in line {x.lines["bytes"]}: the two are told from each other by their length')
         if not s.update:
             for x in (*s.programs, *s.data):
                 if x['from'][0] == 'update': wrong(x.lines['from'], 'from names the update, but there is no [update]')
     def plain(s): return [*s.programs, *s.libraries, *s.data]           # everything that is decrypted, in this order
     def named(s): return [(x, k, x[k]) for x in s.sections for k, (_, form) in SECTIONS[x.kind][2].items() if form == 'list' and x.lines.get(k)]      # every list that the game names, as (section, name, path) in the order of the table
     def lists(s):                                                      # those for the translators: they go along with a release
-        return [p for x in s.programs for p in (x.hooks, x.patches) if p] + [p for p in (s.spu.sizes, s.spu.natives, s.spu.repairs, s.game.profile) if p]
+        return [p for x in s.programs for p in (x.hooks, x.patches) if p] + [p for p in (s.spu.sizes, s.spu.natives, s.spu.repairs, s.game.profile) if p] + [s.extra[k] for k in ('hooks', 'patches', 'natives', 'repairs') if s.extra and s.extra[k]]
+    def with_extra(s):                                                 # the same game with the version of a program that the player may bring ([extra]) in the place of the disc's: its sum and its lists
+        for x in s.programs:
+            if x.name == s.extra.program: x.update({k: s.extra[k] for k in ('sha1', 'bytes', 'hooks', 'patches')})
+        s.spu.update({k: s.extra[k] for k in ('natives', 'repairs') if s.extra[k]}); return s
+    def as_it_lies(s, folder='.'):                                     # which of the two is meant is said by the file itself, everywhere: here, in the launcher and in the game that runs
+        f = next((Path(folder) / x.file for x in s.programs if s.extra and x.name == s.extra.program), None); return s.with_extra() if f and f.is_file() and f.stat().st_size == s.extra.bytes else s
     def dump(s):                                                       # what was understood, one line each: the same text from both readers
         o = []
         for x in s.sections:
@@ -175,7 +189,7 @@ def parts_inc(g):                                                       # read t
     o += [f'PROGRAM({"::tmx::" + space_of(x) if k else "::tmx"}, "{x.name}")' for k, x in enumerate(g.programs)] + [f'LIBRARY(::tmx::{x.name}, "{x.name}", {x.imports_from})' for x in g.libraries]
     return '\n'.join(o + ['#endif']) + '\n'
 def natives_inc(g, folder):
-    n = [x for x in entries(Path(folder) / g.spu.natives) if x[0] not in ('entry', 'closely')] if g.spu.natives else []; one = {'loop': lambda f, a, b: f'LOOP({f}, {", ".join([f"V& r{r}" for r in a] + [f"V r{r}" for r in b])})', 'function': lambda f, a, b: f'WHOLE({f})', 'piece': lambda f, a, b: f'PIECE({f}, {", ".join([f"V r{r}" for r in b] + [f"V& r{r}" for r in a])})'}
+    both = [p for p in dict.fromkeys((g.spu.natives, g.extra.natives if g.extra else None)) if p]; n = list({x[4]: x for p in both for x in entries(Path(folder) / p) if x[0] not in ('entry', 'closely')}.values()); one = {'loop': lambda f, a, b: f'LOOP({f}, {", ".join([f"V& r{r}" for r in a] + [f"V r{r}" for r in b])})', 'function': lambda f, a, b: f'WHOLE({f})', 'piece': lambda f, a, b: f'PIECE({f}, {", ".join([f"V r{r}" for r in b] + [f"V& r{r}" for r in a])})'}
     return '// Made from the list of native loops and functions of the game by tools/game_file.py: do not change it here. LOOP(function, registers it changes, registers it reads), WHOLE(function), PIECE(function, registers it reads, registers it changes)\n// Who only wants the names defines LOOP alone\n#ifndef WHOLE\n#define WHOLE(name) LOOP(name, )\n#define PIECE(name, ...) LOOP(name, __VA_ARGS__)\n#endif\n' + ''.join(one[k](f, a, b) + '\n' for k, _, _, _, f, a, b, _ in n) + '#undef WHOLE\n#undef PIECE\n'
 def count(p): return sum(1 for l in Path(p).read_text('utf8').splitlines() if l.split(';')[0].strip())      # lines of a list that say something
 def lists_text(g, folder):                                             # for the line at the start of the log (runtime/src/brings.cpp): the lists of each program
@@ -208,13 +222,19 @@ def recipe(g, template):
 def names_h(g):                                                        # for launcher.rc: whole texts, the resource compiler does not join pieces
     v = [int(x) if x.isdigit() else 0 for x in (g.game.version.split('.') + ['0'] * 4)[:4]]; d = lambda k, t: f'#define {k} "{t.replace(chr(34), chr(34) * 2)}"\n'
     return ('// Made from game.txt by tools/game_file.py: do not change it here\n' + f'#define GAME_NUMBERS {",".join(map(str, v))}\n' + d('GAME_TITLE', g.game.title) + d('GAME_PRODUCT', g.game.title + ' (PC port)') + d('GAME_VERSION', g.game.version) + d('GAME_PROGRAM', g.game.program) + d('GAME_PROGRAM_FILE', g.game.program + '.exe') + d('GAME_ICON', g.game.icon) + d('GAME_PAGE', g.game.page or ''))
+def disc_names(p):                                                     # [disc] names: "BYTES PATH" for every file of the disc
+    v = [l for l in p.read_text('utf8').replace('\r\n', '\n').split('\n') if l]
+    for n, l in enumerate(v, 1):
+        if not sized(l): sys.exit(f'{p}, line {n}: a length in bytes and a path is needed')
+    return v
 def make(folder='.', to=None):
     """Writes all that. Returns the game."""
     folder = Path(folder); to = Path(to) if to else folder / 'build/made'; g = of(folder); kit = Path(__file__).resolve().parents[1]
     for x, k, n in g.named():
         if not (folder / n).is_file(): sys.exit(f'game.txt, line {x.lines[k]}: {k} names {n}, but it is not there')
-    write(to / 'game_text.cpp', '// Made from game.txt by tools/game_file.py: do not change it here\nnamespace tmx { extern const char* const kGameText; const char* const kGameText =\n' + '\n'.join('    ' + c_text(l) for l in re.sub(r'(?m)(?:^|[ \t]);.*$', '', g.text.removeprefix('\ufeff').replace('\r\n', '\n')).splitlines(keepends=True)) + ';\nextern const char* const kGameLists[]; const char* const kGameLists[] = { ' + ', '.join(map(c_text, lists_text(g, folder))) + ' }; }\n')
+    write(to / 'game_text.cpp', '// Made from game.txt by tools/game_file.py: do not change it here\nnamespace tmx { extern const char* const kGameText; const char* const kGameText =\n' + '\n'.join('    ' + c_text(l) for l in re.sub(r'(?m)(?:^|[ \t]);.*$', '', g.text.removeprefix('\ufeff').replace('\r\n', '\n')).splitlines(keepends=True)) + ';\nextern const char* const kGameLists[]; const char* const kGameLists[] = { ' + ', '.join(map(c_text, lists_text(g, folder))) + ' };\nextern const char* const kDiscNames; const char* const kDiscNames =' + (''.join('\n    ' + c_text(l + '\n') for l in disc_names(folder / g.disc.names)) if g.disc.names else ' ""') + '; }\n')
     write(to / 'parts.inc', parts_inc(g)); write(to / 'spu_natives.inc', natives_inc(g, folder)); write(to / 'pictures.inc', pictures_inc(g)); write(to / 'launcher_names.h', names_h(g)); write(to / 'prepare.txt', recipe(g, (kit / 'launcher/code/prepare.txt').read_text('utf8')))
+    if g.extra: write(to / 'prepare_extra.txt', recipe(of(folder).with_extra(), (kit / 'launcher/code/prepare.txt').read_text('utf8')))      # the recipe for the version of a program that the player may bring
     return g
 
 if __name__ == '__main__':

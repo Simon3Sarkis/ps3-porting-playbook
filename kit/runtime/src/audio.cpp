@@ -1,6 +1,7 @@
 // cellAudio: ports whose blocks the game writes into guest memory, 256 samples of big-endian float for each channel, 187.5 blocks a second.
 // Each period the clock takes the block at the read index, clears it, moves the index on and sends an event. It follows the PC's timer, never the sound
 // device; the output thread brings both together (SoundBridge) and may come, go and change devices without the game noticing.
+#include "game.h"
 #include "sound.h"
 #include "sound_watch.h"
 #include "sound_device.h"
@@ -8,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <utility>
 #ifdef _WIN32
 #include <audioclient.h>
 #include <avrt.h>
@@ -213,10 +215,10 @@ static bool wanted() { char b[8]; return !(GetEnvironmentVariableA("TMX_SOUND", 
 // TMX_SOUND_CHANNELS=2|6|8 (tests): as if this PC had so many speakers, whatever the device has
 static u32 channels_asked() { static const u32 n = [] { const char* e = getenv("TMX_SOUND_CHANNELS"); int x = e ? atoi(e) : 0; if (const char* s = getenv("TMX_SPEAKERS"); !x && s) x = !strcmp(s, "stereo") ? 2 : !strcmp(s, "5.1") ? 6 : !strcmp(s, "7.1") ? 8 : 0;      /* the player's setting [sound] speakers */ return x == 2 || x == 6 || x == 8 ? (u32)x : 0u; }(); return n; }
 #ifndef _WIN32
-u32 sound_channels() { if (const u32 n = channels_asked()) return n; static const u32 count = [] { u32 n = wanted() ? device_channels() : 0; return n >= 8 ? 8u : n >= 6 ? 6u : 2u; }(); return count; }
+u32 sound_channels() { if (const u32 n = channels_asked()) return n; if (surround_is_chosen) return 2; static const u32 count = [] { u32 n = wanted() ? device_channels() : 0; return n >= 8 ? 8u : n >= 6 ? 6u : 2u; }(); return count; }
 #else
 u32 sound_channels() {
-    if (const u32 n = channels_asked()) return n; static const u32 count = [] { u32 n = 0; if (!wanted()) return 2u; HANDLE t = CreateThread(nullptr, 0, [](void* p) -> DWORD { if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return 0; { Com<IMMDeviceEnumerator> all; Com<IAudioClient> client; WAVEFORMATEXTENSIBLE f; if (sound_devices_made_up) all.p = sound_devices_made_up(); else CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator), (void**)&all); if (open_device(all, client, f)) *(u32*)p = f.Format.nChannels; } CoUninitialize(); return 0; }, &n, 0, nullptr);
+    if (const u32 n = channels_asked()) return n; if (surround_is_chosen) return 2; static const u32 count = [] { u32 n = 0; if (!wanted()) return 2u; HANDLE t = CreateThread(nullptr, 0, [](void* p) -> DWORD { if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return 0; { Com<IMMDeviceEnumerator> all; Com<IAudioClient> client; WAVEFORMATEXTENSIBLE f; if (sound_devices_made_up) all.p = sound_devices_made_up(); else CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator), (void**)&all); if (open_device(all, client, f)) *(u32*)p = f.Format.nChannels; } CoUninitialize(); return 0; }, &n, 0, nullptr);
         if (t) { WaitForSingleObject(t, INFINITE); CloseHandle(t); } return n >= 8 ? 8u : n >= 6 ? 6u : 2u; }(); return count;   // on a thread of its own, because the caller's use of COM is not ours to set
 }
 #endif

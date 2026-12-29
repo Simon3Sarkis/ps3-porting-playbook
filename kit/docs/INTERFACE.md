@@ -121,11 +121,29 @@ Without this section the runtime reads the disc's `PARAM.SFO` and tells the game
 | `package` | any | version, length and SHA-1 of a package of the update, oldest first |
 | `from_maker` | 0, or as many as `package` | SHA-256 and address of the same package on Sony's server (`http://b0.ww.np.dl.playstation.net/...pkg`; the list of a game: `https://a0.ww.np.dl.playstation.net/tpl/np/TITLE_ID/TITLE_ID-ver.xml`). With it "Get what is missing" brings the update too, checked by length and sum |
 
+#### [extra], if there is something that a player may bring besides
+
+Optional for the player: without it the game is installed as always. With it another version of one of the programs takes the place of the disc's (the maker's update of the program, decrypted), and packages of the console's shop that need this version are unpacked into `/dev_hdd0/game/TITLE_ID`. All of it is the player's; nothing of it is in a release. Which of the two versions lies in `exe` is told by its length, everywhere: by the scripts, by the launcher, which then takes `prepare_extra.txt` as the recipe, and by the game that runs (`extra_runs` in `game.h`).
+
+| Name | How often | What it is for |
+|---|---|---|
+| `title` | 1 | what the setup calls it |
+| `about` | 1 | the line under it, while nothing is chosen |
+| `program` | 1 | the name of the program whose place the other version takes |
+| `sha1` | 1 | of the decrypted other version |
+| `bytes` | 1 | its length, which has to differ from that of the disc's |
+| `hooks` | 0..1 | the list of the other version, in the place of that of the program |
+| `patches` | 0..1 | the same |
+| `repairs` | 0..1 | the same for that of `[spu]`; without this line that one counts for both |
+| `natives` | 0..1 | as `repairs`. The list for that program alone: it may name functions that the other one has not, and leave some out |
+| `package` | any | the name in the shop (`EP0000-XXXX00000_00-0000000000000000`; it stands in the head of the package, and the player's licence file is called like it with `.rap` behind it) and what the player calls it |
+
 #### [disc], once
 
 | Name | How often | What it is for |
 |---|---|---|
 | `longest_name` | 1 | letters of the longest path on the disc: the setup refuses a folder that is too deep |
+| `names` | 0 | a list with "BYTES PATH" for every file of the disc. Programs that copy discs cut long names or put `_` for a dot; with the list the setup gives them their true ones, also in an installation of an earlier version, and says how many files are missing. A file that some copies have in pieces is left out |
 | `sample` | any | length and path of a file that every good copy has |
 
 #### [pictures]
@@ -184,6 +202,7 @@ Files, the system, the network:
 | Name | When, on which thread | Notes |
 |---|---|---|
 | `file` | every time a path of the console is looked up for reading (open, state of a file, `PARAM.SFO` of a data folder ...), on the thread that asks | `host` may be changed to another file. Not called for writing. It is called often, so it has to be quick |
+| `view` | a file of the disc is opened for reading, or its size is asked, for the first time; on the thread that asks. Once for each file, the answer is kept | what the game reads instead: the file with changes that are made in memory (`FileView`), of another size if need be. `file` reads the player's own, which is never written; it may only be used while the call lasts, and `read` is handed one of its own. nullptr: the file as it is |
 | `damage` | a table, not a function; `damage_count` says how long it is. Read when a file is opened for reading | 16 bytes at a place that are damaged in some copies, and the right ones. Mended only if the damaged ones stand there exactly |
 | `network_started` | `sceNp2Init` has just done its work, on the thread of the game that called it | the lock of the network library is held: call nothing of it |
 | `language` | the first time the game asks for a setting of the system, on that thread. Once: the answer is kept | the console's number, 1 = English. Without it: 1 |
@@ -209,6 +228,7 @@ Pictures:
 | `reader_leaves` | every `cellGcmAddressToOffset`, on the calling thread | true: this call comes when the game is about to overwrite the jump at which the reader of the queue waits; the reader goes on first |
 | `card_start` | the renderer has started, on the thread "graphics" | not in a run without drawing |
 | `card_stop` | the card is idle and is about to be given back, on the thread that ends the renderer: "graphics" | |
+| `vertex_program` | a draw comes after other words of a vertex program were sent; on "graphics". Often, so quickly | the steps of another program are written to `to`, and it is used from its first place on; the answer is how many. 0: the program that was sent. The answer may change at any time. Such programs are not in the list of `states`: they are learned in play |
 | `scaled_copy` | before every scaled copy of the graphics chip, on "graphics" | true: the game has done the copy itself |
 | `flat` | every draw, on "graphics" | the part of the width it takes and where it begins (0 to 1), for signs in a picture wider than 16:9; `alone`: it is a film or the like, what is beside it becomes black. Without it, or with 1 and 0, nothing changes |
 | `standard` | when the first `user/settings.ini` is written, for every setting of the kit's table | the value that this game wants there; nullptr, or one that the setting does not take: the kit's |
@@ -223,10 +243,12 @@ Players. A port is a controller of the console, 0 to 6:
 | `scheme` | the same | which button layout is chosen: a number of the same tables |
 | `in_match` | at every picture on "graphics" until it was true once, and on the window's thread when the player closes the window | true: something is lost by leaving. Then the player is asked |
 | `players` | from the thread of the devices, before every look at the controllers | the ports that have a player of this PC in the game now, a bit for each; 0: not known. Two controllers that both have a player are never taken for one |
+| `hands` | at every look of the game at a controller, after the player's own buttons | may change what the game is told: `(port, press[16], stick[4])`, 0 to 255. For a button that is to work another way than the game knows, as a zoom that holds or crouching by one press. Leave the button alone when the game shows that it has another job |
 | `triggers` | from the thread of the devices, about a hundred times a second while the option `adaptive_triggers` is on | what lies in the triggers of this player now (`input::Feels`), for a DualSense |
 | `happens` | from the thread of the devices, about a hundred times a second while the option `haptics` is on full | what is happening to this player now (`input::Happens`, haptics.h): engine, ground, turbo from 0 to 1, and counters of shots and blows that only grow. Without it "Full" is as "Vibration" |
 | `in_play` | from a thread of `pause_self.cpp`, every 10 ms while the window is behind or the controller is gone | only together. `in_play`: one player of this PC is in the middle of the game and its clock runs; `paused`: the game's own pause is on. Then the game stands still while a reason lasts. Without them START is pressed once, if `where` says that somebody plays |
 | `paused` | the same | see `in_play` |
+| `clock` | only while a speed run is measured (`TMX_MEASURE`), with every picture, on the thread that hands the picture over: only read a number | the game's own time in seconds: the sum of the steps it really took. It stands in a pause and may jump at a new level. `tools/speed.py` compares it with the real time: a game that runs too fast or too slowly does not count |
 
 `first_port`, `where`, `scheme`, `in_match` read the game's memory while the game changes it. They must stand any value they find.
 

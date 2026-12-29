@@ -41,7 +41,8 @@ struct Memory {                                                       // the gam
 constexpr u32 kProgram = 544;                                         // instructions that the chip keeps for vertex programs. One program has 512 at most, but a game may load several one behind the other
 struct State {
     u32 reg[0x4000]; alignas(16) u32 program[kProgram][4]; alignas(16) u32 constants[512][4];   // registers by method >> 2; vertex program words as sent; vertex constants (bits of floats)
-    Memory* memory;
+    Memory* memory; mutable const u32 (*other)[4] = nullptr;                      // other: the vertex program that counts instead of the one that was sent, it begins at its first place (rsx.cpp, GameFunctions::vertex_program)
+    const u32* step(u32 at) const { return (other ? other : program)[at]; } u32 first_step() const { return other ? 0 : (*this)(0x1EA0) % kProgram; }
     u32 operator()(u32 method) const { return reg[method >> 2]; } float f(u32 method) const { float x; memcpy(&x, &reg[method >> 2], 4); return x; }
     void set(u32 method, u32 value);                                  // state.cpp: writes the register and what lies behind it (program and constant memory). Does not draw
 };
@@ -104,6 +105,10 @@ struct TextureInfo {
 struct TextureLevel { u32 level, face, width, height, depth, row_bytes, rows; size_t at; };   // where it stands in the decoded data
 bool texture_info(const State&, u32 unit, bool vertex, TextureInfo& out);                     // false: the unit is off
 std::vector<u8> decode_texture(const State&, const TextureInfo&, std::vector<TextureLevel>& levels);              // tightly packed, host byte order, ready for vkCmdCopyBufferToImage (offsets multiples of 16)
+inline std::atomic<bool> cut_outs_fine{ false };                       // cut-outs of more than half (leaves, wire: cut_out) are looked up in the finest level of their picture at any distance. The smaller ones are averages, few of their pixels reach the threshold, and leaves get thin far away
+inline bool cut_out(const State& s) {                                  // the draw leaves out every pixel whose alpha does not reach a threshold above one half. The threshold is kept as the target is: bytes, halves or floats
+    const u32 how = s(0x308) & 7, a = s(0x30C), t = s(0x208) & 31; return s(0x304) && (how == 4 || how == 6) && (t == 11 ? (a & 0xFFFF) > 0x3800 && (a & 0xFFFF) <= 0x7C00 : t == 12 || t == 13 ? s.f(0x30C) > 0.5f : (a & 0xFF) > 127);
+}
 VkSamplerCreateInfo sampler_info(const State&, u32 unit, bool vertex, const TextureInfo&);                       // border colours: the nearest of Vulkan's fixed ones; pNext is no pointer here: the colour itself (A R G B), if it is another one, else null; from bit 32 on, which of the four have a sign
 u64 content_hash(Memory&, Space, u32 offset, u32 bytes);              // fast (tens of GB/s where memory is in one piece): has a texture changed?
 struct Primitive { u32 first, count; };                               // one pair of a draw command (0x1814: arrays, 0x1824: indices)

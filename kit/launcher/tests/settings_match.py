@@ -7,7 +7,7 @@ for m in re.finditer(rf'^    \{{ "(\w+)", "(\w+)", "(TMX_\w+)", "([^"]*)", {quot
 def fits(k, v):                                                       # as fits() in settings.cpp
     _, text, kind, low, high = S[k]
     if kind == 0: return v in ('0', '1')
-    if kind == 1: return low <= float(v) <= high
+    if kind == 1: return k[1] == 'fov_weapon' and v == 'auto' or low <= float(v) <= high
     if kind == 2: return bool(re.fullmatch(r'\d+x\d+', v))
     if kind == 4: a, _, b = v.partition(':'); return v == 'auto' or low <= float(a) / float(b) <= high
     if kind == 6: return True                                          # any text

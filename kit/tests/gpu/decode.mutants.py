@@ -59,6 +59,8 @@
  ('decode.cpp', 'control >> 19 & 0xFFF', 'control >> 18 & 0xFFF', 'decode'),
  ('decode.cpp', 'control >> 7 & 0xFFF', 'control >> 8 & 0xFFF', 'decode'),
  ('decode.cpp', 'if (o.maxLod < 0.25f) o.maxLod = 0.25f;', '', 'decode'),
+ ('decode.cpp', 'cut_outs_fine.load(std::memory_order_relaxed) && cut_out(s)', 'cut_out(s)', 'decode'),
+ ('decode.cpp', 'cut_outs_fine.load(std::memory_order_relaxed) && cut_out(s)', 'cut_outs_fine.load(std::memory_order_relaxed)', 'decode'),
  ('decode.cpp', 'ratio[control >> 4 & 7]', 'ratio[control >> 5 & 7]', 'decode'),
  ('decode.cpp', 'VK_COMPARE_OP_NEVER, VK_COMPARE_OP_GREATER, VK_COMPARE_OP_EQUAL, VK_COMPARE_OP_GREATER_OR_EQUAL, VK_COMPARE_OP_LESS,', 'VK_COMPARE_OP_NEVER, VK_COMPARE_OP_LESS, VK_COMPARE_OP_EQUAL, VK_COMPARE_OP_LESS_OR_EQUAL, VK_COMPARE_OP_GREATER,', 'decode'),
  ('decode.cpp', 'light > 382 && (light + alpha > 510 ||', 'light > 382 && (light > 510 ||', 'decode'),

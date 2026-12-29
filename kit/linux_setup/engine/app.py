@@ -1,7 +1,7 @@
 """The setup: what the pages say and what the buttons do. The window (../window, a program of its own) only draws what stands in the page and says which line or button was pressed.
   setup.sh                         the window
   setup.sh --install --folder F [--to T] [--update-no] [--download] [--no-shaders] [--no-steam] [--jobs N] [--here]       all of it as text; --here: looks only into F, not at the rest of this device
-  --game P, --rpcs3 P, --system P, --update P       in place of --folder, or for what is not in it. An empty one counts as not given
+  --game P, --rpcs3 P, --system P, --update P, --extra F       in place of --folder, or for what is not in it. An empty one counts as not given
   setup.sh --prepare ..            the same as --install for RecompLauncher: "progress 0.40 text" lines, no entries in menu and Steam, only what was given
   setup.sh --look --folder F       what is there and what is missing, as JSON
   setup.sh --repair [T]            the window, or with --install as text: every file is read, and what is wrong is made again
@@ -56,7 +56,7 @@ class Setup:
         if self.old: return self.old[0]
         need = (self.found['game'].bytes if self.found and self.found['game'] else 13_200_000_000) + game.WORK_ROOM; P = [p for p in D.places() if build.free(p) > need] or [desk.HOME]; return D.place(P[0])
     def install(self, tell=lambda *a: None, stop=lambda: False, jobs=None):
-        f = self.found or {}; parts = {k: (f.get(k) or None) for k in ('game', 'rpcs3', 'system')} | dict(update=(f.get('update') or None) if self.with_update else None); i = build.Install(game, BIN, self.to(), parts, tell, stop, log, jobs, self.shaders); i.repair = self.repair; return i
+        f = self.found or {}; parts = {k: (f.get(k) or None) for k in ('game', 'rpcs3', 'system')} | dict(update=(f.get('update') or None) if self.with_update else None, extra=f.get('extra') or None); i = build.Install(game, BIN, self.to(), parts, tell, stop, log, jobs, self.shaders); i.repair = self.repair; return i
     def lacks(self): return self.install().lacks()
     def is_update(self): return bool(build.listed(self.to()))
     def missing(self):                                                 # what "Get what is missing" would bring
@@ -83,7 +83,7 @@ class Setup:
         t = user / 'trophy' / game.SAVE['trophies'] / 'TROPUSR.DAT'; saves.bring(s, ps3.won_trophies(t.read_bytes()) if t.is_file() else {}, self.to() / 'player'); log('the saved game of RPCS3 lies ready')
 def say_lines(f, s):                                                   # for --look and the text way
     r = {}
-    for k in ('game', 'rpcs3', 'system', 'update'):
+    for k in ('game', 'rpcs3', 'system', 'update', 'extra'):
         l = f.get(k)
         if l is not None: r[k] = dict(state=l.state, text=l.text, more=l.more, at=str(l.at) if l.at else None)
     return r | dict(note=f.get('note', ''), folders=f.get('folders', 0), to=str(s.to()), over=build.listed(s.to()).get('version'), lacks=s.lacks(), could_get=s.missing())
@@ -93,14 +93,14 @@ def one(k, p):                                                         # the lin
     if k == 'game': l = f.disc(p) if p.is_file() or (p / 'PS3_GAME').is_dir() else f.look()['game']
     elif k == 'rpcs3': l = f.program(p)
     elif k == 'system': l = f.system(p)
-    else: l = f.look()['update']
+    else: l = f.look()[k]
     return l if l.text else find.Line(find.BAD, _('This is not {GAME}.'), p)
 def given(s, G):
     for k, p in G.items():
         if p and (k in s.found): s.found[k] = one(k, Path(p).absolute()) if Path(p).exists() else find.Line(find.BAD, _('This folder is not there any more.'), p)
 def text(a):
     has = lambda n: n in a; after = lambda n, o=None: a[a.index(n) + 1] if n in a and a.index(n) + 1 < len(a) else o; to = after('--to') or (after('--repair') if has('--repair') and not str(after('--repair', '--')).startswith('--') else None)
-    s = Setup(after('--folder') or (Path(to) if has('--prepare') and to else folder_first()), to, has('--here') or has('--prepare'), has('--repair')); s.with_update = not has('--update-no'); s.shaders = not has('--no-shaders'); flag = after('--stop-file'); stop = (lambda: os.path.exists(flag)) if flag else (lambda: False); s.look(stop=stop); given(s, {k: after('--' + k) or next((x.partition('=')[2] for x in a if x.startswith(f'--{k}=')), '') for k in ('game', 'rpcs3', 'system', 'update')})
+    s = Setup(after('--folder') or (Path(to) if has('--prepare') and to else folder_first()), to, has('--here') or has('--prepare'), has('--repair')); s.with_update = not has('--update-no'); s.shaders = not has('--no-shaders'); flag = after('--stop-file'); stop = (lambda: os.path.exists(flag)) if flag else (lambda: False); s.look(stop=stop); given(s, {k: after('--' + k) or next((x.partition('=')[2] for x in a if x.startswith(f'--{k}=')), '') for k in ('game', 'rpcs3', 'system', 'update', 'extra')})
     if has('--look'): print(json.dumps(say_lines(s.found, s), ensure_ascii=False, indent=1)); return 0
     last = [None]; launcher = has('--prepare')
     def tell(step, share, detail, left):
@@ -132,6 +132,7 @@ def main():
     if a[:1] == ['--help']: print(__doc__); return 0
     if a[:1] == ['--first-save']: saves and saves.first(a[1], a[2]); return 0
     if a[:2] == ['--new-version', 'raw']: code, b = newer.raw(); sys.stdout.buffer.write(b); sys.stdout.flush(); return code
+    if a[:2] == ['--new-version', 'maker']: return newer.maker(*a[2:5])
     if BIN.parent.parent.name == 'unpacked' and '--to' in a and not newer.hold(a[a.index('--to') + 1]): print(_('A setup is working on a new version already.')); return 1      # this is the setup of a new version, started by the one before
     if a[:1] == ['--new-version'] and '--text' in a: return new_version_as_text(a)
     if '--install' in a or '--look' in a or '--prepare' in a: return text(a)

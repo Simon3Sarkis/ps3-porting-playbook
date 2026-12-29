@@ -66,8 +66,15 @@ void hand_over(const std::string& path, const void* data, u32 size) {
     curtain_wish();
     log("the game goes on with its program %s, %u bytes are handed over", all[n].name.c_str(), size); finish(HANDED_OVER, "the game goes on with another program");
 }
+// The words of the small process go on to everything that its children start, and a program that finds them without being such a child would play without anybody who starts the next program: it ends for good at the first change. So a child looks whether the process that the file is named after
+// has really started it. If not, the words are taken away and it begins as everybody does. TMX_SMALL_ONE, the number of a process that has done so: its own children believe the words in any case, so that this can never go round in a circle
+static bool watched() {
+    const char* f = child(); if (!f) return false; const char* n = strrchr(f, '/'); if (n) n = strstr(n, "handover-"); const unsigned long by = n ? strtoul(n + 9, nullptr, 10) : 0, before = getenv("TMX_SMALL_ONE") ? strtoul(getenv("TMX_SMALL_ONE"), nullptr, 10) : 0; if (!by || by == before) return true;
+    struct { LONG_PTR status; void* block; ULONG_PTR more[2], me, parent; } i{}; using Ask = LONG(NTAPI*)(HANDLE, int, void*, ULONG, ULONG*); HMODULE dll = GetModuleHandleW(L"ntdll.dll"); const Ask ask = dll ? (Ask)GetProcAddress(dll, "NtQueryInformationProcess") : nullptr; if (!ask || ask(GetCurrentProcess(), 0, &i, sizeof i, nullptr) || i.parent == by) return true;
+    const char* r = getenv("TMX_ROUND"); if (r && atoi(r) > 1) for (const char* x : { "TMX_PROGRAM", "TMX_WINDOW_AT", "TMX_LAST_USED" }) _putenv_s(x, ""); for (const char* x : { "TMX_HANDOVER", "TMX_ROUND", "TMX_STARTED", "TMX_CURTAIN" }) _putenv_s(x, ""); _putenv_s("TMX_SMALL_ONE", std::to_string(GetCurrentProcessId()).c_str()); return false;
+}
 int supervise(const std::string& folder) {
-    if (game_file().programs.size() < 2 || child()) return -1; wchar_t exe[1024]; if (!GetModuleFileNameW(nullptr, exe, 1024)) return -1;
+    if (game_file().programs.size() < 2 || watched()) return -1; wchar_t exe[1024]; if (!GetModuleFileNameW(nullptr, exe, 1024)) return -1;
     char full[1024]; if (!GetFullPathNameA(folder.c_str(), sizeof full, full, nullptr)) return -1; std::string file = std::string(full) + "/handover-" + std::to_string(GetCurrentProcessId()) + ".bin"; for (char& c : file) if (c == '\\') c = '/'; for (size_t i = file.find('/', 3); i != file.npos; i = file.find('/', i + 1)) CreateDirectoryW(wide(file.substr(0, i)).c_str(), nullptr); DeleteFileW(wide(file).c_str());
     HANDLE job = CreateJobObjectW(nullptr, nullptr); JOBOBJECT_EXTENDED_LIMIT_INFORMATION limit{}; limit.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK; if (job) SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limit, sizeof limit);      // who ends this process ends the game; what the game itself starts (a web page) lives on
     SetEnvironmentVariableW(L"TMX_HANDOVER", wide(file).c_str()); SetEnvironmentVariableW(L"TMX_STARTED", std::to_wstring(micros()).c_str());

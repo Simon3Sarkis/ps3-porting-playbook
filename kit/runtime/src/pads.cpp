@@ -63,18 +63,22 @@ static void read_text() {
     static FILE* f; if (!f) f = fopen(press_text + 1, "rb");      /* stays open: opening it 60 times a second cost 25 ms again and again while somebody wrote to it (a virus scanner looks at each opening), and 340 "hitches" of the game were this test's own */
     if (f) { std::string s; fseek(f, 0, SEEK_END); long n = ftell(f); if (n > seen) { s.resize(n - seen); fseek(f, seen, SEEK_SET); s.resize(fread(s.data(), 1, s.size(), f)); size_t end = s.rfind('\n'); s.resize(end == s.npos ? 0 : end + 1); seen += (long)s.size(); } add_presses(s, seconds()); }   // whole lines only
 }
-// A pretended DualSense that is plugged into this PC, for automatic runs: TMX_PLUG="26:start,40:r2/0.3" (as TMX_PRESS; "40:r2=35/2" pulls the trigger 35 % of its way). Its presses go the whole way of a real one: through SDL, the player's own buttons, and the page that asks for a new button.
+// A pretended DualSense that is plugged into this PC, for automatic runs: TMX_PLUG="26:start,40:r2/0.3" (as TMX_PRESS; "40:r2=35/2" pulls the trigger 35 % of its way; "@file": a file that may grow, its times count from when a line is found, as with TMX_PRESS). Its presses go the whole way of a real one: through SDL, the player's own buttons, and the page that asks for a new button.
 // What the game sends back to its triggers stands in the log. The window counts as in front.
 static const char* const plug_text = getenv("TMX_PLUG");
 static void plug(u32 port) {
     static const int kCode[16] = { 4, 7, 8, 6, 11, 14, 12, 13, -1, -2, 9, 10, 3, 1, 0, 2 }; SetThreadDescription(GetCurrentThread(), L"pretended controller"); u32 id = input::pretend(input::DUALSENSE); if (!id) { log("TMX_PLUG: no pretended controller"); return; }
-    std::vector<Press> own; { Lock l; std::swap(own, presses); add_presses(plug_text, 0); std::swap(own, presses); } std::erase_if(own, [&](const Press& x) { return x.port != port; }); u32 was = 0; u8 gave[16]{}; u32 effects = 0; std::string told;
+    std::vector<Press> own; const bool grows = *plug_text == '@'; FILE* f = nullptr; long seen = 0; double looked = -1; auto add = [&](const char* t, double since) { Lock l; std::swap(own, presses); add_presses(t, since); std::swap(own, presses); std::erase_if(own, [&](const Press& x) { return x.port != port; }); }; if (!grows) add(plug_text, 0); u32 was = 0; u8 gave[16]{}; u32 effects = 0; std::string told;
     float away = 0, back = 0; u32 whose = 0; if (const char* e = getenv("TMX_PLUG_AWAY")) sscanf(e, "%u:%f:%f", &whose, &away, &back);      // "2:60:66": the second player's falls asleep at 60 s and is there again at 66 s, as one without a cable does
     for (;; Sleep(4)) {
         if (whose == port + 1 && back > away && seconds() > away) { input::pretend_gone(id); while (seconds() < back) Sleep(4); id = input::pretend(input::DUALSENSE); away = back = 0; was = 0; std::fill(std::begin(gave), std::end(gave), (u8)0); if (!id) return; }
+        if (grows && seconds() - looked > 0.05) {
+            looked = seconds(); if (!f) f = fopen(plug_text + 1, "rb"); if (f) { fseek(f, 0, SEEK_END); const long n = ftell(f); if (n > seen) { std::string s((size_t)(n - seen), 0); fseek(f, seen, SEEK_SET); s.resize(fread(s.data(), 1, s.size(), f)); const size_t end = s.rfind('\n'); s.resize(end == s.npos ? 0 : end + 1); seen += (long)s.size(); if (!s.empty()) add(s.c_str(), looked); } }
+        }
         const double now = seconds(); u32 is = 0; u8 give[16]{}; for (auto& x : own) if (now >= x.from && now < x.to) { is |= 1u << x.input; if (x.input < 16) give[x.input] = (u8)(x.percent * 255 / 100); }
         for (u32 i = 0; i < 16; i++) if (give[i] != gave[i]) input::pretend_button(id, kCode[i] < 0 ? input::PAD_L2 + (kCode[i] == -2) : input::PAD_CODE + kCode[i], gave[i] = give[i]);
         for (u32 a = 0; a < 4; a++) if ((is ^ was) >> (16 + 2 * a) & 3) input::pretend_stick(id, (int)a, is >> (16 + 2 * a) & 1 ? -32768 : is >> (17 + 2 * a) & 1 ? 32767 : 0); was = is;
+        if (static const bool feels = getenv("TMX_PLUG_FEELS") != nullptr; feels) { static uint16_t low = 0, high = 0; if (const input::Feedback f = input::pretend_feedback(id); f.low != low || f.high != high) log("TMX_PLUG: motors %.2f %.2f", f.low / 65535., f.high / 65535.), low = f.low, high = f.high; }      // tests: what its motors get
         if (const input::Feedback f = input::pretend_feedback(id); f.effects != effects && f.effect.size() >= 32) { effects = f.effects; std::string t; for (int k = 0; k < 2; k++) { t += k ? " | R2" : "L2"; for (int i = 0; i < 11; i++) t += std::format(" {:02X}", f.effect[(k ? 10u : 21u) + i]); } if (t != told) log("TMX_PLUG: %sthe triggers feel %s", port ? "player 2: " : "", (told = t).c_str()); }
     }
 }
@@ -121,6 +125,7 @@ static void read_port(u32 port, u32 setting, u16* b) {  // the console's order: 
         if (mask & bit && press[i] && !(guard_held & bit << 16 * (port & 1))) guard_seen |= bit; if (press[i] && (mask & bit || guard_held & bit << 16 * (port & 1))) { guard_held |= bit << 16 * (port & 1); press[i] = 0; } else guard_held &= ~(bit << 16 * (port & 1)); }
     if (port == (u32)std::max(first_port(), 0)) { double now = seconds(); if (sending && now >= send_until) sending = 0; else if (!sending) if ((sending = send_mask.exchange(0))) send_until = now + 0.07; for (u32 i = 0; i < 16; i++) if (sending >> i & 1) press[i] = 255; }
     if (tapped(port) == 2 && tap.input < 16) press[tap.input] = 255;
+    if (game.hands) game.hands(port, press, axis);
     memset(b, 0, VALUES * 2); for (u32 i = 0; i < 16; i++) if (press[i]) b[2 + (i >> 3)] |= (u16)(1 << (i & 7)); for (u32 i = 0; i < 4; i++) b[4 + i] = (u16)axis[i];
     if (setting & PRESS_ON) for (u32 i = 0; i < 12; i++) b[8 + i] = (u16)press[kPressure[i]];
     if (setting & SENSOR_ON) for (u32 i = 0; i < 4; i++) b[20 + i] = x.motion[i];
@@ -192,5 +197,8 @@ LIB(cellUsbdInit) { return usb.exchange(true) ? 0xFFFFFFFF80110002ull : OK; }
 LIB(cellUsbdEnd) { return usb.exchange(false) ? OK : 0xFFFFFFFF80110001ull; }
 LIB(cellUsbPspcmCalcPoolSize) { return 0xFFFFFFFF80110404ull; }      // a PSP on a cable, which a PC has none of: no memory for it. The game says that it cannot connect
 LIB(cellUsbPspcmEnd) { return OK; }
+LIB(cellKbSetLEDStatus) { return !keyboards ? KB_NOT_STARTED : A(0) >= MOST_PADS ? KB_BAD : KB_NO_DEVICE; }
+LIB(cellKbClearBuf) { return !keyboards ? KB_NOT_STARTED : A(0) >= MOST_PADS ? KB_BAD : KB_NO_DEVICE; }
+LIB(cellKbGetConfiguration) { return !keyboards ? KB_NOT_STARTED : A(0) >= MOST_PADS || !A(1) ? KB_BAD : KB_NO_DEVICE; }
 LIB(cellKbRead) { return !keyboards ? KB_NOT_STARTED : A(0) >= MOST_PADS || !A(1) ? KB_BAD : KB_NO_DEVICE; }
 }

@@ -107,6 +107,17 @@ def level(r):
     r.tidy(R); w = f'installed from the zip and started with --play: menu and level; {s[0]} of {s[1]} blocks of sound late ({late:.2f} %); ' + (f'{p} pipelines made while a draw waited' if p is not None else 'about pipelines the log says nothing (5.9 stays open)')
     if late > r.c.get('late', .2) or p: raise Bad(w)
     return w
+def first(r):                                                          # the very first game of a new player: the setup, out of the unpacked zip in ANOTHER folder, starts it by itself. A game that every later start plays ended there at its first change of program (28 December 2026, a public version)
+    v = r.c['level']; q = [x.replace('{minutes}', '10') for x in r.c.get('queue', [])]; R = r.out / 'runs' / f'first_{time.strftime("%H%M%S")}'; (R / 'user').mkdir(parents=True); L = R / 'log.txt'
+    if r.c.get('saves'): shutil.copytree(r.c['saves'], R / 'user', dirs_exist_ok=True)
+    zipfile.ZipFile(r.zip).extractall(R / 'unpacked'); T = list((R / 'unpacked').iterdir()); U = T[0] if len(T) == 1 and T[0].is_dir() else R / 'unpacked'; n = v['by'] + v['stay']
+    todo = [str(U / r.c['program']), '--hidden', '--no-shaders', '--shortcut-folder', str(r.out / 'links'), '--setup-choices', r.choices()]; wait = 'import subprocess,sys,time,os; c=subprocess.call(sys.argv[3:]); t=time.time(); L=sys.argv[1]; n=float(sys.argv[2])\nwhile time.time()-t<n and not (os.path.exists(L) and "seconds are over" in open(L,encoding="utf8",errors="replace").read()): time.sleep(1)\nsys.exit(c)'
+    p = subprocess.run([*q, sys.executable, '-c', wait, str(L), str(n + 60), *todo], cwd=U, env=r.env(TMX_JOBS=r.c.get('jobs', 12), TMX_USER=R / 'user', TMX_LOG=L, TMX_SECONDS=n, TMX_PRESS=v['press'], TMX_STATS='1', TMX_CACHE=r.c.get('cache', r.out / 'cache')), capture_output=True, timeout=2400); t = L.read_text('utf8', 'replace') if L.exists() else ''; shutil.rmtree(R / 'unpacked', ignore_errors=True); r.tidy(R)
+    if p.returncode: raise Bad(f'the setup ended with {p.returncode}')
+    if not t: raise Bad('the setup did not start the game')
+    if trouble(t): raise Bad(trouble(t))
+    if not re.search(v['reached'], t): raise Bad(f'started by the setup itself, the game did not reach the level; the last line: {t.splitlines()[-1][:160]}')
+    return 'started by the setup itself, out of another folder: menu and level reached'
 def report(r):
     import read_report, replay
     if not knows(r, 'TMX_TAPE_KEEP'): raise Not('this version keeps no tape (kit before 26 December 2026, 22:56)')
@@ -199,7 +210,7 @@ def update(r):
     same = sha(o.I / r.c['program']) == sha(new / r.c['program']); saved = f.exists() and f.read_bytes() == b'a save'; kept = ini.exists() and re.search(r'(?m)^fov = 1\.1\b', ini.read_text('utf8', 'replace')); s = time.time() - t; shutil.rmtree(r.out / 'new', ignore_errors=True)
     if p.returncode or not (same and saved and kept): raise Bad(f'over {o.version}: code {p.returncode}, the new program is there: {same}, the save: {saved}, the setting: {bool(kept)}')
     shutil.rmtree(o.out, ignore_errors=True); return f'over {o.version} in {s:.0f} s; a save and a setting stayed'
-STEPS = dict(packed=(packed, '6.1 6.13 1.3'), personal=(personal, '6.5'), install=(install, '1.1 6.14'), code=(code, '6.14'), mend=(mend, '1.4'), level=(level, '6.14 5.4 5.9'), sounds=(sounds, '6.2'), report=(report, '6.16 3.9'), settings=(settings, '3.4'), trips=(trips, '6.15'), scan=(scan, '5.2'), speed=(speed, '5.13'), update=(update, '1.9')); NEEDS = {k: 'install' for k in ('code', 'mend', 'level', 'sounds', 'report', 'settings', 'trips', 'scan', 'speed')}
+STEPS = dict(packed=(packed, '6.1 6.13 1.3'), personal=(personal, '6.5'), install=(install, '1.1 6.14'), code=(code, '6.14'), mend=(mend, '1.4'), first=(first, '1.1 6.14'), level=(level, '6.14 5.4 5.9'), sounds=(sounds, '6.2'), report=(report, '6.16 3.9'), settings=(settings, '3.4'), trips=(trips, '6.15'), scan=(scan, '5.2'), speed=(speed, '5.13'), update=(update, '1.9')); NEEDS = {k: 'install' for k in ('code', 'mend', 'first', 'level', 'sounds', 'report', 'settings', 'trips', 'scan', 'speed')}
 def go(r, only=()):
     for n, (f, rules) in STEPS.items():
         old = r.state.get(n, {})
