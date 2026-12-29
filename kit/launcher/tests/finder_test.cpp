@@ -49,6 +49,7 @@ int wmain(int n, wchar_t** a) {
     // ---- the game: several, encrypted, in pieces, packed, another one, not whole
     { Look l = look("two_copies"); CHECK(!l.game.at.empty() && l.game.others.size() == 1 && l.game.found.ok && !is(l.game.at, l.game.others[0])); }
     { Look l = look("better_copy"); CHECK(is(l.game.at, t / "better_copy/more/deeper/Twisted Metal.iso") && l.game.others.empty()); }
+    { Look l = look("encrypted_folder"); CHECK(!l.game.found.ok); HAS(all(l.game), "still encrypted"); CHECK(!check_disc(t / "encrypted_folder/Twisted Metal").ok); }
     { Look l = look("encrypted"); CHECK(l.game.at.empty()); HAS(all(l.game), "encrypted"); CHECK(is(l.game.found.at, t / "encrypted/Twisted Metal (USA).iso")); }
     { Look l = look("split"); CHECK(l.game.at.empty()); HAS(all(l.game), "\"BCUS98106.iso\" is cut into pieces (.0"); HAS(all(l.game), "joined"); }
     { Look l = look("split_66600"); CHECK(l.game.at.empty()); HAS(all(l.game), "\"Twisted Metal\" is cut into pieces (.66600"); }

@@ -1,5 +1,5 @@
 """What the files of a PlayStation 3 game say about themselves: PARAM.SFO, disc images (.iso), update packages (.pkg), the system software (PS3UPDAT.PUP), trophies. Only reads; only what is open (nothing here has a key)."""
-import hashlib, os, struct
+import filecmp, hashlib, os, struct, zlib
 from pathlib import Path
 class Stopped(Exception): pass
 BLOCK = 1 << 20
@@ -25,32 +25,75 @@ def digest(p, kind='sha1', step=lambda n: None, without=0):            # of a fi
     return h.hexdigest()
 def short(v): return v[1:] if len(v) == 5 and v[0] == '0' else v        # "01.06" -> "1.06"
 class NotRight(Exception): pass                                        # the file is not what it should be; the words are a key for the page: encrypted, cut, damaged, no_image, no_ps3
-def true_names(have, wanted):
-    """have: {name: bytes}, wanted: [(bytes, name)] of the whole disc. {name here: name on the disc} for files that a program which copies discs has renamed (long names cut, _ for a dot, capitals), and the names that are not there at all.
-    Same folder, same length to the byte, and it begins with the same letters. The same rule stands in the Windows setup (launcher/src/sources.cpp)"""
-    letters = lambda n: ''.join(c for c in n.rpartition('/')[2].lower() if c.isascii() and c.isalnum()); folder = lambda n: n.rpartition('/')[0].lower(); there = {n.lower(): n for n in have}; r = {}; gone = []; right = set()
-    for n, name in wanted:
-        if (h := there.get(name.lower())) is None: gone.append((n, name)); continue
+# ---- the names of a disc. Programs that make an image or a copy may cut them (31 letters, capitals, one dot): then the game does not find its files. disc_names.txt has every file of the disc: "/FOLDER", then "BYTES NAME" or "BYTES NAME|SUM".
+# The same rule stands in the Windows setup (launcher/src/disc_names.cpp)
+def names_of(text):                                                    # [(bytes, name, sum or None)]
+    r = []; at = ''
+    for l in text.splitlines():
+        if not l: continue
+        if l[0] == '/': at = l[1:] + '/' * (len(l) > 1); continue
+        n, _s, x = l.partition(' '); x, _s, c = x.partition('|'); r.append((int(n), at + x, int(c, 16) if c else None))
+    return r
+def ends_sum(first, last): return zlib.crc32(last, zlib.crc32(first))   # of the first and the last 64 KB
+def true_names(have, wanted, sum_=lambda n: -1):
+    """have: {name: bytes}; wanted: [(bytes, name)] or [(bytes, name, sum)] of the whole disc; sum_(name): ends_sum of the file here. {name here: name on the disc}, and the names that are not there at all. Same folder and same length to the byte, always.
+    A list without sums: it begins with the same letters. With sums: what is left of the name is its beginning, but for a number of up to three digits at its end, and if there is a choice the contents decide; or at least some letters are the same, and the contents"""
+    wanted = [(w[1], w[0], w[2] if len(w) > 2 else None) for w in wanted]; summed = any(w[2] is not None for w in wanted); whole_ = lambda n: ''.join(c for c in n.rpartition('/')[2].lower() if c.isascii() and c.isalnum())
+    low = lambda s: ''.join(c.lower() if 'A' <= c <= 'Z' else c for c in s); folder = lambda n: low(n.rpartition('/')[0])
+    def letters(n): n = low(n.rpartition('/')[2]); n = n.rpartition('.')[0] or n; return ''.join(c for c in n if c.isascii() and c.isalnum())
+    there = {}; [there.setdefault(low(n), n) for n in have]; r = {}; gone = []; right = set(); known = {low(w[0]) for w in wanted}
+    for w in wanted:
+        h = w[0] if w[0] in have else there.get(low(w[0]))             # the right name goes first: AUDIO/a and audio/a can both be there. So no new name is ever the old name of another file
+        if h is None: gone.append(w); continue
         right.add(h)
-        if h != name: r[h] = name                                      # large and small letters: here the game would not find it
+        if h != w[0]: r[h] = w[0]                                      # large and small letters: here the game would not find it
     if not gone: return r, []
-    free = {}; [free.setdefault((folder(h), n), []).append(h) for h, n in have.items() if n and h not in right]; pairs = []
-    for n, name in gone:
-        for h in free.get((folder(name), n), ()):
-            x, y = letters(name), letters(h); k = len(os.path.commonprefix([x, y]))
-            if k and k >= min(6, len(x), len(y)): pairs.append((-k, len(pairs), name, h))
-    done, used = set(), set()
-    for _k, _i, name, h in sorted(pairs):
-        if name not in done and h not in used: done.add(name); used.add(h); r[h] = name
-    return r, [name for n, name in gone if n and name not in done]      # an empty file is no loss
-class Iso:
+    free = {}; [free.setdefault((folder(h), n), []).append(h) for h, n in have.items() if n and h not in right and low(h) not in known]; pairs = []; of_want, of_have = {}, {}
+    for w in gone:
+        for h in free.get((folder(w[0]), w[1]), ()):
+            x, y = letters(w[0]), letters(h); k = len(os.path.commonprefix([x, y])); cut = k > 0 and k >= min(6, len(y)) and len(y) - k <= 3 and (len(y) == k or y[k:].isdigit())
+            a, z = whole_(w[0]), whole_(h); k2 = len(os.path.commonprefix([a, z])); same = k2 > 0 and k2 >= min(6, len(a), len(z))
+            if not summed: same and pairs.append((False, -k2, len(pairs), w, h)); continue
+            if cut or k >= 6 or (same and w[2] is not None): pairs.append((not cut, -k, len(pairs), w, h)); of_want[w[0]] = of_want.get(w[0], 0) + cut; of_have[h] = of_have.get(h, 0) + cut
+    done, used, sums = set(), set(), {}
+    for whole, _k, _i, w, h in sorted(pairs, key=lambda p: p[:3]):
+        if w[0] in done or h in used: continue
+        if w[2] is not None and (whole or of_want[w[0]] > 1 or of_have[h] > 1):
+            if h not in sums: sums[h] = sum_(h)
+            if sums[h] != w[2]: continue
+        done.add(w[0]); used.add(h); r[h] = w[0]
+    return r, [w[0] for w in gone if w[1] and w[0] not in done]      # an empty file is no loss
+def rename_all(folder, r):
+    """The files of an installation of ours get other names, folders too: r = {old: new} from true_names. On a drive that tells large letters from small ones AUDIO and audio are two folders: the right one is made, the old one goes when it is empty. Stopped at any point it can be called again with the same r.
+    What lies under the new name already is never replaced: nothing of ours leaves a rest there, so the player has put it there. If it is the same file, ours under the old name goes; else both stay. ({old: new} of all that lie under their new names now, [old names that were left], [what failed, in words])"""
+    folder = Path(folder); done, left, bad = {}, [], []
+    for a, b in r.items():
+        x, y = folder / a, folder / b
+        try:
+            if x.is_file():
+                if os.path.lexists(y) and not (y.exists() and os.path.samefile(x, y)):       # large and small letters may be one file
+                    if not y.is_file() or not filecmp.cmp(x, y, False): left.append(a); continue
+                    x.unlink()
+                else: y.parent.mkdir(parents=True, exist_ok=True); os.rename(x, y)
+            if y.is_file(): done[a] = b                                # also when it was moved before the device was switched off
+        except OSError as e: bad.append(f'{a}: {type(e).__name__}: {e.strerror or e}')
+    for p in sorted({p for a in r for p in Path(a).parents if p.parts}, key=lambda p: -len(p.parts)):
+        try: (folder / p).rmdir()                                      # only an empty one goes
+        except OSError: pass
+    return done, left, bad
+class Names:                                                           # what Iso and Folder have in common
+    def sum_of(self, name): n = min(self.bytes(name), 65536); return ends_sum(self.part(name, 0, n), self.part(name, self.bytes(name) - n, n))
+    def name_rightly(self, wanted):                                    # from now on find() and files have the names of the disc; what is absent is given back
+        if not wanted: return []
+        r, absent = true_names({n: self.bytes(n) for n in self.files}, wanted, self.sum_of); self.files = {r.get(n, n): v for n, v in self.files.items()}; self.own = {v: k for k, v in r.items()}; return absent
+class Iso(Names):
     """A disc image, ISO 9660, files in several pieces as PS3 discs have them. files: {path: [(place, bytes), ..]}. only_head: just what lies directly on the disc and in PS3_GAME"""
     def __init__(self, path, only_head=False):
         self.path, self.head, self.files, self.end, self.more = Path(path), only_head, {}, 0, None; self.f = open(path, 'rb')
         try:
             self.size = os.fstat(self.f.fileno()).st_size; v = self.raw(16 * 2048, 2048)
             if len(v) < 2048 or v[:6] != b'\1CD001': raise NotRight('no_image')
-            self.wide = False; bad = None
+            self.wide = False; self.own = {}; bad = None
             try: self.folder(*struct.unpack_from('<I4xI', v, 158), '', 0)
             except NotRight as e: bad = e
             for k in range(17, 32):                                    # a second list of the same files (Joliet): in an image that a program on a PC made, names of the first are cut to about 30 letters, in capitals, with one dot at most. The list that says more is taken
@@ -89,10 +132,15 @@ class Iso:
             if full in self.files and not (self.more == full or self.files[full][-1][1] >= 0xFFFFF800): k = 2 + sum(n.startswith(full + '~') for n in self.files); self.files[f'{full}~{k}'] = [(where * 2048, length)]      # another file whose name was cut to the same: told apart, and the list of the disc says by the length which it is
             else: self.files.setdefault(full, []).append((where * 2048, length))      # the next piece of a large file
             self.more = full if flags & 0x80 else None
-    def name_rightly(self, wanted):                                    # from now on find() and files have the names of the disc; what is absent is given back
-        r, absent = true_names({n: self.bytes(n) for n in self.files}, wanted); self.files = {r.get(n, n): v for n, v in self.files.items()}; return absent
     def bytes(self, name): return sum(n for _a, n in self.files[name])
     def find(self, name): return next((n for n in self.files if n.lower() == name.lower()), None)
+    def part(self, name, at, n):
+        r = b''
+        for p, k in self.files[name]:
+            if at >= k: at -= k; continue
+            r += self.raw(p + at, min(n - len(r), k - at)); at = 0
+            if len(r) >= n: break
+        return r
     def blocks(self, name):                                            # what is in a file, piece by piece
         for at, n in self.files[name]:
             while n:
@@ -105,7 +153,7 @@ class Iso:
             r += b
             if len(r) >= most: break
         return r[:most]
-class Folder:                                                          # a copy of the disc as a folder, with the same words as Iso
+class Folder(Names):                                                          # a copy of the disc as a folder, with the same words as Iso
     def __init__(self, path):
         self.path = Path(path); self.end = self.size = 0; self.files = {}; self.own = {}
         for d, sub, names in os.walk(self.path):
@@ -115,11 +163,12 @@ class Folder:                                                          # a copy 
     def close(self): pass
     def __enter__(self): return self
     def __exit__(self, *a): pass
-    def name_rightly(self, wanted):                                    # nothing is renamed in the player's folder: own says how a file is called there
-        r, absent = true_names({n: self.bytes(n) for n in self.files}, wanted); self.files = {r.get(n, n): v for n, v in self.files.items()}; self.own = {v: k for k, v in r.items()}; return absent
     def at(self, name): return self.path / self.own.get(name, name)
     def bytes(self, name): return self.files[name][0][1]
     def find(self, name): return next((n for n in self.files if n.lower() == name.lower()), None)
+    def at(self, name): return self.path / self.own.get(name, name)      # nothing is renamed in the player's folder: own says how a file is called there
+    def part(self, name, at, n):
+        with open(self.at(name), 'rb') as f: f.seek(at); return f.read(n)
     def blocks(self, name):
         with open(self.at(name), 'rb') as f:
             while b := f.read(BLOCK): yield b

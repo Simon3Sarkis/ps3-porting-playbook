@@ -13,14 +13,14 @@ sys.path.append(str(Path(__file__).resolve().parent / 'spu')); from natives impo
 # section: (how many: 1 = exactly one, 0 = at most one, + = at least one, * = any number;  has the section a name of its own?;  its names: name -> (1 = needed, 0 = may be missing, * = any number of lines;  form))
 SECTIONS = {
  'game': ('1', False, {'title': ('1', 'text'), 'title_id': ('1', 'title_id'), 'program': ('1', 'name'), 'short_name': ('1', 'word'), 'version': ('1', 'word'), 'icon': ('1', 'path'), 'edition': ('1', 'text'), 'edition_short': ('1', 'text'), 'what_to_bring': ('1', 'text'),
-          'other_edition': ('*', 'text'), 'sounds_like': ('0', 'small'), 'lost_by_leaving': ('0', 'text'), 'copy_size': ('0', 'text'), 'page': ('0', 'page'), 'careful_waits': ('0', 'yes'), 'profile': ('0', 'list')}),
+          'same_disc': ('*', 'title_id'), 'other_edition': ('*', 'text'), 'sounds_like': ('0', 'small'), 'lost_by_leaving': ('0', 'text'), 'copy_size': ('0', 'text'), 'page': ('0', 'page'), 'careful_waits': ('0', 'yes'), 'profile': ('0', 'list')}),
  'program': ('+', True, {'start': ('1', 'guest'), 'file': ('1', 'exe'), 'sha1': ('1', 'sha1'), 'bytes': ('1', 'number'), 'from': ('1', 'from'), 'code': ('1', 'code'), 'spu': ('1', 'exe'), 'hooks': ('0', 'list'), 'patches': ('0', 'list')}),
  'system': ('1', False, {'version': ('1', 'version')}),
  'library': ('*', True, {'file': ('1', 'prx'), 'sha1': ('1', 'sha1'), 'bytes': ('1', 'number'), 'from': ('1', 'from'), 'place': ('1', 'hex'), 'imports_from': ('1', 'number')}),
  'data': ('*', True, {'file': ('1', 'path'), 'sha1': ('1', 'sha1'), 'bytes': ('1', 'number'), 'from': ('1', 'from')}),
  'update': ('0', False, {'version': ('1', 'version'), 'must_have': ('*', 'sized'), 'package': ('*', 'package'), 'from_maker': ('*', 'maker')}),
  'extra': ('0', False, {'title': ('1', 'text'), 'about': ('1', 'text'), 'program': ('1', 'word'), 'sha1': ('1', 'sha1'), 'bytes': ('1', 'number'), 'hooks': ('0', 'list'), 'patches': ('0', 'list'), 'natives': ('0', 'list'), 'repairs': ('0', 'list'), 'package': ('*', 'content')}),
- 'disc': ('1', False, {'longest_name': ('1', 'number'), 'names': ('0', 'list'), 'sample': ('*', 'sized')}),
+ 'disc': ('1', False, {'longest_name': ('1', 'number'), 'names': ('0', 'list'), 'sample': ('*', 'sized'), 'split_sample': ('*', 'sized')}),
  'pictures': ('0', False, {'states': ('0', 'list'), 'places': ('0', 'list')}),
  'spu': ('0', False, {'sizes': ('0', 'list'), 'natives': ('0', 'list'), 'repairs': ('0', 'list'), 'not_in_picture': ('0', 'words'), 'policies_apart': ('0', 'yes')}),
  'threads': ('0', False, {'second_cache': ('0', 'words'), 'sound': ('0', 'words')}),

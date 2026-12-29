@@ -57,7 +57,7 @@ class Desk:
         except OSError: pass
     def menu_file(self): return Path(os.environ.get('XDG_DATA_HOME') or HOME / '.local/share') / 'applications' / f'{self.g.PROGRAM}.desktop'
     def found(self):                                                   # installations of ours that are there, each once
-        r, seen = [], set(); around = [HOME, HOME / 'Games', *(c for m in cards() for c in (m, m / 'Games'))]
+        r, seen = [], set(); near = self.beside(); around = [*([near] if near else []), HOME, HOME / 'Games', *(c for m in cards() for c in (m, m / 'Games'))]
         for d in [*self.remembered(), *self.from_steam(), *(x for p in around for x in sorted(p.glob(self.g.FOLDER + '*')))]:
             try: q = d.resolve()
             except OSError: continue
@@ -68,7 +68,12 @@ class Desk:
         d = Path(base) / self.g.FOLDER; n = 2
         while d.exists() and any(x.name not in ('~setup', 'player') for x in d.iterdir()) and not self.installed_at(d) and not (d / 'files.json').exists(): d = Path(base) / f'{self.g.FOLDER}-{n}'; n += 1
         return d
-    def places(self): return [HOME, *cards()]
+    def beside(self):                                                  # the folder in which the unpacked download lies, when the game can go there: first proposal on a desktop. None: setup of an installation, Gaming Mode, a drive without programs
+        d = BIN.parent.parent
+        if (BIN.parent / 'start.sh').is_file() or gaming_mode() or d in (Path('/'), HOME.parent) or BIN.parent.parent.name == 'unpacked' or (str(d) + '/').startswith(('/tmp/', '/var/tmp/', '/run/user/')) and not os.environ.get('PORT_TMP_IS_FINE'): return None
+        try: _m, kind, _o = mount_of(d); return d if kind in GOOD and not usable(d) else None
+        except OSError: return None
+    def places(self): r = [p for p in (self.beside(), HOME, *cards()) if p]; return [p for i, p in enumerate(r) if p not in r[:i]]
     def running(self):
         for p in Path('/proc').glob('[0-9]*/exe'):
             try:

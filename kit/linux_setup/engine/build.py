@@ -55,7 +55,7 @@ class Install:
     tell(step name, share 0..1 of all, detail, seconds left or None); stop(); log(text)"""
     def __init__(self, game, bin_, to, parts, tell=lambda *a: None, stop=lambda: False, log=print, jobs=None, shaders=True, extra=None):
         self.g, self.bin, self.to, self.parts, self._tell, self.stop, self.log, self.jobs, self.shaders, self.extra = game, Path(bin_), Path(to), parts, tell, stop, log, jobs, shaders, extra
-        self.bad = set(); self.work = self.to / NEW; finish_moving(self.to); self.had = listed(self.to); self.mend_names(); self.at = 'rpcs3'; self.t0 = time.time(); self.moved = {}; self.version = game.version_of(self.use_update())
+        self.bad = set(); self.work = self.to / NEW; finish_moving(self.to); self.had = listed(self.to); self.at = 'rpcs3'; self.t0 = time.time(); self.moved = {}; self.version = game.version_of(self.use_update())
         if getattr(game, 'EXTRA', None) and (parts.get('extra') or self.has_kept()): self.version = game.EXTRA['version']      # what the player brought once stays
     # ---- what the player may bring besides (game.py: EXTRA). It lies with the player's things, for it is theirs, and an update of the port leaves it there
     def kept(self): return self.to / 'player/extra' / self.g.EXTRA['kept']
@@ -93,8 +93,24 @@ class Install:
         return c[k]
     def have_now(self, prefix, least=1):                                   # the installed version has these files already, all of them (by their sizes)
         F = {n: v for n, v in self.had.get('files', {}).items() if n.startswith(prefix)}
-        try: return len(F) >= least and not any(n in self.bad for n in F) and all((self.to / n).stat().st_size == v[0] for n, v in F.items())
+        D = 'data/game/disc/'; plan = None
+        def size_(n):
+            nonlocal plan
+            try: return (self.to / n).stat().st_size
+            except OSError:
+                if n.startswith(D) and plan is None: plan = self.names_plan() or ps3.true_names({m[len(D):]: v[0] for m, v in F.items() if m.startswith(D)}, getattr(self.g, 'DISC_NAMES', ()), lambda m: self.sum_of(self.to / D / m, self.had['files'][D + m][0]))[0]      # some versions wrote no plan down
+                b = plan.get(n[len(D):]) if n.startswith(D) else None  # broken off while the names were put right: it lies under its new one already, and the list learns of that in names_rightly
+                if not b: raise
+                return (self.to / D / b).stat().st_size
+        try: return len(F) >= least and not any(n in self.bad for n in F) and all(size_(n) == v[0] for n, v in F.items())
         except OSError: return False
+    def sum_of(self, p, n):
+        try:
+            with open(p, 'rb') as f: k = min(n, 65536); a = f.read(k); f.seek(n - k); return ps3.ends_sum(a, f.read(k))
+        except OSError: return -1
+    def names_plan(self):                                              # {old name: new name} of names_rightly, if it was broken off
+        try: r = json.loads((self.work / 'names.json').read_text('utf8')); return {a: b for a, b in r.items() if isinstance(b, str)} if isinstance(r, dict) else {}
+        except (OSError, ValueError): return {}
     def lacks(self):                                                   # which of the player's things this installation still needs
         r = []; v = self.version; code = self.code_fits(); E = {Path(x[3]).name for x in self.g.encrypted(v)}; exe = not self.to_decrypt()
         if not self.have_disc() and not self.parts.get('game'): r.append('game')
@@ -151,7 +167,7 @@ class Install:
     def run(self):
         g = self.g; self.speed = 1.0; w = self.work; w.mkdir(parents=True, exist_ok=True); self.lock()
         try:
-            self.repair and self.look_for_damage(); lacks = self.lacks(); hurt = sorted(n for n in self.bad if n.startswith('data/game/'))
+            self.names_rightly(); self.repair and self.look_for_damage(); lacks = self.lacks(); hurt = sorted(n for n in self.bad if n.startswith('data/game/'))
             if hurt and set(lacks) & {'game', 'update'}: raise No(_('A file of the game is damaged: {f}. Repair needs your copy of the game: put it into the folder and look again.', f=hurt[0]))
             if lacks: raise No(_('Something is missing: {l}', l=', '.join(lacks)))
             need, room = self.need(), free(self.to)
@@ -186,6 +202,25 @@ class Install:
             raise No(_('This device says: {e}', e=f'{e.strerror or e} ({os.path.basename(str(e.filename or ""))})')) from e
         finally: self.unlock()
     repair = False
+    def names_rightly(self):
+        """An installation from an image whose first list has cut names (all setups before 29 December 2026 read only that one): the files lie there whole, but under names that the game does not ask for, and their folders in capitals too: sounds were missing. They get their true names, in the folder and in the list. It can be done again from any point"""
+        W = getattr(self.g, 'DISC_NAMES', ()); D = 'data/game/disc/'; F = self.had.get('files', {}); at = self.to / D; plan = self.work / 'names.json'
+        here = lambda: {n[len(D):]: v[0] for n, v in F.items() if n.startswith(D)}
+        if not W or not here() or any(p.is_symlink() for p in (self.to / 'data', self.to / 'data/game', self.to / 'data/game/disc')): return      # behind a link lies the player's own copy
+        sum_ = lambda n: self.sum_of(at / n, here_[n])
+        def go(r):
+            r = {a: b for a, b in r.items() if D + a in F and D + b not in F}; done, left, bad = ps3.rename_all(at, r)
+            for a, b in done.items(): F[D + b] = F.pop(D + a)
+            if done: write(self.to / LIST, json.dumps(self.had, indent=0).encode()); self.__dict__.pop('_seen', None); self.log(f'{len(done)} files of the disc have their right names now')
+            if left: self.log(f'{len(left)} files of the disc keep their names, because another file is there already, which is not ours: {left[:6]}')
+            if bad: self.log(f'{len(bad)} files of the disc could not get their names: {bad[:6]}')
+            return not bad
+        here_ = here()
+        old = self.names_plan(); ok = go(old) if old else True      # broken off the last time: the names alone say no more which file is which, so it was written down before. It can also be a rest of another installation: only what the list of files still has counts
+        here_ = here(); r, absent = ps3.true_names(here_, W, sum_)
+        if r and ok: write(plan, json.dumps(r).encode()); ok = go(r)
+        if ok: plan.unlink(missing_ok=True)
+        if absent: self.log(f'{len(absent)} files of the disc are not in this installation: {sorted(absent)[:12]}')
     def look_for_damage(self):
         """Repair: every file is read. Nothing is deleted: what is damaged is made or fetched again and takes the place of the damaged one, or it is said what is needed for that"""
         self._tell('check', 0, _('Reading the installed files'), None); self.bad = set(wrong(self.to, lambda x: self._tell('check', x * .999, _('Reading the installed files'), None), self.stop)); L = self.had.get('files', {}); self.log(f'repair: {len(self.bad)} files are wrong: {sorted(self.bad)[:12]}')
@@ -337,16 +372,6 @@ class Install:
         z, n, k = struct.unpack_from('<HHH', b, 58); s = struct.unpack_from('<Q', b, at + z * k + 24)[0]; names = {b[(i := s + struct.unpack_from('<I', b, at + z * j)[0]):b.index(b'\0', i)] for j in range(n)}
         if names & {b'.init_array', b'.ctors'}: raise No(_('Compiling the game did not work: {w}', w='.init_array'))
     # ---- the disc and the update into the installation. They are the same in every version of ours, so they go to their places at once, each under another name until it is whole
-    def mend_names(self):                                              # an installation made before the names of a copy were looked at: its files get the names of the disc, without a new copy. First of all things, so that nothing asks for a copy or looks for damage under the old names; what was stopped in the middle goes on here
-        F = self.had.get('files', {}); D = 'data/game/disc/'; r, _absent = ps3.true_names({n[len(D):]: v[0] for n, v in F.items() if n.startswith(D)}, getattr(self.g, 'DISC_NAMES', ())); done = {}
-        try:
-            for h, name in r.items():
-                a, b = self.to / D / h, self.to / D / name
-                if a.is_file() and (not b.exists() or a.samefile(b)): b.parent.mkdir(parents=True, exist_ok=True); os.rename(a, b)      # large and small letters may be one file
-                elif a.exists() or not b.is_file(): continue           # done already when the device was switched off in the middle: then only the list lacks it
-                done[D + h] = D + name
-            if done: L = {**self.had, 'files': {done.get(n, n): v for n, v in F.items()}}; write(self.to / LIST, json.dumps(L, indent=0).encode()); self.had = L; self.log(f'{len(done)} files of the disc have their right names now')
-        except OSError as e: self.log(f'the names of the disc: {type(e).__name__}: {e}')      # the next start does it
     def make_disc(self):
         self.L = {}; T = []; old = self.had.get('files', {}); u = self.update_from; l = self.parts.get('game'); disc = None
         if self.have_disc(): T += [(None, n, v) for n, v in old.items() if n.startswith('data/game/disc/')]

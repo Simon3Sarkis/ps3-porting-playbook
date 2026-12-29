@@ -77,6 +77,7 @@ def plain_beside(d): game(d / 'Twisted Metal'); packages(d / 'Update'); rpcs3(d 
 def other_package(d): game(d / 'Twisted Metal'); package(d, '01.28', id='BCES00081', name='EP9000-BCES00081_00-SOMEOTHERGAME001-A0128-V0100-PE.pkg'); rpcs3(d / 'RPCS3')
 def two_copies(d): game(d / 'Twisted Metal'); image(d / 'Twisted Metal (USA).iso'); installed(d / ID); rpcs3(d / 'RPCS3')
 def encrypted(d): image(d / 'Twisted Metal (USA).iso', encrypted=True); packages(d); rpcs3(d / 'RPCS3')
+def encrypted_folder(d): game(d / 'Twisted Metal', leave=('PS3_GAME/USRDIR/EBOOT.BIN',)); put(d / 'Twisted Metal/PS3_GAME/USRDIR/EBOOT.BIN', b'\x5a\x11\x90\x3c', SOME['PS3_GAME/USRDIR/EBOOT.BIN']); packages(d); rpcs3(d / 'RPCS3')      # taken out of an encrypted image: names and lengths are right
 def split(d): put(d / 'BCUS98106.iso.0', b'', 4 << 20); put(d / 'BCUS98106.iso.1', b'', 1 << 20); packages(d); rpcs3(d / 'RPCS3')
 def split_66600(d): put(d / 'Twisted Metal.66600', b'', 4 << 20); put(d / 'Twisted Metal.66601', b'', 1 << 20); packages(d); rpcs3(d / 'RPCS3')
 def archive(d): put(d / 'Twisted.Metal.USA.PS3.7z', b"7z\xbc\xaf'\x1c"); put(d / 'holiday.zip', b'PK'); packages(d); rpcs3(d / 'RPCS3')

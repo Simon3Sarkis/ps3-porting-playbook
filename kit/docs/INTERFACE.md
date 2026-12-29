@@ -55,6 +55,7 @@ A list that is named has to be there, else every script stops.
 | `edition` | 1 | "the edition for ...", for the texts of the setup |
 | `edition_short` | 1 | the same in two words |
 | `what_to_bring` | 1 | what the player needs, one line |
+| `same_disc` | any | the title id of another region's disc with the very same programs: taken like `title_id`, and the game is told `title_id` |
 | `other_edition` | any | a disc with another title id whose title holds these words is called another edition, not another game |
 | `sounds_like` | 0..1 | words of small letters and digits. A file that cannot be looked into (an archive) is noticed if its name holds one of them; blanks, `_`, `-` and dots are left out before that |
 | `profile` | 0..1 | list: how often each part of the translated program runs, from `llvm-profdata merge --function=NAMES` of runs with a build that counts (`TMX_FLAGS_MORE`, `TMX_PROFILE`). The compiler on the player's PC uses it. Names of functions and numbers, no code |
@@ -145,6 +146,7 @@ Optional for the player: without it the game is installed as always. With it ano
 | `longest_name` | 1 | letters of the longest path on the disc: the setup refuses a folder that is too deep |
 | `names` | 0 | a list with "BYTES PATH" for every file of the disc. Programs that copy discs cut long names or put `_` for a dot; with the list the setup gives them their true ones, also in an installation of an earlier version, and says how many files are missing. A file that some copies have in pieces is left out |
 | `sample` | any | length and path of a file that every good copy has |
+| `split_sample` | any | the same for a file above 4 GB: whole, or cut for a FAT drive into pieces of 1 GB, `NAME.66600`, `NAME.66601`, ..., the last one with the rest |
 
 #### [pictures]
 

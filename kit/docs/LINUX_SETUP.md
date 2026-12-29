@@ -25,6 +25,10 @@ Measured on a Steam Deck (first game, 645 files of translated code, 118 MB of ma
 - `saves.py`: only if saves of RPCS3 can be taken along (`look`, `of`, `waiting`, `bring`, `first`).
 - `top/`: what lies beside `setup` in the download: README, licences, the two starters, `recomplauncher.json`.
 
+**Names.** `DISC_NAMES` (optional): every file of the disc, [(bytes, name)] or, with `ps3.names_of(text)`, [(bytes, name, sum)]. Images and copies whose names another program has cut get the true ones, and so does an installation that was made of one (`build.names_rightly`). `DISC_NEEDED`, `DISC_FORMS`: what the game cannot do without.
+
+**Where it goes.** On a desktop a folder beside the unpacked download, if programs can be started there and there is room; else, and always in Gaming Mode, the home folder. Who has the game keeps the place. Files are chosen in the desktop's own window (`picker.py`), or on our own page.
+
 An Xbox 360 game needs only the steps `disc` and `finish`: leave the others out of `SECONDS` and `encrypted`. NOT TRIED.
 
 ## What comes along in the download
@@ -54,5 +58,5 @@ Clang and LLD 20.1.8 of apt.llvm.org with all their libraries (259 MB, 80 packed
 
 ## Tests
 
-`tests/find_test.py`, `chain_test.py LLVM` (and `mutants.py LLVM`: twelve faults put in, all noticed), `pages_test.py LLVM WINDOW`, `fetch_test.py`, `words_test.py ENGINE GAME`: in Linux, a minute each at most, no internet, nothing of a real game.
+`tests/find_test.py`, `chain_test.py LLVM` (and `mutants.py LLVM [HOW MANY AT ONCE]`: known faults put in, all noticed), `pages_test.py LLVM WINDOW`, `fetch_test.py`, `picker_test.py`, `words_test.py ENGINE GAME`: in Linux, in the home folder of WSL and not on /mnt/f, which takes AUDIO and audio for one folder, a minute each at most, no internet, nothing of a real game.
 On the Deck: everything behind the lock; the hidden KDE screen (`deckside/hidden.sh` of the first game) shows and drives the real window without the person the port is for seeing it. No test process has the name of the game's program.

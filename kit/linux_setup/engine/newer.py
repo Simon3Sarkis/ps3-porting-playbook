@@ -63,9 +63,13 @@ def read(b):                                                           # -> dict
             return dict(version=v, url=a['browser_download_url'], file=a['name'], bytes=int(a['size']), sha256=s, what=_('Version {v}', v=v))
     except (ValueError, KeyError, TypeError, AttributeError, UnicodeDecodeError): pass
     return None
+def without_us(b):                                                     # a newer release that has no file for Linux: said so, and nothing else is wrong
+    try: j = json.loads(b.decode('utf8')); v = re.fullmatch(r'[vV]?(\d+(?:\.\d+){1,5})', j['tag_name'])[1]; return v if number(v) > number(game.VERSION) and not any(a['name'].endswith(ENDING) for a in j['assets']) else ''
+    except (ValueError, KeyError, TypeError, AttributeError, UnicodeDecodeError): return ''
 def bring(to, tell, stop):                                             # -> the new setup.sh. tell(step, share, detail, left)
     if not hold(to): raise build.No(_('A setup is working on a new version already.'))
     code, b = raw(); r = read(b) if not code else None
+    if not code and not r and (v := without_us(b)): raise build.No(_('Version {v} is there, but not for Linux yet. Nothing was changed.', v=v))
     if code or not r: raise build.No({10: _('The page cannot be reached. Is there a connection to the internet?'), 11: _('There is no public release of this port yet.'), 12: _('The page has had too many questions for the moment. Try again in an hour.')}.get(code, _("The page's answer was not understood. Nothing was changed.")))
     if number(r['version']) <= number(game.VERSION): raise build.No(_('This is the newest version.'))
     d = folder(to); room = int(os.environ.get('PORT_TEST_ROOM') or build.free(to))

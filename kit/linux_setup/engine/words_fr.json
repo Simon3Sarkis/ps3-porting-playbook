@@ -207,5 +207,17 @@
 "Choose the folder with all of it": "Choisissez le dossier qui contient le tout",
 "Not complete, get it again: {l}.": "Incomplet, à récupérer de nouveau : {l}.",
 "{w} is damaged: what is in it does not match its own checksum. Get it again, or take \"{f}\" out of the folder: then the game is installed without it.": "{w} est endommagé : le contenu ne correspond pas à sa propre somme de contrôle. Récupérez-le de nouveau, ou retirez « {f} » du dossier : le jeu s'installe alors sans.",
-"RPCS3 could not unpack {w}. Get it again, or take it out of the folder: then the game is installed without it.": "RPCS3 n'a pas pu décompresser {w}. Récupérez-le de nouveau, ou retirez-le du dossier : le jeu s'installe alors sans."
+"RPCS3 could not unpack {w}. Get it again, or take it out of the folder: then the game is installed without it.": "RPCS3 n'a pas pu décompresser {w}. Récupérez-le de nouveau, ou retirez-le du dossier : le jeu s'installe alors sans.",
+"Version {v} is there, but not for Linux yet. Nothing was changed.": "La version {v} est disponible, mais pas encore pour Linux. Rien n'a été modifié.",
+"Your game was found. The setup gets the rest by itself: {l} ({n}).": "Votre jeu a été trouvé. L'installation récupère le reste toute seule : {l} ({n}).",
+"What is your copy of the game?": "Sous quelle forme est votre copie du jeu ?",
+"Choose here instead": "Choisir ici",
+"Only your copy of the game is needed (.iso or folder): lay it beside this download, or choose it. The setup gets the rest by itself.": "Il ne faut que votre copie du jeu (.iso ou dossier) : placez-la à côté de ce téléchargement, ou choisissez-la. L'installation récupère le reste toute seule.",
+"Download and install": "Télécharger et installer",
+"A folder": "Un dossier",
+"A disc image (.iso)": "Une image disque (.iso)",
+"Install into {p} instead": "Installer plutôt dans {p}",
+"{f} are free": "{f} libres",
+"Choose in the other window": "Choisissez dans l'autre fenêtre",
+"Not here yet: the setup gets it by itself.": "Pas encore là : l'installation le récupère toute seule."
 }

@@ -21,6 +21,7 @@ static void load_sfo(const std::filesystem::path& at, std::map<std::string, std:
     std::vector<u8> d; FILE* f = _wfopen(at.c_str(), L"rb"); if (!f) stop("%s is missing", at.string().c_str()); u8 b[4096]; size_t n; while ((n = fread(b, 1, sizeof b, f))) d.insert(d.end(), b, b + n); fclose(f);
     auto u = [&](size_t i) { u32 x = 0; if (i + 4 <= d.size()) memcpy(&x, &d[i], 4); return x; }; u32 keys = u(8), data = u(12), count = u(16); d.push_back(0);
     for (u32 i = 0; i < count; i++) { size_t e = 20 + 16 * i, k = keys + (u(e) & 0xFFFF), v = data + u(e + 12); if (e + 16 > d.size() || k >= d.size() || v >= d.size()) stop("PARAM.SFO is damaged"); if (u(e) >> 16 == 0x404) number[(char*)&d[k]] = u(v); else text[(char*)&d[k]] = (char*)&d[v]; }
+    if (auto i = text.find("TITLE_ID"); i != text.end() && game_file().ours(i->second)) i->second = game_file().title_id;      // the disc of another region with the same game: saves and folders are named as everywhere
 }
 static void read_sfo() {                                              // of the update, which is what the console shows; of the disc if there is none
     if (sfo_read) return; sfo_read = true; load_sfo((update() ? paths.update : paths.disc + "/PS3_GAME") + "/PARAM.SFO", sfo_text, sfo_number); title = sfo_text["TITLE_ID"];

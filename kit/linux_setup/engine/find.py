@@ -83,17 +83,17 @@ class Finder:
         lacks = ([] if self.x_program else [_('the updated program of the game that lies there is another version') if self.x_other else _('the updated program of the game')]) + ([] if torn and not self.x_packs else [_('the packages (.pkg)')] if not self.x_packs else [_('the licence files (.rap)')] if not have else []); return Line(NONE, ' '.join(t for t in (_('Missing: {l}.', l=join(lacks)) if lacks else '', half) if t), more=X['about']())
     def sounds(self, p): return any(w in re.sub(r'[ _.\-]', '', p.name.lower()) for w in (*self.g.SOUNDS_LIKE, self.g.TITLE_ID.lower()))      # what cannot be looked into says something by its name only
     def disc(self, p, deep=0):
-        g = self.g; image = p.is_file(); words = dict(n=p.name)
+        g = self.g; image = p.is_file(); words = dict(n=p.name); mine = (g.TITLE_ID, *getattr(g, 'SAME_DISCS', ()))      # SAME_DISCS: other regions' numbers of the very same game
         try:
             with (ps3.Iso(p, only_head=True) if image else ps3.Folder(p)) as d:
                 n = d.find('PS3_GAME/PARAM.SFO')
                 if not n: return Line(BAD if self.sounds(p) else NONE, _('"{n}" is not a PlayStation 3 disc.', **words), p, rank=20)
                 s = ps3.sfo(d.read(n, 1 << 16)); of = s.get('TITLE_ID') or ps3.disc_id(d)
                 if not s:
-                    if of and of != g.TITLE_ID: self.others.append(of); return Line(NONE, '', p, rank=10)
+                    if of and of not in mine: self.others.append(of); return Line(NONE, '', p, rank=10)
                     return Line(BAD, _('"{n}" is encrypted. A decrypted copy of your disc is needed: an .iso, or a folder with PS3_GAME in it. The program that copied your disc can usually save it decrypted too.', **words) if image else _('The copy in "{n}" is not complete: PARAM.SFO cannot be read.', **words), p, rank=80)
-                if of != g.TITLE_ID:
-                    if any(w in s.get('TITLE', '').lower().replace(' ', '') for w in g.SOUNDS_LIKE): return Line(BAD, _('"{n}" is another edition of {GAME}: {id}. The port is made from the edition {mine} and works only with that one.', n=p.name, id=of, mine=g.TITLE_ID), p, rank=70)
+                if of not in mine:
+                    if any(w in s.get('TITLE', '').lower().replace(' ', '') for w in g.SOUNDS_LIKE): return Line(BAD, _('"{n}" is another edition of {GAME}: {id}. The port is made from the edition {mine} and works only with that one.', n=p.name, id=of, mine=' / '.join(mine)), p, rank=70)
                     self.others.append(s.get('TITLE') or of); return Line(NONE, '', p, rank=10)
             with (ps3.Iso(p) if image else ps3.Folder(p)) as d:
                 if image and d.size < d.end: raise ps3.NotRight('cut')
@@ -104,10 +104,10 @@ class Finder:
                     if d.bytes(q) != size_: return Line(BAD, _('The copy is damaged or not complete: {f} has another size than on the disc.', f=n), p, rank=90)
                 if d.read(d.find(g.SAMPLE[0][0]), 4) != b'SCE\0': raise ps3.NotRight('encrypted')
                 if gone := ps3.lacking(d, g): return Line(BAD, _('The copy is damaged or not complete: {f} has another size than on the disc.', f=gone[0]) if gone[1] else _('The copy is damaged or not complete: {f} is missing.', f=gone[0]), p, rank=90)
-                absent += [n for size_, n in getattr(g, 'DISC_NAMES', ()) if n in d.files and d.bytes(n) != size_] if image else []; absent = [n for n in absent if '/USRDIR/' in n]
+                absent += [n for size_, n, *_s in getattr(g, 'DISC_NAMES', ()) if n in d.files and d.bytes(n) != size_] if image else []; absent = [n for n in absent if '/USRDIR/' in n]
                 if image and absent: return Line(BAD, _('The copy is damaged or not complete: {f} is missing.', f=absent[0]), p, rank=90)
                 bytes_ = sum(d.bytes(n) for n in d.files if not n.startswith('PS3_UPDATE/'))
-            return Line(OK, g.EDITION + ': ' + (_('a disc image') if image else _('a folder')), p, rank=100 - deep / 100, bytes=bytes_, image=image)
+            return Line(OK, (g.EDITION if of == g.TITLE_ID else f'{g.TITLE} ({of})') + ': ' + (_('a disc image') if image else _('a folder')), p, rank=100 - deep / 100, bytes=bytes_, image=image)
         except OSError as e: return Line(BAD, _('"{n}" cannot be read: {e}', n=p.name, e=e.strerror or e), p, rank=30)
         except ps3.NotRight as e:
             w = str(e)
@@ -148,7 +148,7 @@ class Finder:
             u = rpcs3.drive(c, 'dev_hdd0') / 'game' / self.g.TITLE_ID; n = len(self.updates)
             if (u / 'PARAM.SFO').is_file(): self.update(u)
             if len(self.updates) > n: self.away['update'] = self.updates.pop()
-            g = rpcs3.game_places(c, self.g.TITLE_ID)
+            g = next(filter(None, (rpcs3.game_places(c, t) for t in (self.g.TITLE_ID, *getattr(self.g, 'SAME_DISCS', ())))), None)
             if g and g.exists() and 'game' not in self.away:
                 l = self.disc(g)
                 if l: l.text += '. ' + _('Your RPCS3 knows where it is.'); self.away['game'] = l

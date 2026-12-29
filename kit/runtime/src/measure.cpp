@@ -12,6 +12,9 @@
 #include <mutex>
 #include <thread>
 #include <vector>
+#ifndef _WIN32
+#include <unistd.h>                                                          // environ
+#endif
 namespace tmx::rt {
 namespace {
 struct Line { u64 at; u32 step, flags; double clock; std::string note; };

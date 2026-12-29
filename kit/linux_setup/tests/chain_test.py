@@ -106,6 +106,51 @@ try:
     try: install(Q, p, repair=True); ok('the same file damaged in both places', False)
     except build.No as e: ok('the same file damaged in both places: is not taken for right', 'BIG5' in str(e), e)
     ok('and not after a second look', build.wrong(Q) == ['data/game/disc/PS3_GAME/USRDIR/D5/BIG5.DAT'], build.wrong(Q)); install(Q, repair=True); whole('repaired from the image', Q, of=first)
+    # an image and a copy whose names another program has cut, and an installation that was made of one by an older setup: every file gets the name that it has on the disc
+    long = {k: v for k, v in disc.items() if not k.startswith('PS3_UPDATE')} | {f'PS3_GAME/USRDIR/D5/a_very_long_name_of_a_sound_number_{i}_of_all.xvag': bytes([i]) * (900 + i // 2) for i in range(6)} | {f'PS3_GAME/USRDIR/audio/streams/vo/voice_{i}.xvag': bytes([40 + i]) * (700 + i) for i in range(5)} | {'PS3_GAME/USRDIR/movies/intro.avi': b'film' * 300}; few = dict(long); cut = {}
+    write(R / 'Letters', b''); ok('this drive tells large letters from small ones: else the test proves nothing', not (R / 'letters').exists())
+    for k, v in long.items(): d_, _, n_ = k.rpartition('/'); cut[k.upper() if 'audio' in k or 'movies' in k else k if len(n_) < 32 else f'{d_}/{n_[:20]}{len(cut):03}.xva'] = v      # folders in capitals too, as in a real image
+    ends = lambda b: ps3.ends_sum(b[:65536], b[-65536:]); G.DISC_NAMES = [(len(v), k, ends(v)) for k, v in long.items()]; G.DISC_FILES = len(long); right = {'data/game/disc/' + k: v for k, v in long.items()}; has = lambda to: {k: v for k, v in tree(to).items() if k.startswith('data/game/disc/')} == right
+    write(R / 'cut/Made Up.iso', M.iso(cut)); [write(R / 'cut folder/copy' / k, v) for k, v in cut.items()]; ok('names are cut in it', len([k for k in cut if k not in long]) == 12)
+    for w, f in (('image', R / 'cut'), ('folder', R / 'cut folder')): p = parts(); p['game'] = parts(f)['game']; to = R / f'of cut {w}'; before = tree(f); install(to, p); ok(f'cut names, {w}: installed with the true ones', has(to) and not build.wrong(to)); ok(f'cut names, {w}: the player\'s own files keep theirs', tree(f) == before)
+    names_, G.DISC_NAMES = G.DISC_NAMES, (); older = R / 'older'; p = parts(); p['game'] = parts(R / 'cut')['game']; install(older, p); ok('an older setup left the cut names', not has(older)); G.DISC_NAMES = names_; write(older / 'player/save', b'mine'); real = os.rename; U = 'data/game/disc/PS3_GAME/USRDIR/'; ok('its folders are in capitals', (older / U / 'AUDIO/STREAMS').is_dir() and not (older / U / 'audio').exists())
+    clean = lambda to: not any((to / U / x).exists() for x in ('AUDIO', 'MOVIES')) and not (to / '~setup/names.json').exists()
+    for stops in (0, 2, 5, 8, 11, 99):                                        # switched off in the middle, then again
+        to = R / f'mended {stops}'; shutil.copytree(older, to, symlinks=True); left = [stops]
+        def breaks(a, b):
+            if '/data/game/disc/' in str(a):
+                left[0] -= 1
+                if left[0] < 0: raise KeyboardInterrupt
+            return real(a, b)
+        os.rename = breaks
+        try: install(to, none)
+        except KeyboardInterrupt: pass
+        finally: os.rename = real
+        if stops == 8: ok('there is a plan', (to / '~setup/names.json').is_file())
+        ok(f'nothing is asked for, stopped after {stops}', build.Install(G, B, to, none, lambda *a: 0, lambda: False, LOG.append, 4, False).lacks() == [])      # what the first page of the setup asks
+        LOG.clear(); install(to, none); ok(f'put right by an update, stopped after {stops}: folders', clean(to)); ok(f'put right by an update, stopped after {stops}', has(to) and not build.wrong(to) and (to / 'player/save').read_bytes() == b'mine', build.wrong(to)[:4])
+    install(to, none, repair=True); ok('and repair finds nothing wrong', has(to) and not build.wrong(to))
+    look = lambda to: {p.relative_to(to).as_posix(): (p.stat().st_ino, p.stat().st_mtime_ns) for p in (to / 'data/game/disc').rglob('*')}; was = look(to); install(to, none); ok('a healthy installation: nothing of the disc is touched', look(to) == was and clean(to))
+    def spoiled(name, how, repair=False):
+        to = R / name; shutil.copytree(older, to, symlinks=True); how(to); install(to, none, repair=repair); ok(name, has(to) and clean(to) and not build.wrong(to), build.wrong(to)[:4])
+    spoiled('repair instead of an update', lambda to: None, True)
+    spoiled('both folders side by side, one empty', lambda to: (to / U / 'audio/streams').mkdir(parents=True))
+    spoiled('the player has put the right file there: ours goes', lambda to: write(to / U / 'audio/streams/vo/voice_1.xvag', long['PS3_GAME/USRDIR/audio/streams/vo/voice_1.xvag']))
+    for what, own in (('of another length', b'my own voice'), ('of the same length', b'x' * 701)):       # a file of the player's under the true name is never replaced: it stays, ours stays beside it, and everything else is put right
+        to = R / f'own file {what}'; shutil.copytree(older, to, symlinks=True); q = U + 'audio/streams/vo/voice_1.xvag'; c = U + 'AUDIO/STREAMS/VO/VOICE_1.XVAG'; write(to / q, own)
+        for again in (0, 1): install(to, none, repair=bool(again)); T = {k: v for k, v in tree(to).items() if k.startswith('data/game/disc/')}; ok(f'the player\'s own file {what}, {again}', T == right | {q: own, c: right[q]} and not build.wrong(to) and not (to / '~setup/names.json').exists(), sorted(k for k in T.keys() ^ right.keys())[:4])
+    spoiled('a plan of another installation', lambda to: write(to / '~setup/names.json', json.dumps({'PS3_GAME/X': 'PS3_GAME/x', 'PS3_GAME/USRDIR/a': 'PS3_GAME/USRDIR/b', 'n': 5}).encode()))
+    spoiled('a plan that cannot be read', lambda to: write(to / '~setup/names.json', b'{"a'))
+    spoiled('a plan that is no list of names', lambda to: write(to / '~setup/names.json', b'[1]'))
+    to = R / 'no right to write'; shutil.copytree(older, to, symlinks=True); (to / U / 'MOVIES').chmod(0o555)      # one that cannot be moved holds up nothing and is done the next time
+    if os.geteuid():
+        try: install(to, none)
+        except build.No: pass
+        finally: (to / U / 'MOVIES').chmod(0o755)
+        ok('one could not be moved: the others are right', (to / U / 'audio/streams/vo/voice_4.xvag').is_file() and (to / U / 'MOVIES/INTRO.AVI').is_file()); install(to, none); ok('and it is done the next time', has(to) and clean(to) and not build.wrong(to), build.wrong(to)[:4])
+    G.DISC_NAMES = (); G.DISC_FILES = 14
+    # any list of the translator counts for the recipe; only the one of the game's other version does not
+    B4 = R / 'bin4'; shutil.copytree(B, B4, symlinks=True); recipe = lambda: build.Install(G, B4, R / 'nowhere', parts()).recipe(); one_ = recipe(); write(B4 / 'tools/ppu/a.txt', '1 changed'); ok('the list of another version changes nothing', recipe() == one_); write(B4 / 'tools/ppu/hooks.txt', '3'); two_ = recipe(); write(B4 / 'tools/ppu/hooks.txt', '4'); ok('every other list does', len({one_, two_, recipe()}) == 3)
     # stopped while copying: the folder is known again, wherever it is
     desk.BIN = B; H1 = R / 'MadeUp'; said.clear()
     try: install(H1, stop=lambda: bool(said) and said[-1][0] == 'disc' and said[-1][1] > .7)

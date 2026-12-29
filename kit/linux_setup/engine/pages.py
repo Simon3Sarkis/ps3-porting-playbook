@@ -3,7 +3,7 @@
 For tests: PORT_SCRIPT=FILE, a line each: page NAME (waits for it), press ID, key NAME, pad NAME, click ID, snap FILE, size W H, point X Y, wait SECONDS, close"""
 import json, os, queue, shutil, signal, subprocess, sys, threading, time, traceback
 from pathlib import Path
-import app, build, desk, find, game, newer, ps3, rpcs3
+import app, build, desk, find, game, newer, picker, ps3, rpcs3
 from app import BIN, D, Setup, log
 from words import _, size
 def minutes(s):
@@ -30,7 +30,7 @@ class Window:
 class Pages:
     def __init__(self, a):
         after = lambda n: a[a.index(n) + 1] if n in a and a.index(n) + 1 < len(a) and not a[a.index(n) + 1].startswith('--') else None; self.installed = (BIN.parent / 'start.sh').is_file(); to = after('--to') or (str(BIN.parent) if self.installed else None)
-        self.s = Setup(after('--folder') or app.folder_first(), to, repair='--repair' in a); self.w = Window(); self.page = ''; self.task = None; self.flag = False; self.shown = None; self.to_steam = D.can_steam(); self.over = False; self.play = False; self.leave = False; self.hand = ''; self.note = ''; self.awake = None; self.newer = '--new-version' in a; self.now = '--now' in a; self.goes = None
+        self.s = Setup(after('--folder') or app.folder_first(), to, repair='--repair' in a); self.w = Window(); self.page = ''; self.task = None; self.flag = False; self.shown = None; self.to_steam = D.can_steam(); self.over = False; self.play = False; self.leave = False; self.hand = ''; self.note = ''; self.awake = None; self.newer = '--new-version' in a; self.now = '--now' in a; self.goes = None; self.go_on = False
     # ---- showing
     def show(self, name, items, buttons=(), back='', sub='', focus='', title=None, **k):
         d = dict(page=name, title=(title or game.TITLE).upper(), sub=sub, items=items, buttons=[dict(id=i, text=t.upper(), main=m, on=o) for i, t, m, o in buttons], back=back, focus=focus, words=dict(choose=_('CHOOSE'), back=_('BACK'))) | k; self.page = name
@@ -56,13 +56,22 @@ class Pages:
         to = s.to(); need, free = I.need(), build.free(to); bad = desk.usable(to) or ('' if free > need else _('There is not enough room: {n} are needed, {f} are free.', n=size(need), f=size(free))); no = app.cannot()
         R.append(dict(t='row', id='to', state='bad' if bad else '', name=(_('Up to date here') if over == game.VERSION else _('Brings version {v} up to date', v=over) if over else _('Installs here')).upper(), where=f'{desk.label(to)[:1].upper() + desk.label(to)[1:]}, {desk.shown(to)}', text=bad or _('Needs {n}, {f} are free.', n=size(need), f=size(free)) + (' ' + _('Saved games and settings stay.') if over else ''), more='', act=_('Change').upper()))
         R.append(dict(t='row', id='folder', state='', name=_('Your files').upper(), where=desk.shown(s.folder), text=f.get('note') or _('Put your copy of the game, RPCS3 and PS3UPDAT.PUP into this folder, in any order. The setup finds them by itself.') if lacks else _('All of them were found by the setup.'), more='', act=_('Other folder').upper()))
+        if not over and not s.old and not (to / build.NEW).exists():      # a new installation: up to three other places, one press each; "Change" leads to every other
+            for k, p in enumerate(D.places()):
+                if sum(str(x.get('id')).startswith('place') for x in R) == 3: break
+                q = D.place(p)
+                if q != to and not desk.usable(p) and build.free(p) > need: R.insert(next(i for i, x in enumerate(R) if x.get('id') == 'folder'), dict(t='item', id=f'place{k}', text=_('Install into {p} instead', p=desk.shown(q)), right=_('{f} are free', f=size(build.free(p)))))
         if self.to_steam: R.append(dict(t='check', id='steam', on=self.to_steam == 1, text=_('Add to the Steam library')))
-        ready = not lacks and not bad and not no; text = _('Repair') if s.repair and over else _('Go on') if (to / build.NEW / 'done.json').is_file() else _('Update') if over and over != game.VERSION else _('Install again') if over else _('Install'); B = [('close', _('Close'), False, True)]
+        ready = not lacks and not bad and not no; text = _('Repair') if s.repair and over else _('Go on') if (to / build.NEW / 'done.json').is_file() else _('Update') if over and over != game.VERSION else _('Install again') if over else _('Install'); B = [('close', _('Close'), False, True)]; rest = bool(lacks) and not set(lacks) - set(missing) and not bad and not no      # rest: what is still missing the setup gets by itself
+        if rest:
+            for x in R:
+                if x.get('id') in missing and x['state'] == find.NONE: x |= dict(text=_('Not here yet: the setup gets it by itself.'), more='')
         if over == game.VERSION and not s.repair: B.append(('repair', _('Repair'), False, True))
         B.append(('look', _('Look again'), False, True))
-        if missing: B.append(('get', _('Get what is missing'), not ready, True))
+        if missing and not rest: B.append(('get', _('Get what is missing'), not ready, True))
         if over and self.playable(): B.append(('play', _('Play'), over == game.VERSION, True))
-        B.append(('install', text, over != game.VERSION or s.repair, ready)); sub = no or self.note or (_('Everything is here.') if ready else _('Something is still missing: see the lines without a green sign.')); self.show('main', R, B, 'close', sub, 'install' if ready and over != game.VERSION else 'play' if over and self.playable() else 'get' if missing else 'look')
+        B.append(('install', text, over != game.VERSION or s.repair, ready or rest)); what = ', '.join(dict(rpcs3='RPCS3', system=_('PS3 system software'), update=_('Update {v}', v=game.UPDATE)).get(k, k) for k in missing); parcels = size(sum(p['bytes'] for k in missing for p in game.PARCELS[k])) if missing else ''
+        sub = no or self.note or bad or (_('Everything is here.') if ready else _('Your game was found. The setup gets the rest by itself: {l} ({n}).', l=what, n=parcels) if rest else _('Only your copy of the game is needed (.iso or folder): lay it beside this download, or choose it. The setup gets the rest by itself.') if 'game' in lacks else _('Something is still missing: see the lines without a green sign.')); self.go_on = False; self.show('main', R, B, 'close', sub, 'install' if (ready or rest) and over != game.VERSION else 'play' if over and self.playable() else 'get' if missing else 'look')
     def playable(self): return (self.s.to() / build.LIST).is_file() and (self.s.to() / game.CODE).is_file() and (self.s.to() / 'start.sh').is_file()
     def ask(self, name, text, buttons, back, sub='', items=()): self.show(name, [dict(t='text', text=t, big=i == 0) for i, t in enumerate(text)] + list(items), buttons, back, sub, buttons[-1][0])
     # ---- work on a thread
@@ -83,6 +92,9 @@ class Pages:
         def then(how, what):
             if self.s.found is None: self.s.found = dict(game=find.Line(more=game.WHAT_TO_BRING(), text=_('{GAME} was not found here.')), rpcs3=find.Line(text=_('RPCS3 was not found.')), system=find.Line(text=_('The PS3 system software was not found.')), update=find.Line(text=_('Update {v} was not found.', v=game.UPDATE)) if game.UPDATE else None, extra=find.Line(text=_('Not found here. The game is installed without it.')) if getattr(game, 'EXTRA', None) else None, note='')
             if how == 'no': self.note = what
+            if self.go_on:
+                self.go_on = False
+                if how == 'ok' and not self.note and not self.s.lacks() and not D.running() and not desk.usable(self.s.to()) and self.s.install().need() < build.free(self.s.to()): self.install(); return      # the player has pressed INSTALL already
             if self.now and self.s.is_update() and not self.s.lacks() and not D.running(): self.now = False; self.install(); return      # out of "Check for updates": the player has agreed already
             self.main_page()
         self.start('look', lambda: self.s.look(tell, self.stop), then)
@@ -147,10 +159,30 @@ class Pages:
         what = self.s.missing(); I = [dict(t='text', text=_('These files come from their makers, only when you press DOWNLOAD:'), big=0)]
         for k in what:
             P = game.PARCELS[k]; n = P[0]['what'] if len(P) == 1 else _('Update {v}', v=game.UPDATE); I.append(dict(t='row', id='', state='', name=n.upper(), text=_('from {s}', s=P[0]['source']) + f', {size(sum(p["bytes"] for p in P))}', more='', act=''))
-        I.append(dict(t='text', dim=1, text=_('RPCS3 is free software (GPL). The system software and the update are Sony\'s; Sony\'s terms of use apply to them. The game itself is never downloaded: you need your own copy.'))); self.show('get', I, [('main', _('Back'), False, True), ('download', _('Download'), True, bool(what))], 'main', '', 'download')
+        I.append(dict(t='text', dim=1, text=_('RPCS3 is free software (GPL). The system software and the update are Sony\'s; Sony\'s terms of use apply to them. The game itself is never downloaded: you need your own copy.'))); self.show('get', I, [('main', _('Back'), False, True), ('download', _('Download and install') if self.go_on else _('Download'), True, bool(what))], 'main', '', 'download')
     def download(self):
-        what = self.s.missing(); self.plan = None; self.title = _('Getting what is missing'); self.sub = ''; self.start('get', lambda: self.s.get(what, self.tell, self.stop), lambda how, w: self.look(w if how == 'no' else _('Stopped. It goes on from there when you press the button again.') if how == 'stopped' else '')); self.progress(self.title, dict(step='get', share=0, detail='', left=None))
+        what = self.s.missing(); self.plan = None; self.title = _('Getting what is missing'); self.sub = ''; self.start('get', lambda: self.s.get(what, self.tell, self.stop), lambda how, w: (setattr(self, 'go_on', self.go_on and how == 'ok'), self.look(w if how == 'no' else _('Stopped. It goes on from there when you press the button again.') if how == 'stopped' else ''))); self.progress(self.title, dict(step='get', share=0, detail='', left=None))
     # ---- choosing
+    def words(self, why): return dict(folder=_('In which folder are your files?'), to=_('Where shall the game go?'), game=_('Choose your copy of the game: an .iso, or the folder that holds PS3_GAME'), rpcs3=_('Choose RPCS3 for Linux (.AppImage)'), system=_('Choose the PS3 system software (PS3UPDAT.PUP)'), update=_('Choose the folder with the update'), extra=_('Choose the folder with all of it'))[why]
+    def choose(self, at, why, folder=None):                            # with the desktop's own window, where there is one; else the setup's own page
+        if not picker.there() or self.no_picker: self.browse(at, why); return
+        if why == 'game' and folder is None: self.ask('kind', [_('What is your copy of the game?'), game.WHAT_TO_BRING()], [('main', _('Back'), False, True), ('kind:folder', _('A folder'), False, True), ('kind:image', _('A disc image (.iso)'), True, True)], 'main'); return
+        folder = folder if folder is not None else why in ('folder', 'to', 'update', 'extra'); at = Path(at)
+        while not at.is_dir(): at = at.parent
+        self.at, self.why = at, why; self.show('picking', [dict(t='row', id='', state='busy', name=_('Choose in the other window').upper(), text=self.words(why), more='', act='')], [('main', _('Back'), False, True), ('own', _('Choose here instead'), False, True)], 'main'); self.asked = object(); mine = self.asked
+        def go():
+            try: r = ('ok', picker.choose(self.words(why), folder, at, '' if folder else dict(game='*.iso', rpcs3='*.AppImage', system='*.PUP').get(why, '')))
+            except picker.Missing: r = ('none', None)
+            except Exception as e: log(traceback.format_exc()); r = ('none', None)
+            self.w.q.put(dict(picked=r, of=mine))
+        threading.Thread(target=go, daemon=True).start()
+    def picked(self, r):
+        if self.page != 'picking': return                              # the player has gone on without it
+        if r[0] == 'none': self.no_picker = True; log('no window of the desktop for files'); self.browse(self.at, self.why)
+        elif r[1] is None: self.main_page()
+        else:
+            self.take(r[1])
+            if self.page == 'picking': self.main_page()
     def browse(self, at, why):                                         # why: folder (where the files are), to (where it goes), game, rpcs3, system, update
         at = Path(at)
         while not at.is_dir(): at = at.parent
@@ -167,13 +199,14 @@ class Pages:
                 if e.is_dir(): add(e.name + '/', Path(e.path))
                 elif e.name.lower().endswith(fits) and fits: add(e.name, Path(e.path), size(e.stat().st_size))
             except OSError: pass
-        T = dict(folder=_('In which folder are your files?'), to=_('Where shall the game go?'), game=_('Choose your copy of the game: an .iso, or the folder that holds PS3_GAME'), rpcs3=_('Choose RPCS3 for Linux (.AppImage)'), system=_('Choose the PS3 system software (PS3UPDAT.PUP)'), update=_('Choose the folder with the update'), extra=_('Choose the folder with all of it'))[why]
+        T = self.words(why)
         self.show('browse:' + str(at), I, [('main', _('Back'), False, True), ('take', _('Install here') if why == 'to' else _('This folder'), True, why not in ('rpcs3', 'system'))], 'main', f'{T}\n{desk.shown(at)}', 'go0' if self.list else 'take')
     def take(self, p):
         s = self.s; p = Path(p); why = self.why
         if why == 'folder': s.folder = p; s.found = None; self.look(); return
         if why == 'to':
             d = p if p.name.startswith(game.FOLDER) or D.installed_at(p) else D.place(p); bad = desk.usable(d)
+            if bad and self.page == 'picking': self.note = bad; self.main_page(); self.note = ''; return
             if bad: self.show(self.page, self.shown['items'], [('main', _('Back'), False, True), ('take', _('Install here'), True, True)], 'main', bad, 'go0'); return
             s.to_chosen = d; self.main_page(); return
         l = app.one(why, p)
@@ -195,20 +228,24 @@ class Pages:
             else: self.flag = True
         elif i == 'stopnow': self.flag = True; self.show('work', [dict(t='row', id='', state='busy', name=_('Stopping').upper(), text='', more='', act='')])
         elif i == 'goon': self.page = 'work'; self.last and self.progress(self.title, self.last)
-        elif i in ('main', 'again'): self.look() if page == 'failed' else self.main_page()
+        elif i in ('main', 'again'): self.go_on = False; self.look() if page == 'failed' else self.main_page()
         elif i == 'look': self.look()
         elif i == 'install':
-            if build.listed(s.to()).get('version') == game.VERSION and not s.repair: self.ask('again?', [_('Install once more?'), _('This version is installed already. Repair reads every file and makes only what is damaged; it is quicker.')], [('main', _('Back'), False, True), ('install!', _('Install again'), False, True), ('repair', _('Repair'), True, True)], 'main')
+            if s.lacks(): self.go_on = True; self.get_page()
+            elif build.listed(s.to()).get('version') == game.VERSION and not s.repair: self.ask('again?', [_('Install once more?'), _('This version is installed already. Repair reads every file and makes only what is damaged; it is quicker.')], [('main', _('Back'), False, True), ('install!', _('Install again'), False, True), ('repair', _('Repair'), True, True)], 'main')
             else: self.install()
         elif i == 'install!': self.install()
         elif i == 'repair': s.repair = True; self.install()
-        elif i == 'get': self.get_page()
+        elif i == 'get': self.go_on = False; self.get_page()
         elif i == 'download': self.download()
         elif i == 'play': self.play = self.over = True
         elif i == 'steam': self.to_steam = 2 if self.to_steam == 1 else 1; self.main_page()
-        elif i in ('folder', 'to', 'game', 'rpcs3', 'system', 'extra'): self.browse(s.folder if i != 'to' else s.to().parent, i)
+        elif i in ('folder', 'to', 'game', 'rpcs3', 'system', 'extra'): self.choose(s.folder if i != 'to' else s.to().parent, i)
         elif i == 'update': self.update_page()
-        elif i == 'u:choose': self.browse(s.folder, 'update')
+        elif i == 'u:choose': self.choose(s.folder, 'update')
+        elif i.startswith('kind:'): self.choose(s.folder, 'game', i == 'kind:folder')
+        elif i == 'own': self.browse(self.at, self.why)
+        elif i.startswith('place') and i[5:].isdigit(): P = D.places(); k = int(i[5:]); k < len(P) and setattr(s, 'to_chosen', D.place(P[k])); self.main_page()
         elif i == 'u:no': s.with_update = False; self.main_page()
         elif i == 'u:yes': s.with_update = True; self.main_page()
         elif i.startswith('go') and i[2:].isdigit():
@@ -243,7 +280,7 @@ class Pages:
         for c in (['kdialog', '--error', t], ['zenity', '--error', '--text', t], ['notify-send', game.TITLE, t]):
             if shutil.which(c[0]): subprocess.run(c, env=desk.outside(), stderr=subprocess.DEVNULL); break
     def run(self):
-        self.last = None; self.plan = None; self.work = None; self.title = self.sub = ''
+        self.last = None; self.plan = None; self.work = None; self.no_picker = False; self.asked = None; self.title = self.sub = ''
         if f := os.environ.get('PORT_SCRIPT'): threading.Thread(target=self.script, args=(f,), daemon=True).start()
         if self.newer: self.bring_newer()
         else: self.look()
@@ -268,6 +305,7 @@ class Pages:
             elif 'snapped' in e or 'no' in e:
                 self.snap = e
                 if 'no' in e: print('NO', e['no'], flush=True)
+            elif 'picked' in e: e['of'] is self.asked and self.picked(e['picked'])
             elif 'close' in e: self.press('close')
             elif 'press' in e: self.press(e['press'])
         self.keep_awake(False); self.w.close(); return 0

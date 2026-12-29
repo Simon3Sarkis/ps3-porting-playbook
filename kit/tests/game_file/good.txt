@@ -9,6 +9,7 @@ icon = icon/boats.ico
 edition = the only edition
 edition_short = only edition
 what_to_bring = Your own Paper Boats; it was never sold
+same_disc = ABCD54321
 other_edition = PAPER BOATS
 sounds_like = paperboats abcd12345
 

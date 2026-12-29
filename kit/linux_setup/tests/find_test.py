@@ -24,6 +24,7 @@ lay('cut', {'Made Up.iso': M.iso(disc(), cut=6000), 'PS3UPDAT.PUP': M.pup('4.93'
 lay('locked', {'Made Up.iso': M.iso(disc(), hide=True)}); check('encrypted', look('locked'), game=('bad', 'encrypted'))
 lay('locked2', {'Made Up.iso': M.iso(disc(eboot=b'abcd' + bytes(4996)))}); check('encrypted program', look('locked2'), game=('bad', 'encrypted'))
 lay('no iso', {'made up.iso': b'?' * 50000, 'other.iso': b'!' * 50000}); check('no image', look('no iso'), game=('bad', 'not a disc image'))
+G.SAME_DISCS = ('ABCD54321',); lay('sister', disc('ABCD54321')); check('the same game with the number of another region', look('sister'), game=('ok', 'ABCD54321')); G.SAME_DISCS = (); check('without the word for it', look('sister'), game=('bad', 'another edition'))
 lay('others', {'a.iso': M.iso(disc('WXYZ00001', 'Another Game')), 'b.pkg': M.pkg('WXYZ00001', '01.01')}); check('another game', look('others'), game=('none', 'Another Game'), update=('none', 'not found'))
 lay('edition', {'a.iso': M.iso(disc('ABCE99999', 'Made Up'))}); check('another edition', look('edition'), game=('bad', 'another edition'))
 d = disc(); del d['PS3_GAME/USRDIR/BIG.DAT']; lay('hole', {f'c/{k}': v for k, v in d.items()}); check('a file is missing', look('hole'), game=('bad', 'BIG.DAT is missing')); d = disc(); d['PS3_GAME/USRDIR/BIG.DAT'] += b'1'; lay('hole2', {'c.iso': M.iso(d)}); check('a file is longer', look('hole2'), game=('bad', 'another size'))

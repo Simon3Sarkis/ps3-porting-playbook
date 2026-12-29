@@ -1,4 +1,5 @@
 // The update's packages, unpacked by RPCS3 without a window.   unpack_test EMPTY_FOLDER RPCS3.EXE FOLDER_WITH_PACKAGES      (the packages of any game that build on each other; RPCS3 may be a copy, and is looked at before and after)
+//   unpack_test EMPTY_FOLDER - refuse      a file that RPCS3 cannot decrypt, with one that only pretends to be RPCS3
 //   unpack_test EMPTY_FOLDER RPCS3.EXE decrypt DISC UPDATE DEV_FLASH      the same for the decrypting
 #include "../src/options.h"
 #include "../src/prepare.h"
@@ -17,6 +18,16 @@ static std::string version_of(const fs::path& at) { std::string b; read_file((at
 int wmain(int n, wchar_t** a) {
     if (n < 4) return 2; const fs::path t = fs::absolute(a[1]), exe = a[2]; std::error_code e; std::string said; setup::log_to = [&](const std::string& s) { said += s + "\n"; };
     wchar_t me[MAX_PATH]; GetModuleFileNameW(nullptr, me, MAX_PATH); const fs::path here = fs::path(me).parent_path();
+    if (!wcscmp(a[3], L"refuse")) {
+        const Tools k = tools_in(t, t / L"data \u00DC \u30C4"); const GameFile::Plain* first = game_file().plain()[0]; const fs::path fake = t / "fake/rpcs3.exe"; fs::create_directories(fake.parent_path()); fs::copy_file(here / "fake_rpcs3.exe", fake, fs::copy_options::overwrite_existing, e);
+        for (const char* p : { "disc", "update", "flash" }) for (auto* x : game_file().plain()) { const fs::path f = t / p / fs::u8path(x->from); fs::create_directories(f.parent_path(), e); std::ofstream(f, std::ios::binary) << std::string("SCE\0", 4) << "nothing"; }
+        Decrypted d; d.rpcs3 = fake; d.firmware = t / "flash"; _wputenv_s(L"FAKE_OUT", (k.data / "build/decrypt" / fs::u8path(first->file).filename()).c_str());
+        auto go = [&](const char* how, ULONGLONG& took) { _putenv_s("FAKE", how); Quiet q; const ULONGLONG at = GetTickCount64(); std::string r = decrypt(k, d, t / "disc", t / "update", q); took = GetTickCount64() - at; printf("%s, %.1f s: %s\n", how, took / 1000.0, r.c_str()); return r; }; ULONGLONG took = 0;
+        std::string r = go("key", took); HAS(r, "can't decrypt"); CHECK(r == refused_words(first->place_of, utf8(fs::u8path(first->from).filename()))); CHECK(took < 15000); HAS(said, "Failed to decrypt");
+        r = go("late", took); HAS(r, "After decrypting"); CHECK(took < 15000);      // the file that came was looked at, not refused
+        r = go("nothing", took); HAS(r, "couldn't decrypt"); CHECK(r.find("can't decrypt") == r.npos);      // what an earlier start has noted does not count
+        HAS(refused_words("disc", "A"), "decrypted copy of your disc"); HAS(refused_words("update", "A"), "Get the update again"); HAS(refused_words("firmware", "A"), "Install Firmware"); CHECK(refused_words("firmware", "A").find("disc") == std::string::npos); CHECK(refused_words("update", "A").find("disc") == std::string::npos);
+        printf("%d checks, %d failed\n", checks, failed); return failed != 0; }
     if (n > 6 && !wcscmp(a[3], L"decrypt")) {                         // ---- what the setup asks RPCS3 for besides that: DISC UPDATE FIRMWARE (dev_flash). It leaves nothing behind in RPCS3's folder either
         const Tools k = tools_in(t, t / L"data \u00DC \u30C4"); auto before = list(exe.parent_path()); Decrypted d; d.rpcs3 = exe; d.firmware = a[6]; Quiet q; fs::remove_all(k.data / "exe", e); std::string r = decrypt(k, d, a[4], a[5], q); check(r.empty() && not_decrypted(k).empty(), "it is decrypted", __LINE__, r + "\n" + said); auto after = list(exe.parent_path());
         for (auto& [f, x] : before) check(after.contains(f) && after[f] == x, "RPCS3's own folder stays as it is", __LINE__, f); for (auto& [f, x] : after) check(before.contains(f), "nothing new in RPCS3's own folder", __LINE__, f); printf("%d checks, %d failed\n", checks, failed); return failed != 0; }

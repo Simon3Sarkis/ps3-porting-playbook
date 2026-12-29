@@ -207,5 +207,17 @@
 "Choose the folder with all of it": "Elige la carpeta que lo contiene todo",
 "Not complete, get it again: {l}.": "Incompleto, consíguelo otra vez: {l}.",
 "{w} is damaged: what is in it does not match its own checksum. Get it again, or take \"{f}\" out of the folder: then the game is installed without it.": "{w} está dañado: su contenido no coincide con su propia suma de comprobación. Consíguelo otra vez, o saca «{f}» de la carpeta: entonces el juego se instala sin ello.",
-"RPCS3 could not unpack {w}. Get it again, or take it out of the folder: then the game is installed without it.": "RPCS3 no pudo descomprimir {w}. Consíguelo otra vez, o sácalo de la carpeta: entonces el juego se instala sin ello."
+"RPCS3 could not unpack {w}. Get it again, or take it out of the folder: then the game is installed without it.": "RPCS3 no pudo descomprimir {w}. Consíguelo otra vez, o sácalo de la carpeta: entonces el juego se instala sin ello.",
+"Version {v} is there, but not for Linux yet. Nothing was changed.": "La versión {v} está disponible, pero aún no para Linux. No se cambió nada.",
+"Your game was found. The setup gets the rest by itself: {l} ({n}).": "Se encontró tu juego. La instalación consigue el resto por sí sola: {l} ({n}).",
+"What is your copy of the game?": "¿En qué forma está tu copia del juego?",
+"Choose here instead": "Elegir aquí",
+"Only your copy of the game is needed (.iso or folder): lay it beside this download, or choose it. The setup gets the rest by itself.": "Solo hace falta tu copia del juego (.iso o carpeta): ponla junto a esta descarga, o elígela. La instalación consigue el resto por sí sola.",
+"Download and install": "Descargar e instalar",
+"A folder": "Una carpeta",
+"A disc image (.iso)": "Una imagen de disco (.iso)",
+"Install into {p} instead": "Instalar mejor en {p}",
+"{f} are free": "{f} libres",
+"Choose in the other window": "Elige en la otra ventana",
+"Not here yet: the setup gets it by itself.": "Aún no está: la instalación lo consigue por sí sola."
 }
