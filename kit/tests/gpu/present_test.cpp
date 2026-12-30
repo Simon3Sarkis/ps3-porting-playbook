@@ -7,12 +7,13 @@
 namespace tmx::rt { void log(const char* f, ...) { va_list a; va_start(a, f); printf("  "); char t[300]; vsnprintf(t, sizeof t, f, a); printf("%s\n", t); va_end(a); } [[noreturn]] void stop(const char* f, ...) { va_list a; va_start(a, f); printf("STOPPED: "); vprintf(f, a); printf("\n"); fflush(stdout); TerminateProcess(GetCurrentProcess(), 3); for (;;) {} } }
 using namespace tmx::rt::gpu; static u32 failed; static RecordedMemory mem;
 #define CHECK(x, ...) do { if (!(x)) { failed++; printf("WRONG (%d): ", __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
-static struct { PFN_vkCreateRenderPass pass; PFN_vkCreateFramebuffer frame; PFN_vkCmdBeginRenderPass begin; PFN_vkCmdEndRenderPass end; PFN_vkQueuePresentKHR show; VkRenderPass made; VkCommandPool pool; std::map<VkImage, VkFramebuffer> frames; } other; static bool draws, own_mistake;
+static struct { PFN_vkCreateRenderPass pass; PFN_vkCreateFramebuffer frame; PFN_vkCmdBeginRenderPass begin; PFN_vkCmdEndRenderPass end; PFN_vkQueuePresentKHR show; VkRenderPass made; VkCommandPool pool; std::map<VkImage, VkFramebuffer> frames; } other; static bool draws, own_mistake; static VkQueue shown_on;      // shown_on: the queue that shows; overlays draw on that one, and it can be the second
 static void commands_of(const std::function<void(VkCommandBuffer)>& f) {      // sent at once, no semaphore, then waited for: only the showing knows nothing of it
     VkCommandBufferAllocateInfo a{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO }; a.commandPool = other.pool; a.commandBufferCount = 1; VkCommandBuffer b; vkAllocateCommandBuffers(device.device, &a, &b); VkCommandBufferBeginInfo i{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO }; vkBeginCommandBuffer(b, &i); f(b); vkEndCommandBuffer(b);
-    VkCommandBufferSubmitInfo c{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO }; c.commandBuffer = b; VkSubmitInfo2 s{ VK_STRUCTURE_TYPE_SUBMIT_INFO_2 }; s.commandBufferInfoCount = 1; s.pCommandBufferInfos = &c; vkQueueSubmit2(device.queue, 1, &s, VK_NULL_HANDLE);
+    VkCommandBufferSubmitInfo c{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO }; c.commandBuffer = b; VkSubmitInfo2 s{ VK_STRUCTURE_TYPE_SUBMIT_INFO_2 }; s.commandBufferInfoCount = 1; s.pCommandBufferInfos = &c; vkQueueSubmit2(shown_on, 1, &s, VK_NULL_HANDLE);
 }
 static VkResult VKAPI_CALL shows(VkQueue q, const VkPresentInfoKHR* p) {
+    shown_on = q;
     const Shown_Image& i = chain_images[p->pImageIndices[0]]; const VkImageSubresourceRange all{ VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
     if (draws) {
         if (!other.made) { VkAttachmentDescription a{}; a.format = i.format; a.samples = VK_SAMPLE_COUNT_1_BIT; a.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD; a.initialLayout = a.finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR; VkAttachmentReference r{ 0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL }; VkSubpassDescription s{}; s.colorAttachmentCount = 1; s.pColorAttachments = &r; VkSubpassDependency d{ VK_SUBPASS_EXTERNAL, 0, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, 0 };

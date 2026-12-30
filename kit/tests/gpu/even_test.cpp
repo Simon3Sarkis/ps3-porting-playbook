@@ -1,0 +1,41 @@
+// Even frame times at a limit (rate.cpp: rate_wait, even_moment, even_hold; surfaces.cpp: the thread that shows): pictures whose drawing takes 1 to 6 ms, at 100 a second, in a hidden window. Compared with the same without the setting, so that the test cannot be right for nothing.
+// Then: the setting, the limit, vertical sync, the window and Alt+Enter change while pictures wait; the limit is out of reach; the end comes while one waits; a call that takes long holds back nobody who sends commands (second queue); without a limit nothing is kept, however long the calls take.
+#include "surfaces.cpp"
+#include "recording.h"
+#include "rate.h"
+#include <cstdarg>
+namespace tmx::rt { void log(const char* f, ...) { va_list a; va_start(a, f); printf("  "); char t[300]; vsnprintf(t, sizeof t, f, a); printf("%s\n", t); va_end(a); } [[noreturn]] void stop(const char* f, ...) { va_list a; va_start(a, f); printf("STOPPED: "); vprintf(f, a); printf("\n"); fflush(stdout); TerminateProcess(GetCurrentProcess(), 3); for (;;) {} } u64 micros(); void sleep_micros(u64); }
+using namespace tmx::rt::gpu; using namespace tmx::rt; static u32 failed; static RecordedMemory mem;
+#define CHECK(x, ...) do { if (!(x)) { failed++; printf("WRONG (%d): ", __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
+static std::atomic<u32> others;                                       // shown by the thread that holds pictures
+static std::vector<u64> shown; static std::mutex shown_lock; static std::atomic<u32> sleeps; static std::atomic<bool> inside_show;
+static VkResult shows(PFN_vkQueuePresentKHR real, VkQueue q, const VkPresentInfoKHR* p) {      // every call that shows, whoever makes it: the drawing thread, the recorder (TMX_RELAY_SHOW) or the thread that holds pictures
+    inside_show = true; PWSTR name = nullptr; if (SUCCEEDED(GetThreadDescription(GetCurrentThread(), &name)) && name && !wcscmp(name, L"shows the pictures")) others++; LocalFree(name); if (sleeps) sleep_micros(sleeps); { std::lock_guard l(shown_lock); shown.push_back(micros()); } const VkResult r = real(q, p); inside_show = false; return r;
+}
+static u64 slowest_show, slowest_wait;                                 // of one picture, microseconds: says where the time went when a check fails
+static u32 long_sends, sends_inside, held_all;      // held_all: pictures that were given a tick
+static void play(int n, u32 least, u32 most) {                         // what gcm.cpp does at the end of each picture
+    static u32 seed = 1; for (int k = 0; k < n; k++) { seed = seed * 1664525 + 1013904223; const u64 until = micros() + least + (seed >> 8) % (most - least + 1); while (micros() < until) _mm_pause(); if (sleeps) { const bool in = inside_show; const u64 t = micros(); vkCmdSetLineWidth(commands(), 1); submit(); if (in) sends_inside++, long_sends += micros() - t > 2000; }
+        const double tick = even_moment(); held_all += tick > 0; show_even = tick > 0; show_moment = tick; hold_even = even_hold; const u64 a = micros(); show({ LOCAL, 0x100000, 5120, 1280, 720 }); const u64 b = micros(); rate_wait(); const u64 c = micros(); if (b - a > slowest_show) slowest_show = b - a; if (c - b > slowest_wait) slowest_wait = c - b; }
+}
+static double off(double step) { std::lock_guard l(shown_lock); u32 n = 0, bad = 0; for (size_t i = 41; i < shown.size(); i++) n++, bad += std::abs((double)(shown[i] - shown[i - 1]) - step) > 400; shown.clear(); return n ? 100. * bad / n : 100; }      // percent of the pictures more than .4 ms off; the first ones settle
+int main() {
+    setvbuf(stdout, nullptr, _IONBF, 0); _putenv_s("TMX_EVEN_FRAMES", "1"); Settings s; s.window_width = 640; s.window_height = 360; s.vsync = false; s.check = getenv("TMX_EVEN_CHECK") == nullptr || atoi(getenv("TMX_EVEN_CHECK")); State st{}; st.memory = &mem; if (!device_start(s)) { printf("no device\n"); return 2; } memory = &mem; show_by = shows;
+    { EvenPace p; double d = 0; for (int i = 0; i < 400; i++) d = p.delay_for(i % 7 ? .003 : .005, .01, 2); CHECK(d >= .005 && d < .0056, "3 ms, now and then 5: the pictures wait %.2f ms", d * 1e3); d = p.delay_for(.0199, .01, 2); CHECK(d <= .01301, "one very late picture: from now on all wait %.2f ms, more than one picture longer than the middle one", d * 1e3);
+      const double before = d; for (int i = 0; i < 30; i++) d = p.delay_for(.003, .01, 2); CHECK(before - d < .001, "the delay jumps back"); for (int i = 0; i < 1000; i++) d = p.delay_for(.003, .01, 2); CHECK(d < .0036, "the delay stays at %.2f ms", d * 1e3); d = p.delay_for(.002, .005, 2); CHECK(d <= .0025, "another limit, the old delay: %.2f ms", d * 1e3); }
+    rate_set(100); even_set(false); play(300, 1000, 6000); const double without = off(10000); even_set(true); play(300, 1000, 6000); const double with = off(10000); printf("more than .4 ms off: %.1f %% without, %.1f %% with\n", without, with); CHECK(without > 40, "the test does not tell the two apart"); CHECK(with < 8, "not even");
+    rate_set(200); play(200, 500, 2500); const double faster = off(5000); CHECK(faster < 10, "200 a second: %.1f %% off", faster);
+    rate_set(100); { even_set(false); play(60, 12000, 13000); u64 t = micros(); play(100, 12000, 13000); const double plain = (double)(micros() - t) / 100000; even_set(true); play(60, 12000, 13000); const u32 meant = held_all; t = micros(); play(100, 12000, 13000); const double each = (double)(micros() - t) / 100000;
+      printf("out of reach: %.2f ms a picture without, %.2f with\n", plain, each); CHECK(each < plain * 1.1, "too slow a PC is made slower"); CHECK(!even_moment() && held_all == meant, "pictures wait although the limit is out of reach"); } off(1);
+    for (int i = 0; i < 14; i++) { play(40, 1000, 4000); switch (i % 7) { case 0: even_set(false); break; case 1: even_set(true); break; case 2: show_vsync(true); break; case 3: show_vsync(false); break; case 4: window_change(-1, 500 + i * 20, 300 + i * 10); break; case 5: rate_set(i == 5 ? 160 : 100); break; case 6: SendMessageW(win.handle, WM_SYSKEYDOWN, VK_RETURN, 1 << 29); break; } } even_set(true); rate_set(100); off(1); play(200, 1000, 6000); const double after = off(10000); CHECK(after < 10, "after all the changes %.1f %% are off", after);
+    if (!show_queue) printf("one queue: the calls that sleep are left out\n"); else {
+        sleeps = 5000; long_sends = sends_inside = 0; play(150, 1000, 6000); sleeps = 0; printf("%u times commands were sent while the call that shows slept, %u of them waited more than 2 ms\n", sends_inside, long_sends); CHECK(sends_inside > 10, "never sent while it slept"); CHECK(long_sends * 5 < sends_inside, "whoever sends waits for whoever shows");
+        }
+    for (auto [cap, call] : { std::pair(0u, 3000u), std::pair(0u, 1200u), std::pair(100u, 3000u) }) { sleeps = call; rate_set(cap); play(60, cap ? 10500 : 100, cap ? 11500 : 300); const u32 meant = held_all; others = 0; play(150, cap ? 10500 : 100, cap ? 11500 : 300); sleeps = 0; CHECK(held_all == meant && !others, "calls of %.1f ms, %s: %u pictures were kept, the thread showed %u", call / 1e3, cap ? "a limit out of reach" : "no limit", held_all - meant, others.load()); }
+    // vertical sync, no limit: the call comes back only when the screen has taken the picture, so the thread makes it where there is a second queue
+    rate_set(0u); show_vsync(true); play(20, 1000, 2000); others = 0; play(60, 1000, 2000); CHECK(show_queue && sync_apart ? others > 50 : !others, "vertical sync: the thread showed %u of 60 pictures", others.load()); show_vsync(false); play(20, 1000, 2000);
+    rate_set(100); play(100, 1000, 6000);
+    hold_even = [](double, double) { sleep_micros(60000); }; show_even = true; show_moment = (double)micros() / 1e6; show({ LOCAL, 0x100000, 5120, 1280, 720 }); { std::lock_guard l(held_lock); CHECK(!held.empty(), "nothing waits at the end, so the end is not tried"); }
+    const u32 told = validation_messages; const u64 t = micros(); device_stop(); CHECK(micros() - t < 3000000, "the end took %.1f s", (micros() - t) / 1e6); CHECK(!told && !validation_messages, "%u messages of the validation layer", validation_messages);
+    printf("%u wrong\n", failed); fflush(stdout); TerminateProcess(GetCurrentProcess(), failed != 0);
+}

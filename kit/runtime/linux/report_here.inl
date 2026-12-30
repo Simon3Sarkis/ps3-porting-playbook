@@ -24,5 +24,5 @@ static string about(const std::vector<std::pair<string, string>>& more) {
 struct FileHere { string from, file, what; };
 static std::vector<FileHere> files_here(const fs::path& data) {        // everything of the player lies in one folder, the log too (start.sh gives both)
     const char* u = getenv("TMX_USER"); const fs::path user = u && *u ? fs::path(u) : data / "player"; const char* l = getenv("TMX_LOG"); const fs::path log = l && *l ? fs::path(l) : user / "log.txt"; fs::path before = log; before.replace_extension(".before.txt");
-    return { { log.string(), "log.txt", "Log of the game" }, { before.string(), "log_before.txt", "Log of the time before" }, { (user / "output.txt").string(), "output.txt", "What the start of the game said" }, { (user / "settings.ini").string(), "settings.ini", "Your settings" } };
+    return { { log.string(), "log.txt", "Log of the game" }, { before.string(), "log_before.txt", "Log of the time before" }, { (user / "output.txt").string(), "output.txt", "What the start of the game said" }, { (user / "slow_places.txt").string(), "slow_places.txt", "The slowest places, noted by the game while it is played" }, { (user / "settings.ini").string(), "settings.ini", "Your settings" } };
 }

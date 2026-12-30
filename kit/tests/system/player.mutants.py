@@ -17,6 +17,7 @@
     ('player', 'column = !d.typing && d.cursor_on_no ? 1 : 0;', 'column = 0;', 'playerdialogs'),
     ('player', 'on = shown; before = ~0u;', 'on = shown;', 'playerdialogs'),
     ('player', 'pads_take(wants);', '', 'playerdialogs'),
+    ('dialogs', 'if (text.find_first_not_of(" \\t\\r\\n") == text.npos) {', 'if (false) {', 'playerdialogs'), ('dialogs', 'if (text.find_first_not_of(" \\t\\r\\n") == text.npos) {', 'if (text.empty()) {', 'playerdialogs'),
     ('player', 'dialog.can_cancel ? Answer::CANCEL : dialog.buttons == Buttons::YES_NO', 'dialog.buttons == Buttons::YES_NO', 'playerdialogs'),
     ('player', '{ under(b, true); return true; }', '{ keys[VK_LBUTTON] = 1; under(b, true); return true; }', 'playerdialogs'),
     ('player', 'GET_Y_LPARAM(b) - place.y };', 'GET_Y_LPARAM(b) - place.y + 60 };', 'playerdialogs'),

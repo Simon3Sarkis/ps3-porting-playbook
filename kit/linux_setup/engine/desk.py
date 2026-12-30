@@ -83,6 +83,15 @@ class Desk:
     # ---- entries
     def entry(self, to):                                               # the text of a .desktop file: name, picture, program
         q = lambda p: ('"' + re.sub(r'(["\\`$])', r'\\\1', str(p)).replace('%', '%%') + '"').replace('\\', '\\\\'); return f'[Desktop Entry]\nType=Application\nName={self.g.TITLE}\nExec={q(to / "start.sh")}\nPath={to}\nIcon={to / "icon.png"}\nTerminal=false\nCategories=Game;\nActions=setup;\n\n[Desktop Action setup]\nName={_("Set up again or repair")}\nExec={q(to / "start.sh")} --setup\n'
+    def classic(self, to):                                             # the controls of the console from the first start on: the settings the game begins with, but with the values of game.CLASSIC and without buttons of its own
+        try:
+            L = []; part = ''
+            for l in (to / 'settings_first.ini').read_text('utf8').splitlines():
+                if l.startswith('['): part = l.strip()
+                k = l.split('=')[0].strip()
+                if part != '[buttons]': L.append(f'{k} = {self.g.CLASSIC[k]}' if '=' in l and k in self.g.CLASSIC else l)
+            f = to / 'player/settings.ini'; f.parent.mkdir(exist_ok=True); f.write_text('\n'.join(L) + '\n', 'utf8')
+        except OSError: pass                                           # then the game begins with the modern ones; the row in its settings changes them
     def write_entry(self, to): f = to / f'{self.g.TITLE}.desktop'; f.write_text(self.entry(to), 'utf8'); f.chmod(0o755); return f
     def menu(self, to):
         f = self.menu_file()

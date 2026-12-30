@@ -24,7 +24,7 @@ for l in table.read_text('utf8').splitlines():
     for label, v, tip in re.findall(rf'\{{ {quoted}, "([^"]*)", {quoted} \}}', m[10]):
         if not fits(k, v): bad.append(f'{key}: the game refuses {v}')
         if len(label) > 40 or len(tip) > 170: bad.append(f'{key}: too long: {label} / {tip}')
-hidden = ('picture', 'even_pace'),                                    # for the file only
+hidden = ('picture', 'even_pace'), ('picture', 'sync_apart'),                                    # for the file only
 for k in S:
     if k not in rows and table != own and k not in hidden: bad.append(f'[{k[0]}] {k[1]} is on no page')      # a game with a table of its own leaves out what it has not
     if not fits(k, S[k][0]): bad.append(f'[{k[0]}] {k[1]}: the game refuses its own default {S[k][0]}')

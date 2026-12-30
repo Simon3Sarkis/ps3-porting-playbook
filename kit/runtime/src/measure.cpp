@@ -5,6 +5,7 @@
 #include "game_file.h"
 #include "rate.h"
 #include "rt.h"
+#include "slow_places.h"
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
@@ -31,7 +32,7 @@ void write() {
     for (;; std::this_thread::sleep_for(std::chrono::milliseconds(500))) { { std::lock_guard g(lock); now.swap(lines); } for (auto& l : now) if (l.note.empty()) fprintf(f, "p %u %u %.3f\n", l.step, l.flags, l.clock); else fprintf(f, "n %llu %s\n", (unsigned long long)l.at, l.note.c_str()); fflush(f); now.clear(); }
 }
 }
-void measure_note(const char* text) { if (file()) put({ micros(), 0, 0, 0, text }); }
+void measure_note(const char* text) { slow_noted++; if (file()) put({ micros(), 0, 0, 0, text }); }
 void measure_picture() {
     if (!file()) return; static u64 last; const u64 now = micros(); if (!running.exchange(true)) { std::thread(write).detach(); last = now; char t[40]; snprintf(t, sizeof t, "begins"); put({ now, 0, 0, 0, t }); return; }
     const u32 flags = !game.in_play ? 4 : (game.in_play() ? 1 : 0) | (game.paused && game.paused() ? 2 : 0); put({ now, (u32)std::min<u64>(now - last, 0xFFFFFFFF), flags, game.clock ? game.clock() * 1000 : -1, {} }); last = now;

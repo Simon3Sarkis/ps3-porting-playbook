@@ -80,6 +80,7 @@ struct Choices {
   bool desktop_shortcut = true;
   bool start_menu_shortcut = true;
   bool extra = true;             // Options::extra_label's switch
+  bool modern = true;            // Options::controls_label's switch
 };
 
 // What a look through one folder found: a line per slot (Options::look).
@@ -174,6 +175,9 @@ struct Options {
   // One more switch above the shortcuts, shown while extra_shown says so (empty label = none).
   std::string extra_label;
   std::function<bool(const Choices&)> extra_shown;
+  // The controls the game begins with, a switch of its own with a line under it for on and for off. Shown while controls_shown says so: not where settings exist already.
+  std::string controls_label, controls_on, controls_off;
+  std::function<bool(const Choices&)> controls_shown;
   // Bytes the install needs (shown and checked against the free space); 0 = unknown.
   std::function<uint64_t(const Choices&)> space_needed;
   // Optional: why nothing can be installed in this folder (a drive that is not there, a name that is too long); empty = it can. Shown under the folder.
@@ -229,6 +233,8 @@ std::filesystem::path DesktopFolder();
 std::filesystem::path StartMenuFolder();
 // Where a game goes when nobody says otherwise: %LOCALAPPDATA%\Programs\NAME
 std::filesystem::path DefaultDir(const std::string& game_name);
+// The name of the folder that is added to a chosen one: that of default_install_dir, else game_name without what a folder's name cannot hold.
+std::filesystem::path FolderName(const Options& o);
 
 // Free bytes on the drive of path (or of its nearest existing parent).
 uint64_t FreeSpace(const std::filesystem::path& path);
@@ -255,7 +261,7 @@ struct TestSwitches {
   // The page driven from inside, for tests; commands with ; between them, each after the search has ended:
   // look PATH | begin PATH (doesn't wait for the end) | slot NUMBER PATH (as "Change..." does) | drop PATH |
   // say (the choices into the log) | press NAME (again, stop, install, cancel,
-  // other SLOT NUMBER, get, optional, link NUMBER (into the log), options, extra) | snap NAME | wait MS | close. The clicks go through the window's
+  // other SLOT NUMBER, get, optional, link NUMBER (into the log), options, extra, controls) | snap NAME | wait MS | close. The clicks go through the window's
   // own mouse messages, to the middle of what was drawn last.
   std::string script;
   // Pictures for a guide: folders are shown under other names, "REAL=SHOWN|REAL=SHOWN", and "free=NUMBER" gigabytes ("freeC=NUMBER": on this drive). Only what is drawn changes.

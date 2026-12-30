@@ -17,7 +17,7 @@ static VkResult VKAPI_CALL formats(VkPhysicalDevice p, VkSurfaceKHR s, u32* n, V
 }
 static void VKAPI_CALL tells(VkDevice, u32, const VkSwapchainKHR* c, const VkHdrMetadataEXT* m) { told++; heard = *m; CHECK(*c == chain, "told to another chain"); }
 static bool begin() { Settings s; s.window_width = 640; s.window_height = 360; s.check = true; if (!device_start(s)) return false; memory = &mem; real = { vkCreateSwapchainKHR, vkGetPhysicalDeviceSurfaceFormatsKHR }; vkCreateSwapchainKHR = makes; vkGetPhysicalDeviceSurfaceFormatsKHR = formats; vkSetHdrMetadataEXT = tells; return true; }
-static bool shown() { const u64 n = statistics.presents; show({ LOCAL, 0x100000, 5120, 1280, 720 }); return statistics.presents == n + 1 && chain && !chain_images.empty(); }
+static bool shown() { const u64 n = statistics.presents; show({ LOCAL, 0x100000, 5120, 1280, 720 }); pictures_out(); /* with vertical sync a thread of its own shows, and it is counted when that one is through */ return statistics.presents == n + 1 && chain && !chain_images.empty(); }
 static bool shown(int n) { bool all = true; for (int i = 0; i < n; i++) all &= shown(); return all; }
 static void other_display() { { std::lock_guard l(hdr::seen.lock); hdr::seen.now.number++; } hdr::display_changes++; }
 static bool plain_format() { return chain_images[0].format == VK_FORMAT_B8G8R8A8_UNORM || chain_images[0].format == VK_FORMAT_R8G8B8A8_UNORM; }

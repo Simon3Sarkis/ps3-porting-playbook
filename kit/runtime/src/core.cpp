@@ -4,6 +4,7 @@
 #include "rt.h"
 #include "pads.h"
 #include "lost.h"
+#include "slow_places.h"
 #include <cstdarg>
 #include <mutex>
 
@@ -120,7 +121,7 @@ void next_program(int code);                                           // linux/
 #endif
 void finish(int code, const char* why) {                              // the first one ends the program, whoever comes later waits for that; the first one again: something failed on the way
     static std::atomic<DWORD> first; DWORD me = GetCurrentThreadId(), none = 0; if (!first.compare_exchange_strong(none, me)) { if (none == me) TerminateProcess(GetCurrentProcess(), (UINT)code); for (;;) Sleep(1000); }
-    pads_quiet(); if (last_words) last_words(); if (effects_words) effects_words(); log("== %s", why); if (card_quiet && (!code || code == HANDED_OVER)) card_quiet(); if (photo::ends) photo::ends(code); if (program_ends) program_ends(code); fflush(stdout); if (file) fflush(file); next_program(code); TerminateProcess(GetCurrentProcess(), (UINT)code); for (;;) Sleep(1000); }
+    pads_quiet(); if (slow_places_end) slow_places_end(); if (last_words) last_words(); if (effects_words) effects_words(); log("== %s", why); if (card_quiet && (!code || code == HANDED_OVER)) card_quiet(); if (photo::ends) photo::ends(code); if (program_ends) program_ends(code); fflush(stdout); if (file) fflush(file); next_program(code); TerminateProcess(GetCurrentProcess(), (UINT)code); for (;;) Sleep(1000); }
 namespace gpu { bool window_asked(); } bool saves_running();
 std::atomic<bool> stopped_already;                                    // stop() has begun: it may be waiting for the player to read why
 void stop(const char* format, ...) {

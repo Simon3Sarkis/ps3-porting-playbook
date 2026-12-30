@@ -148,6 +148,7 @@ u64 submit();                                                         // sends w
 void wait_done(u64 number); u64 last_done(); bool done_within(u64 number, u32 ms);      // done_within: from any thread
 extern std::atomic<bool> card_lost; extern void (*answers_halt)();                                        // called before the end after a lost card
 extern double show_moment; extern void (*hold_picture)(double moment); // for the next picture: the moment of the game that it shows (rate.h), 0: at once. hold_picture is asked by a thread of its own when the card has finished it, and comes back when it is time
+extern bool show_even; extern void (*hold_even)(double tick, double most);      // the same with even_hold (rate.h): show_moment is a tick then
 void pictures_out();                                                  // none is held back any more
 bool is_done(u64 number);   // is_done: may say no a little too long (until the next submission)
 Room room(VkDeviceSize bytes, VkDeviceSize alignment);                // never fails: submits and waits when full

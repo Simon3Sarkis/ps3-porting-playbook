@@ -21,7 +21,7 @@ static const Setting kSettings[] = {
     { "picture", "aspect", "TMX_ASPECT", "16:9", "shape of the picture. 16:9: as on the console, with black bars on other screens. auto: as the window or the screen. Or 16:10, 21:9, 32:9, any other two numbers from 4:3 to 5:1", 4, 1.333, 5 },
     { "picture", "fov", "TMX_FOV", "1", "how much the camera sees, 1 as on the console, 1.2 a good deal more. 0.5 to 2", 1, 0.5, 2 },
     { "picture", "fov_weapon", "TMX_FOV_WEAPON", "1", "the same for the weapon and the hands of a game seen through the player's eyes, 1 as on the console, larger numbers draw them smaller. 0.5 to 2; auto: whatever fits the view, for games that know it", 1, 0.5, 2 },
-    { "picture", "detail", "TMX_DETAIL", "original", "how much of the distant world is drawn; less is less work for the processor: original, reduced, low", 3, 0, 0 },
+    { "picture", "detail", "TMX_DETAIL", "original", "how much of the distant world is drawn; high: seen twice as far; less is less work for the processor: high, original, reduced, low", 3, 0, 0 },
     { "picture", "hud_size", "TMX_HUD_SIZE", "1", "the size of the signs on the screen, 1 as on the console. 0.5 to 1.5", 1, 0.5, 1.5 },
     { "picture", "crosshair_shake", "TMX_CROSSHAIR_SHAKE", "1", "0: the crosshair stays still while firing. 1: as on the console", 0, 0, 0 },
     { "picture", "crosshair_size", "TMX_CROSSHAIR_SIZE", "1", "the size of the crosshair, 1 as on the console. 0.25 to 2", 1, 0.25, 2 },
@@ -44,6 +44,8 @@ static const Setting kSettings[] = {
     { "picture", "draw_distance", "TMX_DRAW_DISTANCE", "100", "how far away things are drawn, and drawn finely, in percent. 100: as on the console. More work for the processor. One of: 100, 150, 200", 3, 0, 0 },
     { "picture", "distance_blur", "TMX_DISTANCE_BLUR", "1", "only with effects = gpu. 0: far things stay sharp", 0, 0, 0 },
     { "picture", "fps", "TMX_FPS", "30", "pictures a second, the speed of the game stays the same: 30 (as on the console), 60, 120, any other whole number up to 240, display, unlimited", 5, 30, 240 },
+    { "picture", "sync_apart", "TMX_SYNC_APART", "1", "only with vsync = 1. 1: the call that waits for the screen is made by a thread of its own, so the next picture is not held up; needs a graphics card with two queues. 0: as in earlier versions. Read at the start of the game", 0, 0, 0 },
+    { "picture", "even_frames", "TMX_EVEN_FRAMES", "0", "1: evens out the pictures at a limit (fps, above 30) that the PC reaches. Costs up to one picture of delay. Does nothing without a limit, where the PC does not reach it, or with vsync = 1 on a screen with a fixed rate or with fps = display", 0, 0, 0 },
     { "picture", "even_pace", "TMX_EVEN_PACE", "2", "above 30 pictures a second each picture is shown at its moment, so cars and camera move evenly. 2: only with vsync = 0. 1: with vsync = 1 too, if the screen has a variable rate; not tested yet. 0: never, each picture as soon as it is ready", 1, 0, 2 },
     { "picture", "scale", "TMX_SCALE", "1", "internal resolution, in parts of the resolution. Below 1 only the 3D scene is drawn smaller and brought up again, signs and menus stay sharp: for weak graphics cards. Above 1 everything is drawn larger and scaled down: finer, smoother edges. 0.25 = 25 %, 1 = 100 %, 2 = 200 %. 0.25 to 4; what is too much for the graphics card counts as the most that it can do", 1, 0.25, 4 },
     { "picture", "upscaling", "TMX_UPSCALING", "off", "the 3D scene is drawn smaller, and the program of a maker of graphics cards makes the large picture out of it and of the pictures before: less work for the graphics card, and smooth edges. The internal resolution and `edges` do not count then. fsr3 is built in; the others need the maker's files in user/upscalers, and without them fsr3 runs. One of: off, fsr3, fsr4, dlss, xess", 3, 0, 0 },
@@ -72,6 +74,7 @@ static const Setting kSettings[] = {
     { "sound", "night_mode", "TMX_NIGHT_MODE", "0", "1: quiet and loud come closer together, for playing at a low volume", 0, 0, 0 },
     { "game", "pause_background", "TMX_PAUSE_BACKGROUND", "1", "1: the game pauses when another window comes to the front. 0: it plays on", 0, 0, 0 },
     { "game", "notify_updates", "TMX_NOTIFY_UPDATES", "1", "1: the game asks the page of the port once at each start whether there is a newer version, and says so in the main menu. Nothing about you is sent, nothing is loaded. 0: only when you choose Check for updates", 0, 0, 0 },
+    { "game", "skip_films", "TMX_SKIP_FILMS", "0", "for a game that offers it: 1: a button ends every film, also one that was never seen", 1, 0, 1 },
     { "game", "skip_intro", "TMX_SKIP_INTRO", "0", "1: no logos at the start, straight to the main menu; the warning about health and the legal notices are only seen for a moment. 0: as on the console; a button skips each of them", 0, 0, 0 },
     { "game", "mouse_aim_assist", "TMX_MOUSE_AIM_ASSIST", "0", "0: the game's aim assist rests while the mouse aims; a controller keeps it. 1: also with the mouse", 0, 0, 0 },
     { "game", "stick_speed", "TMX_STICK_SPEED", "0", "how fast the right stick turns the view: 1 to 10, the game's own scale; 0: the value of the game's own page", 1, 0, 10 },
@@ -79,7 +82,7 @@ static const Setting kSettings[] = {
     { "game", "haptics_strength", "TMX_GAME_HAPTICS_STRENGTH", "100", "how strong, in percent: 25 to 150", 1, 25, 150 },
     { "game", "photo_invert", "TMX_PHOTO_INVERT", "0", "1: up and down with the mouse are the other way round in the photo mode", 0, 0, 0 },
     { "game", "mouse_dpi", "TMX_MOUSE_DPI", "800", "the DPI that the mouse is set to: only for the centimetres of a full turn that the menu shows, 100 to 32000", 1, 100, 32000 },
-    { "game", "language", "TMX_LANGUAGE", "auto", "texts and voices. auto = as Windows, if the game has that language, else English: auto, english, french, spanish", 3, 0, 0 },
+    { "game", "language", "TMX_LANGUAGE", "auto", "texts and voices. auto = as Windows, if the game has that language, else English; which of these it has, its menu says: auto, english, french, spanish, german, italian, dutch, portuguese", 3, 0, 0 },
 };
 static std::string lower(std::string s) { for (char& x : s) if (x >= 'A' && x <= 'Z') x += 32; return s; }
 static std::string trim(const std::string& s) { size_t a = s.find_first_not_of(" \t\r"), b = s.find_last_not_of(" \t\r"); return a == s.npos ? "" : s.substr(a, b - a + 1); }

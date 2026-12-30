@@ -88,7 +88,7 @@ static void hdr_tell(VkSwapchainKHR chain_) {                         // what th
 }
 static void hdr_tell_again(u64 now) {                                 // the player has set other numbers. Told when they have been at rest: some displays go dark for a moment at every message
     if (!hdr::active || !chain) return; const float p = hdr::peak(), s = hdr::paper_white(); if (p != hdr_next[0] || s != hdr_next[1]) { hdr_next[0] = p; hdr_next[1] = s; hdr_moved = now; return; }
-    if ((p != hdr_told[0] || s != hdr_told[1]) && now - hdr_moved >= 400) { std::lock_guard l(queue_lock); hdr_tell(chain); }
+    if ((p != hdr_told[0] || s != hdr_told[1]) && now - hdr_moved >= 400) { std::lock_guard l(chain_guard()); hdr_tell(chain); }
 }
 // For tests, without a window: what would go to one of this size as HDR10, 10 bits each for red, green and blue from the lowest bit on. hdr::active has to be on
 bool hdr_window_picture(const Shown& s, u32 width, u32 height, const Cover* v, std::vector<u32>& out) {

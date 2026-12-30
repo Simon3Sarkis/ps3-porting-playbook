@@ -20,6 +20,8 @@ struct Damage { const char* file; u64 at; u8 wrong[16], right[16]; };      // 16
 u32 commands_read();                                                  // gcm.cpp: the address of the graphics command that the drawing thread is at, 0 if there is none
 u32 chip_offset_of(u32 ea);                                            // where the graphics chip sees this place, in graphics memory or in main memory that is mapped for it; ~0: nowhere
 extern std::atomic<u32> shots_wanted;                                  // tests: so many of the next pictures go to TMX_SHOT, from the moment that a game's own part knows
+bool copy_guest(u32 at, void* to, u32 bytes);                           // slow_places.cpp: the game's memory, for a look from another thread at any moment. false: there is none (the level was taken down): nothing was copied
+struct PlayerPlace { char level[48]{}; float x = 0, y = 0, z = 0, look = 0, metre = 1; bool there = false; };      // level: its name or number, as the game's makers or players call it, never text that somebody has typed; there: x, y, z are filled in, in units of which `metre` make a metre; look: the direction in degrees
 struct GameFunctions {
     // at the start (main.cpp), in this order
     void (*code_ready)() = nullptr;                                   // the table of functions is filled and not yet handed to the translated code: the game may put functions of its own into it (hooks.txt). The settings are loaded
@@ -57,6 +59,7 @@ struct GameFunctions {
     void (*happens)(u32 port, input::Happens& out) = nullptr;         // what is happening to this player now, for real haptics (haptics.h): engine, ground, shots, blows. Counters only grow; everything else 0 to 1. The same thread, also about a hundred times a second. Without it "Full" is as "Vibration"
     u32 (*spu_place)(const SpuProgram& p) = nullptr;                  // where a translated SPU program lies in the version of the game that runs, if that is not where it was found (p.guest)
     bool (*in_play)() = nullptr; bool (*paused)() = nullptr;          // pause_self.cpp, only together: one player of this PC is in the middle of the game, and its clock runs; the game's own pause is on
+    bool (*place)(PlayerPlace& out) = nullptr;                        // slow_places.cpp: where the player is now, about ten times a second on the thread that shows the pictures, only while in_play says yes. It has to stand any value: read what a pointer names with copy_guest(). false: not known now
     double (*clock)() = nullptr;                                      // measure.cpp: the game's own time in seconds, the sum of the steps it really took; it stands in a pause and may jump at a new level. EVERY GAME NEEDS IT: without it nobody sees that the game runs too fast above 30 (one did, up to 450 %, until 29 December 2026)
 };
 inline constinit GameFunctions game;

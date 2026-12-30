@@ -30,7 +30,7 @@ class Window:
 class Pages:
     def __init__(self, a):
         after = lambda n: a[a.index(n) + 1] if n in a and a.index(n) + 1 < len(a) and not a[a.index(n) + 1].startswith('--') else None; self.installed = (BIN.parent / 'start.sh').is_file(); to = after('--to') or (str(BIN.parent) if self.installed else None)
-        self.s = Setup(after('--folder') or app.folder_first(), to, repair='--repair' in a); self.w = Window(); self.page = ''; self.task = None; self.flag = False; self.shown = None; self.to_steam = D.can_steam(); self.over = False; self.play = False; self.leave = False; self.hand = ''; self.note = ''; self.awake = None; self.newer = '--new-version' in a; self.now = '--now' in a; self.goes = None; self.go_on = False
+        self.s = Setup(after('--folder') or app.folder_first(), to, repair='--repair' in a); self.w = Window(); self.page = ''; self.task = None; self.flag = False; self.shown = None; self.to_steam = D.can_steam(); self.modern = True; self.asked = False; self.over = False; self.play = False; self.leave = False; self.hand = ''; self.note = ''; self.awake = None; self.newer = '--new-version' in a; self.now = '--now' in a; self.goes = None; self.go_on = False
     # ---- showing
     def show(self, name, items, buttons=(), back='', sub='', focus='', title=None, **k):
         d = dict(page=name, title=(title or game.TITLE).upper(), sub=sub, items=items, buttons=[dict(id=i, text=t.upper(), main=m, on=o) for i, t, m, o in buttons], back=back, focus=focus, words=dict(choose=_('CHOOSE'), back=_('BACK'))) | k; self.page = name
@@ -61,6 +61,8 @@ class Pages:
                 if sum(str(x.get('id')).startswith('place') for x in R) == 3: break
                 q = D.place(p)
                 if q != to and not desk.usable(p) and build.free(p) > need: R.insert(next(i for i, x in enumerate(R) if x.get('id') == 'folder'), dict(t='item', id=f'place{k}', text=_('Install into {p} instead', p=desk.shown(q)), right=_('{f} are free', f=size(build.free(p)))))
+        self.asked = bool(getattr(game, 'CLASSIC', None)) and not (to / 'player/settings.ini').exists()      # which controls the game begins with: only where no settings are
+        if self.asked: R.insert(next(i for i, x in enumerate(R) if x.get('id') == 'to'), dict(t='check', id='modern', on=self.modern, text=_('Modern controls: aim with L2, fire with R2') if self.modern else _('Classic controls: every button as on the console')))      # above the place, so that it is seen without scrolling
         if self.to_steam: R.append(dict(t='check', id='steam', on=self.to_steam == 1, text=_('Add to the Steam library')))
         ready = not lacks and not bad and not no; text = _('Repair') if s.repair and over else _('Go on') if (to / build.NEW / 'done.json').is_file() else _('Update') if over and over != game.VERSION else _('Install again') if over else _('Install'); B = [('close', _('Close'), False, True)]; rest = bool(lacks) and not set(lacks) - set(missing) and not bad and not no      # rest: what is still missing the setup gets by itself
         if rest:
@@ -138,6 +140,7 @@ class Pages:
     def failed(self, what): self.ask('failed', [_('It did not work'), what, _('Nothing of your files was changed. What is done stays: the next time it goes on from there.')], [('close', _('Close'), False, True), ('again', _('Back'), True, True)], 'again')
     def finished(self):
         s = self.s; to = s.to(); D.menu(to); hand = ''
+        if self.asked and not self.modern: D.classic(to)
         if self.to_steam == 1:
             self.show('work', [dict(t='row', id='', state='busy', name=_('Adding it to Steam').upper(), text='', more='', act='')]); hand = D.steam(to)
         else: D.write_entry(to)
@@ -239,6 +242,7 @@ class Pages:
         elif i == 'get': self.go_on = False; self.get_page()
         elif i == 'download': self.download()
         elif i == 'play': self.play = self.over = True
+        elif i == 'modern': self.modern = not self.modern; self.main_page()
         elif i == 'steam': self.to_steam = 2 if self.to_steam == 1 else 1; self.main_page()
         elif i in ('folder', 'to', 'game', 'rpcs3', 'system', 'extra'): self.choose(s.folder if i != 'to' else s.to().parent, i)
         elif i == 'update': self.update_page()

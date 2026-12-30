@@ -32,7 +32,7 @@ BOOL SetEnvironmentVariableA(LPCSTR n, LPCSTR v) { return (v ? setenv(n, v, 1) :
 BOOL SetEnvironmentVariableW(LPCWSTR n, LPCWSTR v) { return (v ? setenv(utf8(n).c_str(), utf8(v).c_str(), 1) : unsetenv(utf8(n).c_str())) == 0; }
 const wchar_t* _wgetenv(const wchar_t* name) { static thread_local std::wstring s[4]; static thread_local int k; const char* e = getenv(utf8(name).c_str()); if (!e) return nullptr; auto& w = s[k++ & 3]; w = wide(e); return w.c_str(); }
 int _wputenv_s(const wchar_t* n, const wchar_t* v) { return _putenv_s(utf8(n).c_str(), utf8(v).c_str()); }
-LANGID GetUserDefaultUILanguage() { const char* e = nullptr; for (const char* n : { "LC_ALL", "LC_MESSAGES", "LANG" }) if ((e = getenv(n)) && *e) break; if (e && !strncmp(e, "fr", 2)) return 0x40C; if (e && !strncmp(e, "es", 2)) return strncmp(e, "es_ES", 5) ? 0x80A : 0xC0A; return 0x409; }
+LANGID GetUserDefaultUILanguage() { const char* e = nullptr; for (const char* n : { "LC_ALL", "LC_MESSAGES", "LANG" }) if ((e = getenv(n)) && *e) break; if (e && !strncmp(e, "fr", 2)) return 0x40C; if (e && !strncmp(e, "es", 2)) return strncmp(e, "es_ES", 5) ? 0x80A : 0xC0A; if (e && !strncmp(e, "de", 2)) return 0x407; if (e && !strncmp(e, "it", 2)) return 0x410; if (e && !strncmp(e, "nl", 2)) return 0x413; if (e && !strncmp(e, "pt", 2)) return 0x816; return 0x409; }
 int MulDiv(int a, int b, int c) { if (!c) return -1; long long x = (long long)a * b, h = (c < 0 ? -(long long)c : c) / 2; return (int)((x + ((x < 0) != (c < 0) ? -h : h)) / c); }
 // ---- programs loaded at run time. The port asks for Windows' names; here the same thing has another one. What does not exist stays "not there", which the port knows how to say
 HMODULE LoadLibraryExW(LPCWSTR w, HANDLE, DWORD) {

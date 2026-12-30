@@ -31,3 +31,14 @@ Every one of these got past our automatic tests and was found by a person playin
 | The field of view leaves the weapon behind | the picture is wider, and that is all the test asks |
 | Stereo for everybody although the game mixes 5.1 or 7.1 itself | the test has no loudspeakers |
 | First settings that don't suit built-in graphics | the maker's PC is a strong one |
+| The frame rate falls only with an upscaler on, in fights with many figures | every speed test ran without an upscaler. The port's own search for what moved compared each figure with every other one |
+| Uneven pictures with vertical sync on, although the PC has time left | the tests ran without vertical sync, and the average looks perfect. Look at the slowest 1 %, with vertical sync on and off |
+| Jumps are higher, or thrown things roll further, above 30 FPS | nobody measured them. Compare height, distance and time in the air at 30, 60, 120 and 240 with the console |
+| An empty box or message of the port itself | the game sends a message without words with its automatic saves; the test only reads messages that have words |
+| The setup waits for minutes, or seems to freeze, with an encrypted or damaged copy of the game | the test copy is always a good one. Try an encrypted one, one with a file missing and one cut short |
+| The setup cannot install into the folder that was chosen: a colon or another forbidden sign out of the game's title | the test types the folder in, the player presses BROWSE |
+| The Linux setup says that a part of itself is missing | some programs for archives cut long paths: no path in a package over 100 letters. The setup has to say it in plain words |
+| The same disc from another region is refused although its programs are the same | the maker has only one region |
+| A black picture at the start with a performance overlay switched on | the test PC has no overlay running |
+| A package that holds the program of the version before | a failed build leaves the old file in place. The packing script looks for the version number inside every program |
+| Something of the original game is taken for a fault, or a promise is made to cure it | look first at what the console game does at that very place, for example whether health comes back in the first mission |

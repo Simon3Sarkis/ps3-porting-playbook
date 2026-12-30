@@ -83,6 +83,7 @@ It is your list now. Change this file to fit your project, and the checklist fol
    - **Steam Deck** (1280x800, as installed): **60; the mean of the heaviest place never under 58.** The Steam Deck version belongs to 1.0.0, not to an update.
    - Where it is not reached: take work away from the thread that holds the picture back, on the processor or by moving it to the card. Which of the two is decided by measuring on both: on the Deck processor and card share one small supply of power, and its card is weak. How the game looks and plays never changes for it.
    - Shown by the heaviest places by name, found by going through the whole game and not guessed, with the slowest second, the mean and what held it back, on both machines.
+14. **Every game keeps a list of its slowest places** while it is played, for everybody and without a setting: level, position and direction, pictures a second and what is usual there, the longest picture, what held it back, draws, size and limit. It is saved with a report. So players find the heavy places that your own tests do not know.
 
 ## 6. Tests and release
 1. The number 1.0.0 is for the finished, public version only. Everything before it is "test 1", "test 2" and so on. **A number is given once:** a changed file gets the next number. The program shows its number in the menu and in every report, and a tester's message is answered with the newest number first.

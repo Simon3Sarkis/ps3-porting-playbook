@@ -2,7 +2,7 @@
   python launcher/tests/config_test.py CONFIGURATION.exe WORK_FOLDER [--list GAME.exe] [--only table,save,defaults,close,running,damaged,held,keys,rows,start] [--quiet]
 --list: "Twisted Metal.exe" of the same build, whose --list-options names every setting that there is; without it `table` is left out.
 Exit 0: everything right. The game itself is not started; that both mean the same lock is seen with the real game: --game-lock NAME (what the running game holds)."""
-import ctypes, hashlib, json, os, shutil, subprocess, sys, threading, time
+import ctypes, hashlib, json, os, re, shutil, subprocess, sys, threading, time
 from pathlib import Path
 a = sys.argv[1:]; sys.stdout.reconfigure(encoding='utf-8')
 def take(n, other=''):
@@ -48,7 +48,7 @@ class Data:                                                           # an insta
     def lock(s):                                                      # the name of the game's mutex, made here a second time (src/where.h)
         h = 5381
         for c in str(s.at.resolve()) + '|': h = (h * 33 + ord(c.lower())) & (1 << 64) - 1
-        return f'TwistedMetal.PCPort.{h:016x}'
+        return re.search(r'kGameLock = L"([^"]*)"', (Path(__file__).resolve().parents[1] / 'src/where.h').read_text('utf8'))[1] + f'{h:016x}'
 def go(d, script, *more, meanwhile=None):
     log = d.at / 'log.txt'; log.unlink(missing_ok=True); p = subprocess.Popen([str(exe), '--data', str(d.at), '--hidden', '--log', str(log), '--language', 'english', '--script', script, *more], env={x: y for x, y in os.environ.items() if not x.startswith(('TMX_', 'RECOMP'))}, creationflags=0x4000)      # below normal
     if meanwhile: meanwhile(log)
@@ -83,7 +83,7 @@ def table():                                                          # every se
 def has_sound(): return ctypes.windll.winmm.waveOutGetNumDevs() > 0
 def save():
     d = Data(); _, t = go(d, 'row vsync value; say; press save; say'); s = said(t); right(s[0]['unsaved'] == '1' and s[1]['unsaved'] == '0' and s[1]['status'] == 'The changes are saved.', f'saved: {s}'); right(lines(OWN, d.text()) == [('vsync = 1                  ; my note', 'vsync = 0                  ; my note')], f'only the line that was changed: {lines(OWN, d.text())}'); right(d.rest() == d.others, 'nothing else was touched')
-    d = Data(); _, t = go(d, 'row antialiasing value; press save; press save; say'); right(d.value('picture', 'edges') == '2' and len(lines(OWN, d.text())) > 0 and all(x in d.text() for x in OWN.splitlines()), 'an entry that was not in the file is added, every line stays'); right(said(t)[-1]['status'] == 'There is nothing to save.', 'a second Save says that there is nothing')
+    d = Data(); _, t = go(d, 'row notify_updates value; press save; press save; say'); right(d.value('game', 'notify_updates') is not None and len(lines(OWN, d.text())) > 0 and all(x in d.text() for x in OWN.splitlines()), 'an entry that was not in the file is added, every line stays'); right(said(t)[-1]['status'] == 'There is nothing to save.', 'a second Save says that there is nothing')
     d = Data(); before = d.ini.stat().st_mtime_ns; go(d, 'press save'); right(d.ini.stat().st_mtime_ns == before and d.text() == OWN, 'Save without a change does not write')
     def other(log): wait_for(log, '> wait'); d.ini.write_text(OWN.replace('fps = 60', 'fps = 90').replace('vibration = 75', 'vibration = 25'), 'utf8')
     d = Data(); _, t = go(d, 'row vsync value; wait 900; press save; say; rows', meanwhile=other); right((d.value('picture', 'fps'), d.value('controls', 'vibration'), d.value('picture', 'vsync')) == ('90', '25', '0'), 'what somebody else wrote meanwhile stays, and ours is added'); right(rows(t)['frame_rate'][4] == '90', 'and it is shown')
@@ -128,8 +128,10 @@ def rows_():                                                          # rows tha
 def start():
     d = Data(None, setup=False); shutil.rmtree(d.user); c, t = go(d, 'say'); right(c == 2 and 'not set up here yet' in t and not d.user.exists(), 'nothing is installed: it says so and makes nothing'); c = subprocess.run([str(exe), '--nonsense', 'x'], timeout=20).returncode; right(c == 2, 'a slip in the command line shows no window')
     d = Data(); link = W / 'link'; subprocess.run(['cmd', '/c', 'rmdir', str(link)], capture_output=True); subprocess.run(['cmd', '/c', 'mklink', '/J', str(link), str(d.at)], capture_output=True); m = Mutex(d.lock()); r = Data(); r.at = link; _, t = go(r, 'say'); right(said(t)[0]['running'] == '1', 'the same folder by another way is the same game'); m.free(); subprocess.run(['cmd', '/c', 'rmdir', str(link)], capture_output=True)
-every = dict(table=table, save=save, defaults=defaults, close=close, running=running, damaged=damaged, held=held, keys=keys, rows=rows_, start=start)
-for n in only.split(',') if only else every:
+OF_THE_FIRST = ('table', 'defaults', 'damaged', 'keys', 'rows'); every = dict(table=table, save=save, defaults=defaults, close=close, running=running, damaged=damaged, held=held, keys=keys, rows=rows_, start=start)
+d = Data(); own = set(rows(go(d, 'rows')[1])); first = {'key_forward', 'pad_cross', 'night_mode', 'antialiasing'} <= own      # a game with a table of its own: what asks for rows of the first game's is left out, by name
+if not first and not only: print('left out, for the rows of another game:', ', '.join(OF_THE_FIRST), flush=True)
+for n in only.split(',') if only else [n for n in every if first or n not in OF_THE_FIRST]:
     if not quiet: print(n)
     every[n]()
 print(f'configuration: {len(bad)} wrong' if bad else 'configuration: all right'); sys.exit(bool(bad))

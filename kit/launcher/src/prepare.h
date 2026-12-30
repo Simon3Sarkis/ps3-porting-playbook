@@ -11,6 +11,7 @@ struct Tools { fs::path root, data, llvm, python, code, game, bin; };      // ro
 Tools tools_in(const fs::path& home, const fs::path& data = {}, const fs::path& like = {});      // like: home is not there yet, it will be a copy of this one
 std::string tools_missing(const Tools&);                              // empty = everything is there
 bool cpu_can();                                                       // AVX2, FMA, BMI: the translated code needs them
+std::string rpcs3_complaint(const std::string& log); std::string rpcs3_cannot_start(unsigned long code);      // RPCS3's last complaint in its own log; why it could not even begin ("": it could)
 std::string unusable(const fs::path& folder, bool try_it = true);     // why nothing can be put there, in plain words; empty = it can. try_it: makes the folder and writes a small file, else it only looks
 int run_unseen(const std::wstring& command, const fs::path& in, const std::function<bool()>& stop, const fs::path* rpcs3_folder, std::string* said);      // on a desktop that is never shown; -1: it did not start. rpcs3_folder: RPCS3 keeps everything there, and gets no internet
 std::string decrypt(const Tools&, const Decrypted&, const fs::path& disc, const fs::path& update, setup::StepContext&);      // fills exe/. All of them: an error in plain words, or empty

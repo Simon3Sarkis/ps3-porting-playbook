@@ -18,6 +18,14 @@ void rate_asked(u32 number);                                          // the thr
 void moment_begins();                                                 // the game itself, at the start of each of its pictures: only then the next two do anything
 double rate_moment(u32 number);                                       // the moment of the game that picture `number` shows, 0: show it at once
 void rate_hold(double moment);                                        // the picture of that moment is ready: comes back when it is to be shown
+// Even frame times at a limit ([picture] even_frames): rate.cpp, above EvenPace::delay_for
+struct EvenPace {                                                      // how long after its tick a picture is shown; seconds
+    static constexpr u32 kLast = 240; double need[kLast]{}, step = 0, delay = 0; u32 n = 0;
+    double delay_for(double late, double step_now, double most);       // late: the card was done so long after the tick; most: never later than so many steps
+};
+void even_set(bool on);                                                // from any thread, also while the game runs
+double even_moment();                                                  // the thread of the graphics commands, before it shows a picture: the tick at which the work on it began, 0: show it as soon as it is ready
+void even_hold(double tick, double most);                              // the thread that shows: comes back when the picture of that tick is to be shown
 extern std::atomic<u32> flips_asked, flips_shown;                      // written into the queue of the graphics chip by the game; carried out
 s64 slowed(s64 ticks);                                                // tests: the processor's clock with TMX_SLOW taken into account
 bool time_is_slowed();

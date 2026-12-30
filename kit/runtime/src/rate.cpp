@@ -41,6 +41,23 @@ void rate_hold(double from) {                                          // only o
     double s[48]; std::copy(late, late + 48, s); std::sort(s, s + 48); double d = std::min(s[46], s[24] + .005); delay = std::abs(d - delay) > .003 ? d : delay + std::clamp(d - delay, -.0002, .0002);
     double at = from + delay; if (at - now > .0008) sleep_micros((u64)((at - now) * 1e6) - 700); while (clock_now() < at) _mm_pause();
 }
+// Even frame times at a limit. rate_wait() lets the game begin its pictures at even ticks, but a picture comes to the window when the card is done with it, and that is a different time after the tick for each. So a picture is kept until a fixed time after its tick.
+// That time is what the slowest of the last 240 pictures needed and .4 ms more, but at most one step more than the middle one: this is the price. It grows at once when a picture comes too late (that one is late anyway, the ones after it keep the new distance), and shrinks by .02 ms a picture.
+// Nothing is kept without a limit, at 30 (the game's own clock), while the PC does not reach the limit (more than half of the last 32 pictures had nothing to wait for; again when at most 4 had not), and for a picture that took more than one and a half steps to draw.
+static std::atomic<int> even_on{ -1 }; static std::atomic<double> even_step{ 0 }; static double even_tick; static u32 even_late = ~0u; static bool even_good;      // the last three: only the thread of the graphics commands
+static bool even_wanted() { int v = even_on; if (v < 0) { const char* e = getenv("TMX_EVEN_FRAMES"); int none = -1; even_on.compare_exchange_strong(none, e && atoi(e) == 1); v = even_on; } return v == 1; }
+void even_set(bool on) { even_on = on; }
+double EvenPace::delay_for(double late, double step_now, double most) {
+    if (step_now != step) { *this = {}; step = step_now; } need[n++ % kLast] = late; const u32 have = std::min(n, kLast); double s[kLast]; std::copy(need, need + have, s); std::nth_element(s, s + have / 2, s + have);
+    const double dearest = std::min(s[have / 2] + step, most * step), want = std::min(*std::max_element(s, s + have) + .0004, dearest);
+    if (late > delay) delay = std::min(late, dearest); else if (want > delay) delay = std::min(want, delay + .0001); else delay = std::max(want, delay - .00002); return delay;
+}
+double even_moment() { if (!even_good || !even_wanted()) return 0; const double now = (double)micros() / 1e6; return now - even_tick > 1.5 * even_step ? 0 : even_tick; }
+void even_hold(double tick, double most) {                             // only one thread asks
+    static EvenPace pace; const double late = (double)micros() / 1e6 - tick; if (!(late > 0 && late < .2)) return; const double at = tick + pace.delay_for(late, even_step, most); const double rest = at - (double)micros() / 1e6;
+    if (rest > .0008) sleep_micros((u64)(rest * 1e6) - 700); while ((double)micros() / 1e6 < at) _mm_pause();
+}
+static void even_flip(bool waited, u64 tick, u64 step) { even_late = even_late << 1 | !waited; const int late = std::popcount(even_late); if (!even_good && late <= 4) even_good = true; else if (even_good && late > 16) even_good = false; even_tick = (double)tick / 1e6; even_step = (double)step / 1e6; }
 static std::atomic<u64> wish{ 0 };                                     // (until, in ms of micros()) << 16 | pictures a second
 u32 rate_most() { static const u32 n = [] { const char* e = getenv("TMX_RATE_MOST"); const int x = e ? atoi(e) : 0; return x > 0 ? std::clamp((u32)x, 30u, 5000u) : RATE_MOST; }(); return n; }
 void rate_wish(u32 most, u32 milliseconds) { wish = most ? (micros() / 1000 + std::min(milliseconds, 10000u)) << 16 | std::clamp(most, 30u, 1000u) : 0; }
@@ -52,10 +69,10 @@ static u64 give_way(u64 step, u64 now) {                              // microse
 // TMX_EACH_SECOND=1: a line in the log for every second: how many pictures, and the longest time between two of them
 static void each_second() { static const bool on = getenv("TMX_EACH_SECOND") != nullptr; if (!on) return; static u64 from, last, longest; static u32 n; const u64 now = micros(); if (!from) { from = last = now; return; } longest = std::max(longest, now - last); last = now; n++; if (now - from >= 1000000) { log("second: %.1f pictures, the longest took %.1f ms", n * 1e6 / (double)(now - from), longest / 1000.0); from = now; n = 0; longest = 0; } }
 void rate_wait() {
-    flips_shown++; each_second(); static u64 due; u32 n = wanted; if (n == 30) { due = 0; return; } u64 now = micros(); u64 step = n ? 1000000 / n : 1000000 / rate_most(); step = give_way(step, now);
+    flips_shown++; each_second(); static u64 due; u32 n = wanted; if (n == 30) { due = 0; even_good = false; even_late = ~0u; return; } u64 now = micros(); u64 step = n ? 1000000 / n : 1000000 / rate_most(); step = give_way(step, now);
     if (due > now + step) due = now;                                  // the rate was raised, or the clock is another
-    if (due > now) { if (due - now > 1500) sleep_micros(due - now - 1000); static const bool few = processors() <= 8; while ((now = micros()) < due) { _mm_pause(); if (few) SwitchToThread(); } }
-    due = (now > due + step / 2 ? now : due) + step;
+    const bool waits = due > now; if (due > now) { if (due - now > 1500) sleep_micros(due - now - 1000); static const bool few = processors() <= 8; while ((now = micros()) < due) { _mm_pause(); if (few) SwitchToThread(); } }
+    due = (now > due + step / 2 ? now : due) + step; if (n) even_flip(waits, due - step, step); else { even_good = false; even_late = ~0u; }
 }
 void (*test_call)(Ppu& c, u8* m, u32 at) = nullptr;                   // tests: places of the group TEST
 }

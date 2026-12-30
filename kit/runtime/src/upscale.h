@@ -31,6 +31,7 @@ extern std::string home;                                               // the fo
 // ---- the graphics thread only
 bool take_back(int result);                                            // the device could not be made with what before_device() added: true: once more, the makers who wished something are off now ("refused")
 void before_device(VkInstance, VkPhysicalDevice, std::vector<const char*>& extensions, VkPhysicalDeviceFeatures2& chain);      // surfaces.cpp: what the makers want switched on
+inline void (*before_idle)() = nullptr;                               // surfaces.cpp: before the card is waited for, no other thread may be inside a call on one of its queues (the one that shows kept pictures)
 void devices(VkInstance, VkPhysicalDevice, VkDevice); void stop();     // after the device is there; before it goes
 struct Shake { float x, y; };                                          // in pixels of the scene: how far the picture is shifted, right and down
 void shake_next(bool on, uint32_t render_w, uint32_t out_w);           // for the scene that is drawn next. off: not shifted

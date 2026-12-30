@@ -254,6 +254,15 @@ fs::path StartMenuFolder() {
   return other.empty() ? KnownFolder(FOLDERID_Programs) : fs::u8path(other) / "Start Menu";
 }
 
+fs::path FolderName(const Options& o) {
+  if (!o.default_install_dir.empty() && o.default_install_dir.has_filename()) {
+    return o.default_install_dir.filename();
+  }
+  std::string n = o.game_name;
+  std::erase_if(n, [](char c) { return strchr("<>:\"/\\|?*", c) != nullptr; });
+  return fs::u8path(n);
+}
+
 fs::path DefaultDir(const std::string& game_name) {
   return KnownFolder(FOLDERID_UserProgramFiles) / fs::u8path(game_name);
 }
@@ -522,6 +531,7 @@ enum Hot : int {
   kToggleDesktop = 210,
   kToggleStartMenu = 211,
   kToggleExtra = 212,
+  kToggleControls = 213,
   kPrimary = 300,
   kSecondary = 301,
   kLookFolder = 400,
@@ -1118,6 +1128,15 @@ float SetupWindow::Draw(ID2D1RenderTarget* rt, bool measure) {
       Toggle(rt, measure, kToggleExtra, kWidth - kMargin - kPad - 40.0f, y + 20.0f, choices_.extra);
       cards_now_.push_back({top, 60.0f});
       y += 66.0f;
+    }
+    if (!options_.controls_label.empty() && (!options_.controls_shown || options_.controls_shown(choices_))) {
+      const float top = y;
+      Text(rt, measure, options_.controls_label, f_body_.Get(), x0, y + 12.0f, inner_w - 120.0f, theme_.text, true);
+      Text(rt, measure, choices_.modern ? options_.controls_on : options_.controls_off, f_small_.Get(), x0, y + 34.0f,
+           inner_w - 120.0f, theme_.text2, true);
+      Toggle(rt, measure, kToggleControls, kWidth - kMargin - kPad - 40.0f, y + 22.0f, choices_.modern);
+      cards_now_.push_back({top, 64.0f});
+      y += 70.0f;
     }
     if (!folded && !options_.in_place) {
       const float top = y;
@@ -2020,7 +2039,7 @@ void SetupWindow::Script() {
       int id = kNone, a = 0, b = 0;
       sscanf(rest.c_str(), "%*s %d %d", &a, &b);
       id = rest == "again" ? int(kLookAgain) : rest == "stop" ? int(kLookStop) : rest == "install" ? int(kPrimary)
-           : rest == "cancel" ? int(kSecondary) : rest == "extra" ? int(kToggleExtra)
+           : rest == "cancel" ? int(kSecondary) : rest == "extra" ? int(kToggleExtra) : rest == "controls" ? int(kToggleControls)
            : rest.starts_with("other") ? kOther + a * 20 + b : rest == "get" ? int(kGet) : rest == "optional" ? int(kGetOptional)
            : rest == "options" ? int(kOptions) : rest.starts_with("link") ? kLink + a : int(kNone);
       ComPtr<IWICImagingFactory> wic;  // the page as it is now, so that everything lies where it is drawn
@@ -2095,9 +2114,11 @@ void SetupWindow::SetDir(fs::path picked) {
   // A folder of its own for the game unless the picked one already is (empty or named so).
   std::error_code ec;
   const bool empty = fs::is_directory(picked, ec) && fs::directory_iterator(picked, ec) == fs::directory_iterator();
-  if (!empty && picked.filename() != fs::u8path(options_.game_name) &&
+  // Its name is the one of the suggested folder: a game's title may hold a colon, a folder's name may not.
+  const fs::path own = FolderName(options_);
+  if (!empty && picked.filename() != own &&
       (options_.installed_at.empty() || !fs::equivalent(picked, options_.installed_at, ec))) {
-    picked /= fs::u8path(options_.game_name);
+    picked /= own;
   }
   choices_.install_dir = picked;
   dir_by_hand_ = true;
@@ -2317,6 +2338,10 @@ void SetupWindow::OnClick(int id) {
     case kToggleExtra:
       choices_.extra = !choices_.extra;
       UpdateSpace();
+      InvalidateRect(hwnd_, nullptr, FALSE);
+      break;
+    case kToggleControls:
+      choices_.modern = !choices_.modern;
       InvalidateRect(hwnd_, nullptr, FALSE);
       break;
     case kToggleDesktop:

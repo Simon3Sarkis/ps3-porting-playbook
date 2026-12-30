@@ -14,7 +14,7 @@
 #include <immintrin.h>
 namespace tmx::rt { void log(const char* format, ...); [[noreturn]] void stop(const char* format, ...); }
 namespace tmx::rt::gpu {
-RelayStats relay_stats; void (*recorder_begins)();
+RelayStats relay_stats; void (*recorder_begins)(); VkResult (*show_by)(PFN_vkQueuePresentKHR, VkQueue, const VkPresentInfoKHR*) = nullptr;
 namespace {
 using u8 = uint8_t; using u32 = uint32_t; using u64 = unsigned long long;
 constexpr u64 kSize = 4 << 20; constexpr u32 kMost = 256 << 10;       // of the ring; of one packet
@@ -107,8 +107,10 @@ struct Submit { VkQueue q; VkSubmitInfo2 i; }; VkResult VKAPI_PTR submit(VkQueue
     x->i.pWaitSemaphoreInfos = put(p, i->pWaitSemaphoreInfos, i->waitSemaphoreInfoCount); x->i.pSignalSemaphoreInfos = put(p, i->pSignalSemaphoreInfos, i->signalSemaphoreInfoCount); x->i.pCommandBufferInfos = put(p, i->pCommandBufferInfos, i->commandBufferInfoCount); tell(); return last_error();
 }
 static std::atomic<u32> show_state; static std::atomic<int> show_result; struct Show { VkQueue q; VkSwapchainKHR c; VkSemaphore s; u32 i; };      // show_state: 0 none, 1 given to the recorder, 2 shown
+static VkResult show(VkQueue q, const VkPresentInfoKHR* i) { return show_by ? show_by(real_vkQueuePresentKHR, q, i) : real_vkQueuePresentKHR(q, i); }
+static std::atomic<VkQueue> apart;
 static bool stranger() { return writer && GetCurrentThreadId() != writer; }      // it has waited until the card had done what it needs, so nothing has to be sent first
-VkResult VKAPI_PTR present(VkQueue q, const VkPresentInfoKHR* i) { if (stranger()) { std::lock_guard l(queue_mine); return real_vkQueuePresentKHR(q, i); } drain(); std::lock_guard l(queue_mine); if (VkResult e = last_error()) return e; return real_vkQueuePresentKHR(q, i); }
+VkResult VKAPI_PTR present(VkQueue q, const VkPresentInfoKHR* i) { if (stranger()) { if (q == apart.load()) return show(q, i); std::lock_guard l(queue_mine); return show(q, i); } drain(); std::lock_guard l(queue_mine); if (VkResult e = last_error()) return e; return show(q, i); }
 VkResult VKAPI_PTR device_idle(VkDevice d) { if (!stranger()) drain(); std::lock_guard l(queue_mine); return real_vkDeviceWaitIdle(d); }
 VkResult VKAPI_PTR queue_idle(VkQueue q) { if (!stranger()) drain(); std::lock_guard l(queue_mine); return real_vkQueueWaitIdle(q); }
 VkResult VKAPI_PTR wait_semaphores(VkDevice d, const VkSemaphoreWaitInfo* i, uint64_t t) { if (stranger()) return real_vkWaitSemaphores(d, i, t); tell(); for (;;) { if (VkResult e = last_error()) return e; const uint64_t some = std::min<uint64_t>(t, 100'000'000); VkResult r = real_vkWaitSemaphores(d, i, some); t -= some; if (r != VK_TIMEOUT || !t) return r; }      /* in pieces: a submission that failed is never done, and its own error says more than a wait of ten seconds */ }
@@ -123,6 +125,8 @@ PFN_vkVoidFunction VKAPI_PTR address(VkDevice d, const char* n) {     // functio
 #define UNUSED(X) X(vkCmdBindVertexBuffers) X(vkCmdClearDepthStencilImage) X(vkCmdResolveImage) X(vkCmdBeginDebugUtilsLabelEXT) X(vkCmdEndDebugUtilsLabelEXT) X(vkResetCommandBuffer) X(vkSignalSemaphore)
 bool running;
 }
+void relay_apart(VkQueue q) { apart = q; }
+bool relay_running() { return running; }
 void relay_start(VkDevice) {
     const char* e = getenv("TMX_RELAY"); if (e ? !atoi(e) : true) return; if (const char* b = getenv("TMX_RELAY_BATCH")) batch = (u64)std::max(1, atoi(b)) << 10;
     ring = (u8*)_aligned_malloc(kSize, 4096); at = told = last_copy = 0; head = tail = 0; bell = 0; asleep = 0; ending = false; failed = 0; relay_stats = {}; writer = 0; halted = inside = false;
@@ -139,7 +143,7 @@ void relay_start(VkDevice) {
 }
 bool relay_present(VkQueue q, VkSwapchainKHR c, VkSemaphore s, u32 i) {
     static const bool on = [] { const char* e = getenv("TMX_RELAY_SHOW"); return e && atoi(e) == 1; }(); if (!on || !running || stranger()) return false; show_state = 1; u8* p;
-    *start<Show>(0, [](u8* d) { Show& x = *(Show*)d; VkPresentInfoKHR a{ VK_STRUCTURE_TYPE_PRESENT_INFO_KHR }; a.waitSemaphoreCount = 1; a.pWaitSemaphores = &x.s; a.swapchainCount = 1; a.pSwapchains = &x.c; a.pImageIndices = &x.i; VkResult r = last_error(); if (!r) { std::lock_guard l(queue_mine); r = real_vkQueuePresentKHR(x.q, &a); } show_result = r; show_state = 2; WakeByAddressAll((void*)&show_state); }, p) = { q, c, s, i }; tell(); return true;
+    *start<Show>(0, [](u8* d) { Show& x = *(Show*)d; VkPresentInfoKHR a{ VK_STRUCTURE_TYPE_PRESENT_INFO_KHR }; a.waitSemaphoreCount = 1; a.pWaitSemaphores = &x.s; a.swapchainCount = 1; a.pSwapchains = &x.c; a.pImageIndices = &x.i; VkResult r = last_error(); if (!r) { std::lock_guard l(queue_mine); r = show(x.q, &a); } show_result = r; show_state = 2; WakeByAddressAll((void*)&show_state); }, p) = { q, c, s, i }; tell(); return true;
 }
 bool relay_presented(VkResult& r) {
     if (!show_state) return false; if (running) tell(); for (u32 i = 0; show_state == 1 && !halted; i++) if (i < 2000) _mm_pause(); else { u32 one = 1; WaitOnAddress((volatile void*)&show_state, &one, 4, 50); }
