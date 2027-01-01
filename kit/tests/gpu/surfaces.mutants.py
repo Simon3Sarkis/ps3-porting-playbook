@@ -108,4 +108,7 @@
  ('surfaces.cpp', 'if (of_others(d->pMessageIdName, d->pMessage))', 'if (false)', 'present'),
  ('surfaces.cpp', ' && strstr(t, "vkCmdEndRenderPass"); }', '; }', 'present'),
  ('surfaces.cpp', '{ kLayer, "enable_message_limit", VK_LAYER_SETTING_TYPE_BOOL32_EXT, 1, &no }, ', '', 'present'),
+ ('surfaces.cpp', 'if (s.around_at != frame) { s.around_at = frame; s.around = 0; }', '', 'surfaces unwatched'),
+ ('surfaces.cpp', 'if (s.around == 15 && tail - head <= 1 && s.doubt == 3) s.lost_beside = 3;', '', 'surfaces unwatched'),
+ ('surfaces.cpp', 's.lost_beside |= (p == (s.offset >> 12) + 1 ? 1 : 0) | (p + 1 == (last(s) - 1) >> 12 ? 2 : 0);', '', 'surfaces unwatched'),
 ]

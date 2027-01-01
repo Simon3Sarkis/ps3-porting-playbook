@@ -18,7 +18,7 @@ At the top of the repository, `PLAYBOOK.md` says how a port is made from the dis
 | `src/*.cpp`, `src/*.h` | sources of the game. A file here hides one of the same name in the kit | no |
 | `hooks.txt`, `patches.txt`, `states.inc`, `sizes.json`, `natives.txt`, `repairs.txt` | the lists, see below. `game.txt` gives them their names | no |
 | `launcher/icon`, `launcher/src/art.cpp` | the icon, and the look of the setup in place of the kit's | the icon for `launcher/build.py` |
-| `launcher/packaging/README.txt`, `LICENCES.txt` | texts that go along with a release. Without `LICENCES.txt` the kit's is taken | the first one for a release |
+| `launcher/packaging/README.txt`, `LICENCES.txt` | texts that go along with a release. Without `LICENCES.txt` the kit's is taken. An own one has to name puff by Mark Adler as the kit's does; `check_release.py` looks | the first one for a release |
 | `tests`, `tests/kit_words.txt` | the game's own tests; the words that must never stand in the kit (`tests/clean.py` of the kit) | no |
 | `kit.txt` | the way to the kit, for the game's own tests | with tests |
 | `generated`, `build` | made. `build/made` is made out of `game.txt` by every script | made, never given away |
@@ -76,10 +76,13 @@ Going from one program to the other while the game runs is not written yet.
 | `sha1` | 1 | of the decrypted file |
 | `bytes` | 1 | its length |
 | `from` | 1 | where the encrypted one lies |
+| `started_by` | 0..1 | `ADDRESS PATH`: another program of the same place starts this one on the console and hands the system 16 bytes, which lie at this address of its own (hexadecimal). The setup unlocks that one first and passes the bytes on to RPCS3: from the player's own file, never shown, logged or kept |
+| `or_from` | 0..1 | `BYTES PATH`: how long the encrypted program is, and a second path in the same place. Some copies have a file of somebody else at `from` and the game's own beside the disc's folders, for example `ORIG/EBOOT.BIN`: whichever has this length is taken |
 | `code` | 1 | `generated/` and one name: where the translated code goes. Not `generated/spu` and not the name of a library |
 | `spu` | 1 | a folder below `exe/` for the images of its SPU programs |
 | `hooks` | 0..1 | list |
 | `patches` | 0..1 | list |
+| `frame` | 0..1 | list | the tables of the decrypted program's file, numbers only: `python tools/program_frame.py exe/game/EBOOT.elf lists/EBOOT.frame`. With it the setup also takes a program that is unlocked already and was written by another tool, when the same would lie in the console's memory. Without it: an unlocked program with the very same sum, or the same bytes in other gaps |
 
 #### [system], once
 
@@ -194,6 +197,7 @@ At the start, in this order (all on the thread that runs `main`; the settings ar
 
 | Name | When | Notes |
 |---|---|---|
+| `settings_before` | in every program, before `user/settings.ini` is read: **no** memory, no program and no log yet | gets the whole text, gives it back put right (what an older version of the port left there). Another text is written beside the file and exchanged. The settings pages and the Configuration program read the file without `game`: give the same function to `tmx::ui::older` in the port's options.cpp |
 | `rate_changed` | once at the start, **before** the memory and the program are there: it may not touch `m` | `fps`: pictures a second, 0 = as many as possible. Between two pictures if something should ever change the rate while the game runs; nothing in the kit does today, the setting counts from the next start |
 | `code_ready` | the program is loaded and the table of its functions (`g_code`) is filled, but not yet handed to the translated code | here the game puts functions of its own into the table |
 | `start` | right after that | the table may still be changed. The line "the game brings" follows |
@@ -254,6 +258,10 @@ Players. A port is a controller of the console, 0 to 6:
 | `clock` | ten times a second, and with every picture while a speed run is measured (`TMX_MEASURE`), on the thread that hands the picture over: only read a number | the game's own time in seconds: the sum of the steps it really took. It stands in a pause and may jump at a new level. `tools/speed.py` compares it with the real time: a game that runs too fast or too slowly does not count |
 
 `first_port`, `where`, `scheme`, `in_match` read the game's memory while the game changes it. They must stand any value they find.
+
+### The page EXTRAS (`tricks.h`)
+
+Not in `GameFunctions`. A port that has extras sets `tricks::here = true` in a static start, gives the whole console paths of its own files that belong to the saved games to `tricks::files()`, puts the rows (`[extras]` on, levels, unlocked, weapons, invincible, ammo) on the page "Extras" of its options.cpp, and asks `tricks::on(tricks::AMMO)` where it does the thing. `on()` without a word: this start is one with extras. The kit does the rest: the choice is made once in a start and handed to the other programs of the game, saves lie in `user/extras`, no trophy is given. With two players on one PC the game's part has to keep its notes for each of them.
 
 **In tests:** a test of the game that starts the renderer or the runtime without `src/game.cpp` has to fill the entries that it needs by itself, above all `scaled_copy` and `card_stop` beside `card_start`. An entry that is forgotten is no error: the effects then simply never begin.
 

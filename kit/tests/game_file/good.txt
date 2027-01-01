@@ -28,6 +28,7 @@ file = exe/game/sea.elf
 sha1 = 1123456789abcdef0123456789abcdef01234567
 bytes = 7654321
 from = disc PS3_GAME/USRDIR/sea.self
+started_by = 2A0F8  USRDIR/the starter.bin
 code = generated/ppu_open_sea
 spu = exe/game/spu_open_sea
 hooks = hooks_sea.txt

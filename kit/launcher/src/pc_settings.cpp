@@ -55,9 +55,9 @@ std::string suits(const Option& o, const Pc& p) {
     auto has = [&](const std::string& v) { for (auto& x : o.values) if (x.value == v && x.unavailable.empty()) return true; return false; }; auto first = [&](std::initializer_list<const char*> l) { for (auto v : l) if (has(v)) return std::string(v); return o.otherwise; };
     if (o.key == "screen_mode") return first({ "1" });                // the whole screen, without a frame
     if (o.key == "aspect") return first({ "auto" });                  // the shape of the display; on a 16:9 display the console's
+    if (o.key == "frame_rate" && ui::first_rate) return first({ ui::first_rate });
     if (o.key == "frame_rate") return p.built_in() ? first({ "60", "unlimited" }) : first({ "unlimited" });      // the game keeps its speed at any rate from 20 pictures a second on. Built-in graphics share power and heat with the processor: what they draw beyond 60 is missing elsewhere, first in the sound
     if (o.key == "gpu_effects") return p.graphics_memory >= 1500 ? first({ "gpu" }) : o.otherwise;      // (Twisted Metal chooses "gpu" on every card since 1.0.1: the processor was too slow for them, and blurred) the picture effects on the graphics card, if it has some memory of its own
-    if (o.key == "filtering") return p.graphics_memory >= 2000 ? first({ "16" }) : o.otherwise;
     if (o.key == "resolution") {                                      // the display's own, or the next smaller one; less where the graphics card has little memory of its own
         int most = p.graphics_memory >= 7500 ? 1 << 20 : p.graphics_memory >= 3500 ? 1440 : p.graphics_memory >= 1500 || quick_built_in(p.graphics) ? 1080 : 720, best = 0; std::string v = o.otherwise; if (has("display") && p.height <= most) return "display";
         for (auto& x : o.values) if (int w = 0, h = 0; x.unavailable.empty() && sscanf(x.value.c_str(), "%dx%d", &w, &h) == 2 && h <= std::min(p.height, most) && h > best) { best = h; v = x.value; } return v;
@@ -131,7 +131,12 @@ std::vector<std::string> key_used_by(const std::string& name, std::string_view e
 }
 // ---- start and end
 bool started() { std::lock_guard l(m); return s && !s->file.empty(); }
+static void put_right(const std::wstring& file) {
+    if (!ui::older) return; std::string t; FILE* f = _wfopen(file.c_str(), L"rb"); if (!f) return; char b[4096]; for (size_t n; (n = fread(b, 1, sizeof b, f)) > 0;) t.append(b, n); fclose(f); const std::string s = ui::older(t); if (s.empty()) return;
+    const std::wstring beside = file + L".new"; f = _wfopen(beside.c_str(), L"wb"); if (!f) return; bool ok = fwrite(s.data(), 1, s.size(), f) == s.size(); ok &= !fclose(f); if (!ok || !MoveFileExW(beside.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING)) DeleteFileW(beside.c_str());
+}
 void start(const std::wstring& file) {
+    put_right(file);
     ui::options_for_display(); std::lock_guard l(m); s = std::make_unique<Settings>(file); if (GetFileAttributesW(file.c_str()) == INVALID_FILE_ATTRIBUTES) { Pc p = this_pc(); for (auto& o : ui::options()) if (o.ready && !o.is_key) if (std::string v = suits(o, p); v != o.otherwise) { s->choose_value(o.key, v); std::vector<std::pair<const Option*, std::string>> c; along(o, v, c); } s->save(); }      // the first start
     at_start.clear(); for (auto& o : ui::options()) if (o.ready || ui::show_unready) at_start[o.key] = s->value(o); kept = s->ini; count++;
 }

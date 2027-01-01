@@ -6,6 +6,7 @@
 // A file in user/ hides the one with the same name in game/, so the originals are never changed.
 #include "tape.h"
 #include "rt.h"
+#include "tricks.h"
 #include "game.h"
 #include <algorithm>
 #include <set>
@@ -42,7 +43,7 @@ static const std::string& temporary_drive() {
 }
 static bool places(const std::string& guest, Places& p) {
     std::string s; if (!clean(guest, s)) return false; p = {};
-    if (starts(s, "/dev_bdvd")) p.original = paths.disc + s.substr(9); else if (starts(s, "/dev_hdd0") || starts(s, "/dev_hdd1")) { p.own = (starts(s, "/dev_hdd1") ? temporary_drive() : paths.user) + s; if (game_file().has_update && starts(s, game_folder())) p.original = paths.update + s.substr(game_folder().size()); }
+    if (starts(s, "/dev_bdvd")) p.original = paths.disc + s.substr(9); else if (starts(s, "/dev_hdd0") || starts(s, "/dev_hdd1")) { p.own = (tricks::moved(s) ? paths.user + "/extras" : starts(s, "/dev_hdd1") ? temporary_drive() : paths.user) + s; if (game_file().has_update && starts(s, game_folder())) p.original = paths.update + s.substr(game_folder().size()); }
     else if (starts(s, "/dev_flash") && s.size() > 11) { for (auto& d : game_file().data) if (d.place_of == "system" && s.substr(11) == d.from) { p.original = d.file; return true; } return false; }      // of the console's system software only what game.txt names as [data]
     else return false; return true;
 }

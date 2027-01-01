@@ -8,7 +8,7 @@ typedef unsigned __int64 QWORD;                                         // NEXTR
 
 namespace tmx::input {
 static HANDLE thread, wake, ready, silent; static std::atomic<bool> quit, silence, over, closing; static bool sdl, front; static DWORD own_thread;      // over: quiet() was called, nothing goes to a controller any more. front: a window of ours is in front
-struct Open { SDL_Gamepad* pad; SDL_JoystickID id; double sent_at, battery_at, flick_at, feel_at, packet_at; Feels feel; uint8_t packet[2 * FEEL_BYTES]; bool touched; uint8_t press_at[2]{}, let_at[2]{}; bool pressed[2]{}; uint16_t low, high; uint32_t rgb_sent; int port_sent; bool moving, fresh; uint8_t was[PAD_CODES]; bool far_out[4]; int16_t lies[4]{}; double lies_since[4]{}; bool lies_told[4]{}, pushed = false; double came_at; bool centred[4]{}, muted = false, let_go[PAD_CODES]{}; float z_was; double z_at; int way; double haptic_at; bool tones, refused; Feeling feeling; float deep = 0, crisp = 0; };      /* deep, crisp: what the game's sounds give to its motors now */   // of this thread only, beside slots[]
+struct Open { SDL_Gamepad* pad; SDL_JoystickID id; double sent_at, battery_at, flick_at, feel_at, packet_at; Feels feel; uint8_t packet[2 * FEEL_BYTES]; bool touched; uint8_t press_at[2]{}, let_at[2]{}; bool pressed[2]{}; uint16_t low, high; uint32_t rgb_sent; int port_sent; bool moving, fresh; uint8_t was[PAD_CODES]; bool far_out[4]; int16_t lies[4]{}; double lies_since[4]{}; bool lies_told[4]{}, pushed = false; int far_[4]{}, far_told[4]{}; double came_at; bool centred[4]{}, muted = false, let_go[PAD_CODES]{}; float z_was; double z_at; int way; double haptic_at; bool tones, refused; Feeling feeling; float deep = 0, crisp = 0; };      /* deep, crisp: what the game's sounds give to its motors now */   // of this thread only, beside slots[]
 static Open open_pads[SLOTS]; static Doubles doubles;                 // doubles: one controller that is seen twice (input_double.h)
 
 static Kind kind_of(SDL_Gamepad* p) {
@@ -67,6 +67,7 @@ static void look_for_doubles(double t) {
 static void watch(Open& o, const Device& info, const int16_t* a, double t) {
     static const char *const kStick[2] = { "left", "right" }, *const kWay[4] = { "to the left", "to the right", "up", "down" };
     for (int i = 0; i < 4; i++) {
+        const int far_now = std::abs((int)a[i]) * 100 / 32767; if (far_now > o.far_[i]) o.far_[i] = far_now; else if (far_now < 20 && o.far_[i] > 60 && o.far_[i] > o.far_told[i] + 2) { o.far_told[i] = o.far_[i]; say("controls: \"%s\": the %s stick came as far as %d %% %s", info.name.c_str(), kStick[i >> 1], o.far_[i], i & 1 ? "up or down" : "sideways"); }      // a stick that never comes near 100 turns slowly in games that go fast only at the end of the way
         const int m = std::abs((int)a[i]), way = (i & 1) * 2 + (a[i] > 0); if (m > 20000 && !o.pushed) { o.pushed = true; say("controls: the first direction from \"%s\", %s stick %s", info.name.c_str(), kStick[i >> 1], kWay[way]); }
         if (m < 1300 || m > 20000 || std::abs(a[i] - o.lies[i]) > 650) { o.lies[i] = a[i]; o.lies_since[i] = t; if (m < 800) o.lies_told[i] = false; continue; }
         if (!o.lies_told[i] && t - o.lies_since[i] > 3) { o.lies_told[i] = true; int zone; { Lock l; zone = config.dead_zone; } say("controls: \"%s\": the %s stick lies %d %% %s without moving, %s", info.name.c_str(), kStick[i >> 1], m * 100 / 32767, kWay[way], m * 100 > zone * 32767 ? "more than the dead zone: the game may take it for a push" : "inside the dead zone"); }
@@ -202,7 +203,7 @@ static DWORD WINAPI run(void*) {
     SetEvent(ready); HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS); bool listening = false; double front_at = -1; front = false; line_record();
     while (!quit) {
         double t = now(); int poll; bool wanted; { Lock l; poll = config.poll; wanted = config.keyboard_port >= 0 || host.menu; }
-        if (t - front_at > 0.03) { front_at = t; front = in_front(); DWORD who = 0; GetWindowThreadProcessId(GetForegroundWindow(), &who); if (bool want = front && wanted && who == GetCurrentProcessId(); want != listening) { listening = !listening; raw_on(w, listening); if (!listening) release_keys(); } clip(front && listening && uses_mouse()); }
+        if (t - front_at > 0.03) { front_at = t; front = in_front(); DWORD who = 0; GetWindowThreadProcessId(GetForegroundWindow(), &who); if (bool want = front && wanted && who == GetCurrentProcessId(); want != listening) { listening = !listening; raw_on(w, listening); if (!listening) release_keys(); } clip(front && listening && holds_pointer()); }
         if (listening) { raw_read(); MSG m; while (PeekMessageW(&m, w, 0, 0, PM_REMOVE)) DispatchMessageW(&m); lost_releases(t); }
         { static uint32_t told; uint32_t is; { Lock l; is = lost_now; } if (uint32_t news = is ^ told) { told = is; if (host.lost) for (uint32_t p = 0; p < PORTS; p++) if (news >> p & 1) host.lost(p, is >> p & 1); } }
         if (sdl) {

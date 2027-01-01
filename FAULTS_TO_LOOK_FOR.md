@@ -42,3 +42,7 @@ Every one of these got past our automatic tests and was found by a person playin
 | A black picture at the start with a performance overlay switched on | the test PC has no overlay running |
 | A package that holds the program of the version before | a failed build leaves the old file in place. The packing script looks for the version number inside every program |
 | Something of the original game is taken for a fault, or a promise is made to cure it | look first at what the console game does at that very place, for example whether health comes back in the first mission |
+| Dark fields with straight edges in the shadows, on AMD cards and the Steam Deck only | those cards keep a 24-bit depth in 32-bit floats, so the distance a shadow lookup compares is no longer held to 0..1. Switch that kind of depth on for an NVIDIA card in a test, and the fault shows there too |
+| The player is thrown far away when running against walls or ledges, far above 30 FPS | the game pushes the player out of a wall and divides that push by the length of the picture, so it becomes speed. Log the farthest step of the player in one picture, at 30 and without a limit |
+| The picture is far too bright as soon as a colour setting, HDR or the photo mode is on | tests ran with standard settings. Compare the average brightness with each of them on and off |
+| An automatic test says "played, right", but it only saw a film or a menu | it looked for a stop and an empty picture. Look at the pictures yourself, and count the draws |

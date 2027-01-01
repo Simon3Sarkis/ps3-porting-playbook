@@ -48,8 +48,9 @@ def read_pictures(files):
         if r.returncode or not o.exists(): sys.exit('the pictures could not be read: ' + r.stderr[-400:])
         return {k: v or '' for k, v in json.loads(o.read_text('utf8')).items()}
 def pages(also, more=()): return {m[1].lower() for a in also for f in [Path(a) / 'game.txt'] if f.is_file() for m in [re.search(r'(?m)^page = ([\w.-]+/[\w.-]+)', f.read_text('utf8'))] if m} | {x.lower() for x in more}      # the public page of the port, which "Check for updates" has to ask: exactly this address may stand in the program, with the name in it; the name alone or anywhere else may not
+def makers(also, who): return {m.lower() for a in also for f in [Path(a) / 'launcher/look/title_licence.txt'] if f.is_file() for m in MAIL.findall(f.read_bytes()) if not any(x.lower().encode() in m.lower() for x in who)}      # the maker of the game's free lettering: the address stands in its licence, which has to go along, and in the font. Never one that belongs to the person here
 def look(paths, also, pictures=True, person=None, more=()):
-    known = pages(also, more); who = person if person is not None else names(); where = places(also); found, seen, read, temp = [], 0, [], tempfile.TemporaryDirectory()
+    known = pages(also, more); who = person if person is not None else names(); where = places(also); fonts = makers(also, who); found, seen, read, temp = [], 0, [], tempfile.TemporaryDirectory()
     def text(at, s, strict=True):                                     # words of a person, as words: "Ann" in "Annex" does not count
         low = s.lower()
         for x in known: low = re.sub(r'(?<![\w.-])' + re.escape(x) + r'(?![\w.-])', ' ', low)
@@ -57,7 +58,7 @@ def look(paths, also, pictures=True, person=None, more=()):
             if strict and re.search(r'(?<![^\W_])' + re.escape(x.lower()) + r'(?![^\W_])', low): found.append(f'{at}: the name "{x}"')
         for x in where:
             if x.lower() in low: found.append(f'{at}: a folder of this PC, {x}')
-        if strict: found.extend(f'{at}: a mail address, {m.decode()}' for m in set(MAIL.findall(s.encode('utf8', 'ignore'))))
+        if strict: found.extend(f'{at}: a mail address, {m.decode()}' for m in set(MAIL.findall(s.encode('utf8', 'ignore'))) if m.lower() not in fonts)
     files = [(f, f.relative_to(p).as_posix()) if p.is_dir() else (f, f.name) for p in map(Path, paths) for f in (sorted(p.rglob('*')) if p.is_dir() else [p]) if f.is_file()]
     for f, n in files:
         b = f.read_bytes(); seen += 1; other = n.startswith(OTHERS); own = not other

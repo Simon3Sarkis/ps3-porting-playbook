@@ -67,7 +67,7 @@ def main():
     except Exception as e: bad.append(f'work cannot be spread over processes: {type(e).__name__} {e}')
     if not (tools / 'spu/facts.py').exists() and 'import facts' in (tools / 'spu/translate.py').read_text(encoding='utf8'): bad.append('tools/spu/facts.py is missing')
 
-    loops = re.findall(r'^(?:LOOP|WHOLE|PIECE)\((\w+)', (tools / 'code/split/spu_natives.inc').read_text(encoding='utf8'), re.M); listed = [w[3 + (w[3] in ('function', 'piece'))] for f in sorted((tools / 'game').glob('natives*.txt')) for l in (l.split(';')[0] for l in f.read_text(encoding='utf8').splitlines()) if (w := l.split()) and w[3] not in ('entry', 'closely')]; listed = list(dict.fromkeys(listed))      # the list for the program of [extra] too, each name once; those two are for the translator alone
+    loops = re.findall(r'^(?:LOOP|WHOLE|PIECE)\((\w+)', (tools / 'code/split/spu_natives.inc').read_text(encoding='utf8'), re.M); listed = [w[3 + (w[3] in ('function', 'piece'))] for f in sorted((tools / 'game').glob('natives*.txt')) for l in (l.split(';')[0] for l in f.read_text(encoding='utf8').splitlines()) if (w := l.split()) and w[3] != 'entry' and 'closely' not in w[2:4]]; listed = list(dict.fromkeys(listed))      # the list for the program of [extra] too, each name once; those two are for the translator alone
     if loops != listed: bad.append(f'the native loops of the SPU programs do not fit: spu_natives.inc has {loops}, tools/game/natives*.txt {listed}')
     for p in (q for q in R.rglob('*') if q.suffix.lower() in ('.exe', '.dll', '.pyd')):
         for d in dlls(p):
@@ -96,8 +96,10 @@ def main():
     guide = f'{TITLE} - Guide.pdf'; there = {p.name for p in R.iterdir()}; want = {PROGRAM, SETTINGS, guide, 'README.txt', 'recomplauncher.json', 'bin'}
     if not public and guide not in there: print('WARNING: there is no guide yet. Allowed for a test of the person the port is for only'); want.discard(guide)
     if there != want: bad.append(f'a player shall see the game, its settings and the guide: {sorted(there - want)} is too much, {sorted(want - there)} is missing')
-    for f in ('libshaderc_shared.dll', 'gamecontrollerdb.txt', 'VERSION', 'licenses/GPL-3.0.txt', 'licenses/GPL-3.0-additional-permission.txt'):
+    for f in ('libshaderc_shared.dll', 'gamecontrollerdb.txt', 'VERSION', 'licenses/GPL-3.0.txt', 'licenses/GPL-3.0-additional-permission.txt', 'licenses/puff.txt'):
         if not (R / 'bin' / f).exists(): bad.append(f'bin/{f} is missing')
+    first = R / 'bin/licenses/READ-ME-FIRST.txt'
+    if not first.exists() or 'Mark Adler' not in first.read_text('utf8', 'replace'): bad.append('bin/licenses/READ-ME-FIRST.txt (LICENCES.txt of the game) does not name puff by Mark Adler, of which two functions are in the programs: take the lines from the kit')
     for b in bad: print('NOT RIGHT:', b)
     print(f'{len(scripts)} scripts, {sum(1 for _ in R.rglob("*"))} files and folders looked at, {len(bad)} not right'); return 1 if bad else 0
 if __name__ == '__main__': sys.exit(main())

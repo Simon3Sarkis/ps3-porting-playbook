@@ -8,9 +8,12 @@ def kill(p):
     try: os.killpg(p.pid, signal.SIGKILL)
     except (ProcessLookupError, PermissionError): pass
     p.wait()
-def run(command, folder, stop=lambda: False, env=None, every=.1, most=1 << 20):
+def run(command, folder, stop=lambda: False, env=None, every=.1, most=1 << 20, give=None):      # give: what it reads as if it was typed
     with tempfile.TemporaryFile() as out:                              # a file, no pipe: a grandchild that lives on cannot hold us
-        p = subprocess.Popen([str(x) for x in command], cwd=folder, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, preexec_fn=_born, start_new_session=True); wait = .005
+        p = subprocess.Popen([str(x) for x in command], cwd=folder, env=env, stdin=subprocess.DEVNULL if give is None else subprocess.PIPE, stdout=out, stderr=subprocess.STDOUT, preexec_fn=_born, start_new_session=True); wait = .005
+        if give is not None:
+            try: p.stdin.write(give); p.stdin.close()
+            except OSError: pass
         try:
             while True:
                 try: p.wait(wait); break

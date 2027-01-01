@@ -26,6 +26,7 @@ code = generated/ppu
 spu = exe/game/spu
 ; hooks = hooks.txt
 ; patches = patches.txt
+; frame = EBOOT.frame                            ; python tools/program_frame.py exe/game/EBOOT.elf EBOOT.frame: an unlocked program of another tool is known too
 
 [system]
 version = 01.00                                  ; the console's system software from which the libraries come

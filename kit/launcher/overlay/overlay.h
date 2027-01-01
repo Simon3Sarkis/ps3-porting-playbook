@@ -10,6 +10,7 @@ struct View { const u32* pixels = nullptr; u32 width = 0, height = 0; s32 x = 0,
 struct Host { std::function<double()> refresh; std::function<std::string()> letters; };      // refresh: of the display, Hz. letters: a TrueType file with the game's own lettering, for the counter, or empty. Both may be left out; called on the overlay's thread
 void start(Host); void stop();
 void performance(int); int performance();                             // 0 off, 1 basic, 2 advanced, 3 counter: one line without a box, as the game writes its own signs
+void sign(const std::string&);                                        // a small word in the upper left corner until it is changed; empty: gone. After start()
 void picture_shown();                                                 // the graphics thread, once for every picture of the game that is shown (for the frame rate)
 bool message(HWND, UINT, WPARAM, LPARAM, LRESULT&);                   // the window's thread, before anybody else sees the message; true: it is dealt with
 bool cover(u32 width, u32 height, View&);                             // the graphics thread, before every picture; false: nothing lies over it

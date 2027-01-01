@@ -63,6 +63,7 @@ void hand_over(const std::string& path, const void* data, u32 size) {
     if (gpu::window_asked()) finish(0, "the window was closed while the game changed to another program");
     if (FILE* w = _wfopen(wide(std::string(file) + ".window").c_str(), L"wb")) { const std::string at = gpu::window_where(); fwrite(at.data(), 1, at.size(), w); fprintf(w, ";%llu", (unsigned long long)gpu::window()); fclose(w); }      // the next program's window comes to the same place
     if (char last[8]; GetEnvironmentVariableA("TMX_LAST_USED", last, sizeof last)) if (FILE* w = _wfopen(wide(std::string(file) + ".last").c_str(), L"wb")) { fputs(last, w); fclose(w); }      // keys or pad (input.cpp): the next program shows the right signs from its first card on, before anything is pressed
+    if (const char* x = getenv("TMX_EXTRAS_NOW")) if (FILE* w = _wfopen(wide(std::string(file) + ".extras").c_str(), L"wb")) { fputs(x, w); fclose(w); }      // tricks.cpp: all programs of one start have the same answer
     curtain_wish();
     log("the game goes on with its program %s, %u bytes are handed over", all[n].name.c_str(), size); finish(HANDED_OVER, "the game goes on with another program");
 }
@@ -86,6 +87,7 @@ int supervise(const std::string& folder) {
         if (!CreateProcessW(exe, line.data(), nullptr, nullptr, TRUE, CREATE_SUSPENDED, nullptr, nullptr, &s, &p)) { if (round > 1) return 1; SetEnvironmentVariableW(L"TMX_HANDOVER", nullptr); return -1; }      // then this process plays itself, until the first change
         if (job) AssignProcessToJobObject(job, p.hProcess); AllowSetForegroundWindow(p.dwProcessId); ResumeThread(p.hThread); CloseHandle(p.hThread); DWORD code = 1; wait_for(p.hProcess, file); GetExitCodeProcess(p.hProcess, &code); CloseHandle(p.hProcess); u32 next = 0; std::vector<u8> block;
         if (code != HANDED_OVER || !read(file, next, block)) { draw_back(); DeleteFileW(wide(file).c_str()); return code == HANDED_OVER ? 1 : (int)(code & 0x7FFFFFFF); } SetEnvironmentVariableW(L"TMX_PROGRAM", wide(game_file().programs[next].name).c_str()); { char last[8]{}; const std::wstring f = wide(file + ".last"); if (FILE* w = _wfopen(f.c_str(), L"rb")) { last[fread(last, 1, sizeof last - 1, w)] = 0; fclose(w); DeleteFileW(f.c_str()); } SetEnvironmentVariableA("TMX_LAST_USED", *last ? last : nullptr); }
+        { char x[8]{}; const std::wstring f = wide(file + ".extras"); if (FILE* w = _wfopen(f.c_str(), L"rb")) { x[fread(x, 1, sizeof x - 1, w)] = 0; fclose(w); DeleteFileW(f.c_str()); } SetEnvironmentVariableA("TMX_EXTRAS_NOW", *x ? x : nullptr); }
         if (FILE* w = _wfopen(wide(file + ".window").c_str(), L"rb")) { char at[120]; at[fread(at, 1, sizeof at - 1, w)] = 0; fclose(w); if (char* x = strchr(at, ';')) *x = 0; if (*at) SetEnvironmentVariableA("TMX_WINDOW_AT", at); } DeleteFileW(wide(file + ".window").c_str());
     }
 }

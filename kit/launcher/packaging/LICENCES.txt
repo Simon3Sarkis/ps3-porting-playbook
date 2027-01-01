@@ -19,6 +19,8 @@ from our other PC ports (rexglue SDK) and were changed for these ports:
 Inside the programs:
   Dear ImGui 1.92.5 ...................... MIT, Copyright (c) 2014-2025 Omar Cornut     imgui.txt
   SDL 3.5.0 (controllers) ................ zlib, Copyright (c) 1997-2026 Sam Lantinga   SDL3.txt
+  puff 2.3 (two functions, altered: how
+  packed data is unpacked) .............. zlib, Copyright (c) 2002-2013 Mark Adler      puff.txt
   Anton (font of the titles) ............. SIL Open Font License 1.1                    Anton-font-OFL-1.1.txt
   Inter (font of the texts) .............. SIL Open Font License 1.1, Copyright (c) 2016
                                            The Inter Project Authors                    (same licence text)

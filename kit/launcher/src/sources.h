@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 #include "game_file.h"
@@ -12,15 +13,21 @@ namespace fs = std::filesystem;
 constexpr bool kFetches = true;                                       // the setup offers to download what is missing (fetch.h)
 bool without_update();                                                // the game has no update (game.txt), and nothing is said about one. A game that has one needs it
 struct Package { fs::path at; std::string title, label, version, needs, sum; uint64_t bytes = 0, should = 0; };      // what the open header of an update package says (.pkg). version: the one it brings, "01.04"; needs: the one that has to be there first, empty = none; sum: its own SHA-1, over everything but the last 32 bytes; should: how long it is when it is whole
-struct Found { bool ok = false, warning = false, bare = false, packed = false; std::string message; fs::path at; bool image = false; uint64_t bytes = 0; std::vector<Package> packages; std::string id, help, version; };      // at: the folder that holds PS3_GAME (disc), PARAM.SFO (update), or the file. packages: the update is not installed yet, these are its steps in their order. id: whose it is, as far as that can be read. help: what the player can do, where message only says what is wrong. bare, packed: RPCS3 without system software, and still in its archive (one_folder.h)
-Found check_disc(const fs::path&);                                    // a folder with PS3_GAME (or PS3_GAME itself, or its USRDIR), or a decrypted disc image
+struct Found { bool ok = false, warning = false, bare = false, packed = false; std::string message; fs::path at; bool image = false; uint64_t bytes = 0; std::vector<Package> packages; std::string id, help, version; std::set<std::string> open; bool partial = false, spare = false, changed = false; };      // open: which of GameFile::plain() lie unlocked in it, as the port needs them (their `file`): nobody has to decrypt those. partial: a folder with some unlocked files, not all. spare: this line needs nothing. changed: an unlocked program that is not the one of the game. at: the folder that holds PS3_GAME (disc), PARAM.SFO (update), or the file. packages: the update is not installed yet, these are its steps in their order. id: whose it is, as far as that can be read. help: what the player can do, where message only says what is wrong. bare, packed: RPCS3 without system software, and still in its archive (one_folder.h)
+// A file of GameFile::plain() as it lies somewhere. YES: unlocked, and `bytes` is now the very file that the port was made from; OTHER: a library of a system software that nobody has tested; LOCKED: it has to be decrypted; CHANGED: unlocked, but another program (patched, or of another version); GONE: cannot be read
+enum class Ready { YES, OTHER, LOCKED, CHANGED, GONE }; Ready ready_file(const GameFile::Plain&, std::string& bytes); Ready ready_at(const GameFile::Plain&, const fs::path&);      // the second one remembers what it has read, by size and time
+std::string lies_at(const GameFile::Plain&, const fs::path& root);      // where the program lies there: some copies have a file of somebody else in its place, and the game's own beside it (or_from in game.txt)
+std::string changed_words(const GameFile::Plain&);                    // what is said then
+Found check_disc(const fs::path&, bool programs = true);      // programs false: does not read the program itself, for every start of the game.                              // a folder with PS3_GAME (or PS3_GAME itself, or its USRDIR), or a decrypted disc image
 Found check_update(const fs::path&);                                  // the installed update: the folder with the game's title id, or one above it, or RPCS3's folder; or a folder with its packages
 bool read_package(const fs::path&, Package&);                         // false: this is no PlayStation 3 package. Reads only the header and the end
 struct Steps { std::vector<Package> use; std::vector<std::string> missing; std::string cut; }; Steps steps_of(const std::vector<Package>&);      // of these packages the ones that lead from the disc's version to the last one; which versions are missing; what is wrong with one that is not whole
 std::vector<Package> packages_in(const fs::path&, int depth = 3, std::vector<fs::path>* broken = nullptr);     // all packages in a folder and a little below it, of any game
 std::string short_version(const std::string&);                        // "01.23" -> "1.23"
-struct Decrypted { fs::path rpcs3, firmware; std::vector<fs::path> files; std::string system; };      // rpcs3: it decrypts; else all files are there already, in the order of GameFile::plain(). system: the version of its system software, "4.93"; empty = not known
-Found check_decryption(const fs::path&, Decrypted* out = nullptr);    // rpcs3.exe (or its folder), or a folder with files that are decrypted already
+struct Decrypted { fs::path rpcs3, firmware; std::map<std::string, fs::path> opened; std::string system; };      // opened: files that are unlocked already and lie neither in the disc nor in the update, by the `file` of GameFile::plain(). rpcs3: it decrypts the others. system: the version of its system software, "4.93"; empty = not known
+Found check_decryption(const fs::path&, Decrypted* out = nullptr);    // rpcs3.exe (or its folder), or a folder with files that are decrypted already; with some of them: not ok, partial, and out has those
+Found check_system_files(const fs::path&, Decrypted* out = nullptr);  // a folder (or one file in it) with what the game needs of the system software, unlocked already
+bool system_file_name(const std::wstring& name);                      // a file of this name may be such a one
 std::string tested_systems(const char* between = " and ");            // "4.92 and 4.93"
 bool tested_system(const std::string& version);                       // the port was made and tested with it
 enum class Library { AS_TESTED, SAME, OTHER, NONE };                  // SAME: only the number of the version in it is another one; bytes is then as it was tested. OTHER: a library, but of another make: it may work. NONE: this is no decrypted library

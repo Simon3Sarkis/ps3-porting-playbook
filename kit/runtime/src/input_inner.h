@@ -34,7 +34,7 @@ extern KeyState keys;
 
 struct Config {                                                       // the options in the form they are used in
     int pictures = -1, keyboard_port = 0; bool keyboard_shares = true, background = false;
-    int rumble = 100, trigger_motors = 0, adaptive = 0, haptics = 0, haptics_strength = 100, light = -1, dead_zone = 0, trigger_zone = 12; bool direct_sticks = false, nintendo_labels = false, swap_sticks = false, menu_fixed = true, motion = true, pressure = true; int ps3_driver = 2, poll = 4;
+    int rumble = 100, trigger_motors = 0, adaptive = 0, haptics = 0, haptics_strength = 100, light = -1, dead_zone = 0, stick_edge = 0, trigger_zone = 12; bool direct_sticks = false, nintendo_labels = false, swap_sticks = false, menu_fixed = true, motion = true, pressure = true; int ps3_driver = 2, poll = 4;
     int mouse_car = 1, mouse_menu = 1, steer_ramp = 100; float mouse_speed = 100, mouse_zoom = 100; bool invert_y = false;
     std::vector<int> key[TARGETS], pad[TARGETS];
 };

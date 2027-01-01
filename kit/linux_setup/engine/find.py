@@ -2,17 +2,20 @@
 Four lines: game, rpcs3, system, update. What is not in the folder but on this device (the player's RPCS3 with its system software and update, an installed version of ours) is found too, and the line says where."""
 import json, os, re, shutil, time
 from pathlib import Path
-import ps3, rpcs3
+import build, desk, opened, ps3, rpcs3, whose
 from words import _, size
 OK, WARN, NONE, BAD = 'ok', 'warn', 'none', 'bad'                       # none: not there
 class Line:
     def __init__(self, state=NONE, text='', at=None, more='', **k): self.state, self.text, self.at, self.more = state, text, at, more; self.__dict__.update(k)
     def __bool__(self): return self.state in (OK, WARN)
+def head(p, n=32):
+    with open(p, 'rb') as f: return f.read(n)
 SKIP = {'proc', 'sys', 'dev', 'lost+found', '.git', 'node_modules', 'dev_flash', 'dev_flash2', 'dev_flash3', 'dev_hdd1', 'compatdata', 'shadercache', '__pycache__'}
 class Finder:
     def __init__(self, game, folder, home=None, tell=lambda where, n: None, stop=lambda: False, seconds=25, deep=6, only_here=False, not_in=()):
         self.g, self.top, self.home, self.tell, self.stop, self.seconds, self.deep, self.only_here = game, Path(folder), Path(home or os.environ.get('HOME', '/')), tell, stop, seconds, deep, only_here
-        self.discs, self.packs, self.pups, self.programs, self.updates, self.installed, self.notes, self.others = [], [], [], [], [], [], [], []; self.x_program, self.x_other, self.x_packs, self.x_rights, self.x_cut = None, False, {}, {}, {}; self.count = 0; self.seen = set(); self.enough = False; self.not_in = {Path(p).resolve() for p in not_in}
+        self.discs, self.packs, self.pups, self.programs, self.updates, self.installed, self.notes, self.others = [], [], [], [], [], [], [], []; self.x_program, self.x_other, self.x_packs, self.x_rights, self.x_cut = None, False, {}, {}, {}; self.count = 0; self.seen = set(); self.enough = False; self.open, self.open_other, self.open_names = {}, {}, opened.names(game); self.not_in = {Path(p).resolve() for p in not_in}
+    changed_update = None                                              # open_other: libraries of a make that was not tested, taken only when nothing better is there
     # ---- walking
     def walk(self):
         t0 = time.time(); now = [(self.top, 0)]
@@ -48,6 +51,7 @@ class Finder:
         n = p.name.lower()
         try:
             if self.of_the_extra(p, n): return
+            if n in self.open_names and self.loose(p, n): return
             if n.endswith('.iso'): self.discs.append(self.disc(p, deep))
             elif n.endswith(('.iso.0', '.iso.001', '.66600')): self.sounds(p) and self.discs.append(Line(BAD, _('"{n}" is cut into pieces. They have to be joined into one .iso first.', n=p.name), p, rank=50))
             elif n.endswith('.pkg'):
@@ -62,6 +66,16 @@ class Finder:
             elif n.startswith('rpcs3') and n.endswith(('win64.7z', 'msvc.7z', '.exe')): self.programs.append(Line(BAD, _('"{n}" is the RPCS3 for Windows. The one for Linux is needed (.AppImage).', n=p.name), p))
             elif n.endswith(('.zip', '.rar', '.7z')) and self.sounds(p): self.discs.append(Line(BAD, _('"{n}" is an archive. Unpack it first.', n=p.name), p, rank=40))
         except OSError as e: self.sounds(p) and self.discs.append(Line(BAD, _('"{n}" cannot be read: {e}', n=p.name, e=e.strerror or e), p, rank=30))
+    # a program or a library that is unlocked already, lying there by itself. only: nothing but the tested one
+    def loose(self, p, n, only=False):
+        r = False
+        for x in self.open_names[n]:
+            if x[4] in self.open or x[0][0] == 'system' and p.parent.name == 'external' and p.parents[1].name == 'sys': continue      # an installed system software has a line of its own
+            s = opened.at(self.g, x, p)
+            if s == opened.YES: self.open[x[4]] = p; r = True
+            elif s == opened.OTHER and not only: self.open_other.setdefault(x[4], p); r = True
+        return r
+    def changed(self, x): n = x[0][1].rpartition('/')[2]; return _('{f} here is unlocked already, but it was changed (patched), or it belongs to another version.', f=n), _('The port is made from the update as its maker gave it out.') if x[0][0] == 'update' else _('The port is made from the disc as it is. Choose a copy of it that nobody has changed.')
     # What the player may bring besides (game.py: EXTRA): another version of the game's program, packages of the console's shop and their licence files
     def of_the_extra(self, p, n):
         X = getattr(self.g, 'EXTRA', None)
@@ -99,15 +113,17 @@ class Finder:
                 if image and d.size < d.end: raise ps3.NotRight('cut')
                 absent = d.name_rightly(getattr(g, 'DISC_NAMES', ()))
                 for n, size_ in g.SAMPLE:
-                    q = d.find(n)
+                    q = opened.place(g, d, n)
                     if not q: return Line(BAD, _('The copy is damaged or not complete: {f} is missing.', f=n), p, rank=90)
-                    if d.bytes(q) != size_: return Line(BAD, _('The copy is damaged or not complete: {f} has another size than on the disc.', f=n), p, rank=90)
-                if d.read(d.find(g.SAMPLE[0][0]), 4) != b'SCE\0': raise ps3.NotRight('encrypted')
+                    if d.bytes(q) != size_ and not opened.is_open(d.read(q, 32)) and not opened.open_data(g, d, n, q): return Line(BAD, _('The copy is damaged or not complete: {f} has another size than on the disc.', f=n), p, rank=90)      # one that is unlocked already has another length
+                if opened.head_of(d.read(opened.place(g, d, g.SAMPLE[0][0]), 32)) == opened.NONE: raise ps3.NotRight('encrypted')
                 if gone := ps3.lacking(d, g): return Line(BAD, _('The copy is damaged or not complete: {f} has another size than on the disc.', f=gone[0]) if gone[1] else _('The copy is damaged or not complete: {f} is missing.', f=gone[0]), p, rank=90)
-                absent += [n for size_, n, *_s in getattr(g, 'DISC_NAMES', ()) if n in d.files and d.bytes(n) != size_] if image else []; absent = [n for n in absent if '/USRDIR/' in n]
+                absent += [n for size_, n, *_s in getattr(g, 'DISC_NAMES', ()) if n in d.files and d.bytes(n) != size_ and not opened.is_open(d.read(n, 32)) and not opened.open_data(g, d, n, n)] if image else []; absent = [n for n in absent if '/USRDIR/' in n and n not in getattr(g, 'INSTEAD', {})]
                 if image and absent: return Line(BAD, _('The copy is damaged or not complete: {f} is missing.', f=absent[0]), p, rank=90)
+                open_, x = opened.inside(g, 'disc', lambda n, most: d.read(q, most) if (q := opened.place(g, d, n)) and (most == 32 or d.bytes(q) <= most) else None)
+                if x: t, more = self.changed(x); return Line(BAD, t, p, more, rank=95)
                 bytes_ = sum(d.bytes(n) for n in d.files if not n.startswith('PS3_UPDATE/'))
-            return Line(OK, (g.EDITION if of == g.TITLE_ID else f'{g.TITLE} ({of})') + ': ' + (_('a disc image') if image else _('a folder')), p, rank=100 - deep / 100, bytes=bytes_, image=image)
+            return Line(OK, (g.EDITION if of == g.TITLE_ID else f'{g.TITLE} ({of})') + ': ' + (_('a disc image') if image else _('a folder')), p, rank=100 - deep / 100, bytes=bytes_, image=image, open=open_)
         except OSError as e: return Line(BAD, _('"{n}" cannot be read: {e}', n=p.name, e=e.strerror or e), p, rank=30)
         except ps3.NotRight as e:
             w = str(e)
@@ -126,15 +142,37 @@ class Finder:
         try: s = ps3.sfo((d / 'PARAM.SFO').read_bytes())
         except OSError: return
         if s.get('TITLE_ID') != g.TITLE_ID or not g.UPDATE: return
-        v = ps3.short(s.get('APP_VER', '')); whole = all((d / n).is_file() and (d / n).stat().st_size == z for n, z in g.UPDATE_SAMPLE) if v == g.UPDATE else False
+        v = ps3.short(s.get('APP_VER', '')); whole = all((d / n).is_file() and ((d / n).stat().st_size == z or opened.is_open(head(d / n))) for n, z in g.UPDATE_SAMPLE) if v == g.UPDATE else False
         if v != g.UPDATE: self.notes.append(_('Update {v} is installed in RPCS3, but {w} is needed.', v=v or '?', w=g.UPDATE)); return
         if not whole: self.notes.append(_('Update {v} in "{p}" is not complete.', v=v, p=d)); return
-        self.updates.append(Line(OK, _('Version {v}, installed.', v=v), d, folder=True, bytes=sum(f.stat().st_size for f in d.rglob('*') if f.is_file())))
-    # ---- the rest of this device: the player's RPCS3
+        open_, x = opened.inside(g, 'update', lambda n, most: head(d / n, most) if (d / n).is_file() else None)
+        if x: self.changed_update = self.changed(x); return
+        self.updates.append(Line(OK, _('Version {v}, installed.', v=v), d, folder=True, open=open_, bytes=sum(f.stat().st_size for f in d.rglob('*') if f.is_file())))
+    # ---- the rest of this device: what another of our games has unlocked or brought, and the player's RPCS3
+    def of_ours(self):                                                 # the library: found by its name in the list of files of an installation, taken only if it is the tested one. The game itself is never taken from there
+        want = {n: [x for x in X if x[0][0] == 'system'] for n, X in self.open_names.items()}; h = self.home; B = [h, h / 'Games', *(c for m in (desk.cards() if h == desk.HOME else ()) for c in (m, m / 'Games'))]; D = []
+        for b in B:
+            try: D += [d for d in sorted(b.iterdir()) if not d.name.startswith('.') and (d / 'start.sh').is_file() and (d / 'files.json').is_file()]
+            except OSError: pass
+        for d in [*D, *(desk.Desk(self.g).from_steam() if h == desk.HOME else ())]:
+            F = whose.read(d / whose.LIST).get('files')
+            for f in F if isinstance(F, dict) else ():
+                n = f.rpartition('/')[2].lower()
+                if f.startswith('data/exe/') and '..' not in f and want.get(n): self.loose(d / f, n, True)
+    def brought(self, P):                                              # RPCS3 and the system software that the setup of another game has downloaded
+        for b in (self.top, self.top.parent, self.home / 'Downloads', self.home / 'Desktop', self.home / 'Games'):
+            try: D = [b / 'Downloaded', *sorted(b.glob('*/Downloaded'))]
+            except OSError: continue
+            for d in D:
+                try: L = sorted(d.iterdir()) if d.is_dir() else []
+                except OSError: continue
+                for p in L:
+                    if 'rpcs3' in p.name.lower() and p.is_file() and rpcs3.is_appimage(p): P.append(p)
+                    elif p.suffix.lower() == '.pup' and 'pup' not in self.away and (l := self.system(p)).state == OK: self.away['pup'] = l
     def outside(self):
         self.away = {}
         if self.only_here: return
-        h = self.home; P = []
+        self.of_ours(); h = self.home; P = []; self.brought(P)
         for d in (h / 'Applications', h / 'AppImages', h / 'Downloads', h / 'Desktop', h / '.local/bin', h / 'Games', h / 'Emulation/tools/launchers', Path('/opt')):
             try: P += [p for p in sorted(d.iterdir()) if 'rpcs3' in p.name.lower() and p.is_file() and rpcs3.is_appimage(p)]
             except OSError: pass
@@ -155,16 +193,26 @@ class Finder:
     # ---- the four lines
     def look(self):
         top = self.top
-        if not top.is_dir(): return dict(game=Line(NONE, _('This folder is not there any more.')), rpcs3=Line(), system=Line(), update=Line(), note='')
+        if not top.is_dir(): return dict(game=Line(NONE, _('This folder is not there any more.')), rpcs3=Line(), system=Line(), update=Line(), note='', open={})
         self.walk(); self.outside(); g = self.g; r = {}; A = self.away; good = [l for l in self.discs if l]
         first = lambda *v: next(l for l in v if l is not None)      # not "or": a line that says what is wrong counts as no
         r['game'] = first(max(good, key=lambda l: l.rank, default=None), A.get('game'), max((l for l in self.discs if l.state == BAD), key=lambda l: l.rank, default=None), Line(NONE, _('{GAME} was not found here.') + (' ' + _('Other games are here: {l}.', l=', '.join(dict.fromkeys(self.others[:3]))) if self.others else ''), more=g.WHAT_TO_BRING()))
         def best(v, k): m = max((l for l in v if l), key=k, default=None); return m if m is not None else next((l for l in v if l.state == BAD), None)
-        r['system'] = first(best(self.pups, lambda l: (l.state == OK, l.version)), Line(NONE, _('The PS3 system software was not found.'), more=_('Free from Sony: on playstation.com, look for "PS3 system software update". Put the file PS3UPDAT.PUP into the folder as it is.')))
+        S = [x for x in opened.all_of(g) if x[0][0] == 'system']
+        r['system'] = first(best(self.pups, lambda l: (l.state == OK, l.version)), Line(NONE, _('The PS3 system software was not found.') if not S else _('One file of the PS3 system software is missing: {l}.', l=S[0][1]) if len(S) == 1 else _('Some files of the PS3 system software are missing: {l}.', l=', '.join(x[1] for x in S)), more=_('Free from Sony: on playstation.com, look for "PS3 system software update". Put the file PS3UPDAT.PUP into the folder as it is.')))
+        if 'pup' in A and r['system'].state != OK: r['system'] = A['pup']
         if 'system' in A and not (r['system'].state == OK and A['system'].state != OK): r['system'] = A['system']
-        p = best(self.programs, lambda l: l.build); q = A.get('rpcs3'); r['rpcs3'] = p if p else first(q, p, Line(NONE, _('RPCS3 was not found.'), more=_('It decrypts the game on this device, once: this port has no keys. Free from rpcs3.net, the version for Linux (.AppImage). Put the file into the folder as it is.')))
+        rest = {k: p for k, p in self.open_other.items() if k not in self.open}; other = bool(rest) and r['system'].state != OK and all(x[4] in self.open or x[4] in rest for x in S)
+        if other: self.open.update(rest)
+        if S and all(x[4] in self.open for x in S): r['system'] = Line(WARN if other else OK, _('{l}: unlocked already. Nothing else of it is needed.', l=', '.join(x[1] for x in S)) if not other else _('{l}: unlocked already, but not as tested: from another version than {t}, or changed. It may not work.', l=', '.join(x[1] for x in S), t=self.g.SYSTEMS_TEXT), self.open[S[0][4]].parent, pup=False, version='')
+        r['open'] = self.open; p = best(self.programs, lambda l: l.build); q = A.get('rpcs3'); r['rpcs3'] = p if p else first(q, p, Line(NONE, _('RPCS3 was not found.'), more=_('It decrypts the game on this device, once: this port has no keys. Free from rpcs3.net, the version for Linux (.AppImage). Put the file into the folder as it is.')))
         if p and q and q.build > p.build: r['rpcs3'] = q
-        r['update'] = self.the_update(A) if g.UPDATE else None; r['extra'] = self.the_extra() if getattr(g, 'EXTRA', None) else None; r['installed'] = self.installed; r['note'] = _('This is a very big place, and not every folder was looked at. Choose a folder nearer to the game.') if self.enough and not r['game'] else ''; r['folders'] = self.count; return r
+        r['update'] = self.the_update(A) if g.UPDATE else None
+        if hasattr(g, 'encrypted') and not (r['rpcs3'] and (r['system'] or not S)):      # nothing here can unlock a program: a copy that is unlocked already goes before a nearer one that is not. With an RPCS3: the nearest
+            E = g.encrypted(g.version_of(True if r['update'] else None)); shut = lambda l, where: any(x[0][0] == where and x[4] not in (getattr(l, 'open', None) or ()) and x[4] not in self.open for x in E)
+            if r['game'] in good: r['game'] = min(good, key=lambda l: (shut(l, 'disc'), -l.rank))
+            if r['update'] in self.updates: r['update'] = min(self.updates, key=lambda l: shut(l, 'update'))
+        r['extra'] = self.the_extra() if getattr(g, 'EXTRA', None) else None; r['installed'] = self.installed; r['note'] = _('This is a very big place, and not every folder was looked at. Choose a folder nearer to the game.') if self.enough and not r['game'] else ''; r['folders'] = self.count; return r
     def the_update(self, A):
         g = self.g
         if self.updates: return self.updates[0]
@@ -176,5 +224,6 @@ class Finder:
             else: use.append(k)
         if not gone: top = Path(os.path.commonpath([k.at.parent for k in use])); return Line(OK, _('Version {v}, in its {n} packages. RPCS3 unpacks them during the installation.', v=g.UPDATE, n=len(use)), top, folder=False, packages=use, bytes=sum(k.bytes for k in use))
         if 'update' in A: return A['update']
+        if self.changed_update: return Line(BAD, self.changed_update[0], None, self.changed_update[1])
         if use: return Line(BAD, _('The update is not complete: missing {l}. All {n} packages are needed.', l=', '.join(gone), n=len(g.PACKAGES)), use[0].at.parent, g.UPDATE_HELP())
-        return Line(NONE, _('Update {v} was not found.', v=g.UPDATE) + (' ' + self.notes[0] if self.notes else ''), more=g.UPDATE_HELP())
+        return Line(NONE, _('Update {v} was not found.', v=g.UPDATE) + ' ' + (self.notes[0] if self.notes else '' if build.needs_update(g) else _('The game works without it.')), more=g.UPDATE_HELP())

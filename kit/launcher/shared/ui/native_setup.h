@@ -53,6 +53,8 @@ struct DiscCheck {
   bool warn = false;
   // not there, and that is fine: the game is installed without it (Options::look). Said in a friendly line, no red sign.
   bool fine = false;
+  // this line needs nothing: what it would bring is there already, or the game does without. Said as "not needed".
+  bool spare = false;
   std::string more;  // what the player can do about it, in smaller words
 };
 
@@ -76,6 +78,7 @@ struct Choices {
   std::vector<std::filesystem::path> discs;  // one per slot; empty = not given
   std::vector<bool> without;                 // per slot: it goes on without this one (Options::settle says so)
   bool get_optional = true;                  // "Get what is missing" brings what is not needed too
+  int get_only = -1;                         // "Get it" in one line: only what this slot needs
   std::filesystem::path install_dir;
   bool desktop_shortcut = true;
   bool start_menu_shortcut = true;
@@ -104,6 +107,7 @@ struct GetItem {
   std::string name, from;    // "RPCS3", "github.com/RPCS3, the page of its makers"
   uint64_t bytes = 0;
   bool optional = false;
+  int slot = -1;             // the line that it is for: "Get it" stands there too
 };
 
 // The game's own look for the window in place of Windows' plain one: the parts as pictures, made by the program for every size. What is said, where it stands and what can be clicked stays the same.
@@ -261,7 +265,7 @@ struct TestSwitches {
   // The page driven from inside, for tests; commands with ; between them, each after the search has ended:
   // look PATH | begin PATH (doesn't wait for the end) | slot NUMBER PATH (as "Change..." does) | drop PATH |
   // say (the choices into the log) | press NAME (again, stop, install, cancel,
-  // other SLOT NUMBER, get, optional, link NUMBER (into the log), options, extra, controls) | snap NAME | wait MS | close. The clicks go through the window's
+  // other SLOT NUMBER, get, getone SLOT, yes, back (the question before a download), optional, link NUMBER (into the log), options, extra, controls) | snap NAME | wait MS | close. The clicks go through the window's
   // own mouse messages, to the middle of what was drawn last.
   std::string script;
   // Pictures for a guide: folders are shown under other names, "REAL=SHOWN|REAL=SHOWN", and "free=NUMBER" gigabytes ("freeC=NUMBER": on this drive). Only what is drawn changes.

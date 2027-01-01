@@ -1,0 +1,26 @@
+#version 450
+// The glow of a finished scene: a small picture of what shines (half the scene's size), blurred widely and laid over the scene one and a half times, as some games let the SPUs do it in main memory. The rule was found with pictures of our own (steps, stripes, noise) that a game's
+// SPUs worked on: tests/gpu/edges_test.cpp. The small picture at half its size; fourteen times the mean of four neighbours, by turns one more on the left and one more on the right, always cut to whole numbers (so a weak light at a border dies away, and an even one stays); the same across; added.
+// The SPUs take down and across by turns: 1.3 instead of 0.95 of 255 apart with noise, no difference in a real scene, and here it is two passes instead of 28. The cut size does not depend on the player's resolution, so the glow is as wide as on the console
+layout(local_size_x = 64) in;
+layout(push_constant) uniform Push { int W, H, step_; float S; };         // step 0: down, 1: across: the size of the cut picture; 2: that of the scene
+layout(binding = 0) uniform sampler2D a;                                  // 0: the light, 1: blurred down, 2: the scene
+layout(binding = 1) uniform sampler2D b;                                  // 2: the glow
+layout(binding = 2, rgba8) uniform writeonly image2D o;
+const int REACH = 21, ROUNDS = 14, N = 64 + 2 * REACH; shared uvec3 line[2][N];
+uvec3 light(ivec2 p) {                                                    // four pixels of the light, whatever its real size is
+    vec2 size = vec2(W, H) * 2.0; vec3 s = vec3(0); for (int k = 0; k < 4; k++) s += floor(texture(a, (vec2(p * 2 + ivec2(k & 1, k >> 1)) + 0.5) / size).rgb * 255.0 + 0.5); return uvec3(s) >> 2;
+}
+void main() {
+    if (step_ == 2) {
+        ivec2 p = ivec2(gl_GlobalInvocationID.xy); if (p.x >= W || p.y >= H) return; vec4 own = texelFetch(a, p, 0);
+        imageStore(o, p, vec4(min(floor(own.rgb * 255.0 + texture(b, (vec2(p) + 0.5) / vec2(W, H)).rgb * 382.5 + 0.01), 255.0) / 255.0, own.a)); return;
+    }
+    const bool down = step_ == 0; const int n = down ? H : W, across = int(gl_WorkGroupID.y), first = int(gl_WorkGroupID.x) * 64 - REACH, me = int(gl_LocalInvocationID.x);
+    for (int j = me; j < N; j += 64) { int q = clamp(first + j, 0, n - 1); line[0][j] = down ? light(ivec2(across, q)) : uvec3(texelFetch(a, ivec2(q, across), 0).rgb * 255.0 + 0.5); }
+    for (int r = 0; r < ROUNDS; r++) {
+        barrier(); int from = r & 1, left = from == 1 ? 2 : 1;            // by turns
+        for (int j = me; j < N; j += 64) { uvec3 s = uvec3(0); for (int k = 0; k < 4; k++) s += line[from][clamp(clamp(first + j + k - left, 0, n - 1) - first, 0, N - 1)]; line[from ^ 1][j] = s >> 2; }
+    }
+    barrier(); int q = first + REACH + me; if (q < n) imageStore(o, down ? ivec2(across, q) : ivec2(q, across), vec4(vec3(line[ROUNDS & 1][me + REACH]) / 255.0, 1));
+}

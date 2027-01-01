@@ -126,6 +126,7 @@ uint32_t pictures_changed() {
 }
 static double pointing_at = -10, clicks_at = -10; static std::atomic<bool> menus_point; static uint32_t left_clicks; void menus_point_everywhere(bool on) { menus_point = on; }      /* no lock: a game may say it while it is asked where its players are, and that is asked with the lock held, too */ void pointing(bool clicks) { Lock l; pointing_at = now(); if (clicks) clicks_at = pointing_at; } uint32_t clicks_seen() { Lock l; return left_clicks; } static uint32_t key_presses; uint32_t presses_seen() { Lock l; return key_presses; }
 bool uses_mouse() { if (paused_by_us) return false; uint32_t p; { Lock l; if (config.keyboard_port < 0 || shown_port[config.keyboard_port] != -1) return false; p = (uint32_t)config.keyboard_port; } Where w = where_of(p); return w != IN_MENU && (w != IN_CAR || config.mouse_car); }
+bool holds_pointer() { return !host.free_pointer && uses_mouse(); }
 
 // ---- the game's schemes. What an action presses; two entries = both together
 struct Presses { int8_t a, b; };
@@ -162,7 +163,7 @@ struct Player {
     bool turbo_was, back_was; int turbo_step; float steer; double looked_at; float mouse_x, mouse_y; float menu_x, menu_y; double menu_at; int menu_way, menu_wait; int dash; bool dash_was; int wheel_gap; int pad_in; bool pad_spent[PAD_CODES];      // pad_in: 1 play, 2 menu at the last look; pad_spent: held since the other one and with another job now, counts again when it was let go
 };
 static bool photo_was[PORTS], photo_asked; static struct { bool taps[CODES_KEYS]; int dx, dy, wheel, x, y; } spied;      // hands()
-static Player players[PORTS]; static double aim_taken; static int keys_menu = -1, keys_were = -1;                            // the keys at the last look: in a menu, and at which place
+static Player players[PORTS]; static std::atomic<int> notches[PORTS]; int wheel_notch(uint32_t port) { return port < PORTS ? notches[port].load() : 0; } static double aim_taken; static int keys_menu = -1, keys_were = -1;                            // the keys at the last look: in a menu, and at which place
 struct Source { const Slot* pad; bool keyboard; const bool* spent; Seat seat; };
 static uint8_t key_value(int code, bool wheel_open) { if (code >= CODES_KEYS || keys.spent[code] || (code == VK_LBUTTON && now() - clicks_at < 0.25)) return 0; bool wheel = code == WHEEL_UP || code == WHEEL_DOWN; return keys.down[code] || (keys.taps[code] && (!wheel || wheel_open)) ? 255 : 0; }
 static uint8_t pad_value(const Slot& s, int code) { int i = code - PAD_CODE; if (i < 0 || i >= PAD_CODES) return 0; return std::max(s.value[i], s.peak[i]); }
@@ -172,9 +173,9 @@ static uint8_t value(Target t, const Source& s, bool wheel_open, Where w) {
 }
 
 int stick_byte(float x) { float a = std::min(std::fabs(x), 1.f); if (a < 0.004f) return 128; float v = 127.5f * (1 + std::copysign(0.2890625f + a / 1.4065934f, x)); return std::clamp((int)std::lround(v), 0, 255); }   // the game: (|v / 127.5 - 1| - 0.289) * 1.4066
-static float bent(int16_t v, float zone) { float a = std::fabs(v / 32767.f); return a <= zone ? 0 : std::copysign(std::min((a - zone) / (1 - zone), 1.f), (float)v); }
+static float bent(int16_t v, float zone, float edge = 0) { float a = std::fabs(v / 32767.f); return a <= zone ? 0 : std::copysign(std::min((a - zone) / (1 - zone - edge), 1.f), (float)v); }      // edge: this much before the end of the way is a full push already
 static uint8_t pad_stick(int16_t v) {
-    if (config.direct_sticks) return (uint8_t)stick_byte(bent(v, std::max(config.dead_zone, 8) / 100.f)); if (config.dead_zone) v = (int16_t)(bent(v, config.dead_zone / 100.f) * 32767); return (uint8_t)((v + 32768) >> 8);
+    const float edge = config.stick_edge / 100.f; if (config.direct_sticks) return (uint8_t)stick_byte(bent(v, std::max(config.dead_zone, 8) / 100.f, edge)); if (config.dead_zone || config.stick_edge) v = (int16_t)(bent(v, config.dead_zone / 100.f, edge) * 32767); return (uint8_t)((v + 32768) >> 8);
 }
 static void rest(Pad& o) { memset(&o, 0, sizeof o); memset(o.stick, 128, 4); o.motion[0] = o.motion[2] = o.motion[3] = 512; o.motion[1] = 399; }   // a controller that lies still: only gravity
 static void clear_taps(Slot* s, bool keyboard) { if (s) memset(s->peak, 0, sizeof s->peak); if (keyboard) { memset(keys.taps, 0, sizeof keys.taps); keys.dx = keys.dy = 0; } }
@@ -223,6 +224,7 @@ void read(uint32_t port, Pad& o) {
         auto lean = [&](int minus, float v) { if (v == 0) return; int b = std::abs(stick_byte(v) * 2 - 255); uint8_t& c = way[v < 0 ? minus : minus + 1]; c = std::max(c, (uint8_t)std::min(b, 255)); };
         if (ax == 0) { lean(RX_MINUS, x); lean(RY_MINUS, y); } else if (ax == 2) lean(LX_MINUS, x);
     }
+    notches[port] = !open || !keyboard ? 0 : keys.taps[WHEEL_UP] ? WHEEL_UP : keys.taps[WHEEL_DOWN] ? WHEEL_DOWN : 0;
     if (open && keyboard && (keys.taps[WHEEL_UP] || keys.taps[WHEEL_DOWN])) { for (int c : { (int)WHEEL_UP, (int)WHEEL_DOWN }) if (keys.taps[c]) keys.taps[c]--; me.wheel_gap = 1; }
 
     // the dash: the game waits for a flick of the controller, which is a sudden fall of z below the middle. A real flick forward is noticed by the thread, everything else sends the same fall

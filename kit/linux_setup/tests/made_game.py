@@ -13,6 +13,7 @@ class G:
     def encrypted(v): return [(('extra', 'P.elf'), '', '', 'exe/vx/EBOOT.elf', sha(PLAIN['x']), 'data') if v == 'x' else (('update', 'USRDIR/EBOOT.BIN') if v == '1.02' else ('disc', 'PS3_GAME/USRDIR/EBOOT.BIN'), 'EBOOT.BIN', 'EBOOT.elf', f'exe/v{v}/EBOOT.elf', sha(PLAIN[v]), 'program'), (('disc', 'PS3_GAME/USRDIR/cfg.sdat'), 'cfg.sdat', 'cfg.sdat.unedat', 'exe/cfg', sha(PLAIN['cfg']), 'program'), (('system', 'sys/external/libsre.sprx'), 'libsre.sprx', 'libsre.prx', 'exe/fw/libsre.prx', sha(PLAIN['lib']), 'library')]
     @staticmethod
     def rounds(v): return [[['{py}', 'tools/scan/make.py', f'exe/v{v}/EBOOT.elf', G.CHANGES[v]]]]
+class G2(G): TITLE, TITLE_ID, PROGRAM, FOLDER, EDITION = 'Other One', 'EFGH12345', 'other-one', 'OtherOne', 'Other One'      # another game with the same setup
 FAKE = r'''#!/usr/bin/env python3
 import os, sys, struct
 from pathlib import Path

@@ -14,7 +14,7 @@ sys.path.append(str(Path(__file__).resolve().parent / 'spu')); from natives impo
 SECTIONS = {
  'game': ('1', False, {'title': ('1', 'text'), 'title_id': ('1', 'title_id'), 'program': ('1', 'name'), 'short_name': ('1', 'word'), 'version': ('1', 'word'), 'icon': ('1', 'path'), 'edition': ('1', 'text'), 'edition_short': ('1', 'text'), 'what_to_bring': ('1', 'text'),
           'same_disc': ('*', 'title_id'), 'other_edition': ('*', 'text'), 'sounds_like': ('0', 'small'), 'lost_by_leaving': ('0', 'text'), 'copy_size': ('0', 'text'), 'page': ('0', 'page'), 'careful_waits': ('0', 'yes'), 'profile': ('0', 'list')}),
- 'program': ('+', True, {'start': ('1', 'guest'), 'file': ('1', 'exe'), 'sha1': ('1', 'sha1'), 'bytes': ('1', 'number'), 'from': ('1', 'from'), 'code': ('1', 'code'), 'spu': ('1', 'exe'), 'hooks': ('0', 'list'), 'patches': ('0', 'list')}),
+ 'program': ('+', True, {'start': ('1', 'guest'), 'file': ('1', 'exe'), 'sha1': ('1', 'sha1'), 'bytes': ('1', 'number'), 'from': ('1', 'from'), 'or_from': ('0', 'sized'), 'started_by': ('0', 'starter'), 'code': ('1', 'code'), 'spu': ('1', 'exe'), 'hooks': ('0', 'list'), 'patches': ('0', 'list'), 'frame': ('0', 'list')}),
  'system': ('1', False, {'version': ('1', 'version')}),
  'library': ('*', True, {'file': ('1', 'prx'), 'sha1': ('1', 'sha1'), 'bytes': ('1', 'number'), 'from': ('1', 'from'), 'place': ('1', 'hex'), 'imports_from': ('1', 'number')}),
  'data': ('*', True, {'file': ('1', 'path'), 'sha1': ('1', 'sha1'), 'bytes': ('1', 'number'), 'from': ('1', 'from')}),
@@ -35,6 +35,7 @@ def split(v): a, _, b = v.partition(' '); return (a, b.lstrip(' ')) if b.strip('
 def words(v): return [x for x in v.split(' ') if x]
 def renamed(v): a, x, b = v.partition(' > '); return (a.rstrip(' '), b.lstrip(' ')) if x and path(a.rstrip(' ')) and path(b.lstrip(' ')) else None
 def sized(v): x = split(v); return bool(x) and number(x[0]) and path(x[1])
+def starter(v): x = split(v); return bool(x) and re.fullmatch(r'[0-9A-F]{1,8}', x[0]) is not None and path(x[1])
 def package(v): x = split(v); y = x and split(x[1]); return bool(y) and version(x[0]) and number(y[0]) and sha1(y[1])
 MAKER = 'http://b0.ww.np.dl.playstation.net/'                          # where Sony keeps the updates of its games, and the only place from which a setup may take one
 def maker(v): x = split(v); return bool(x) and re.fullmatch(r'[0-9a-f]{64}', x[0]) is not None and x[1].startswith(MAKER) and x[1].endswith('.pkg') and re.fullmatch(r'[A-Za-z0-9_./:\-]+', x[1]) is not None
@@ -49,7 +50,7 @@ FORMS = {   # form: (is it right?, what it has to look like, in words for the pe
  'title_id': (matches(r'[A-Z]{4}[0-9]{5}'), 'four capital letters and five digits'), 'version': (version, 'a version as the console writes it, like 01.23'), 'number': (number, 'a whole number above 0'), 'hex': (matches(r'[0-9A-F]{1,8}'), 'a hexadecimal number of capital letters and digits'),
  'sha1': (sha1, '40 hexadecimal digits in small letters'), 'path': (path, 'a path below the folder of the game with / between the folders'), 'guest': (lambda v: v[0] == '/' and path(v[1:]), 'a path of the console, like /dev_bdvd/...'),
  'list': (tight, 'a path below the folder of the game, without a blank'), 'exe': (lambda v: tight(v) and v.startswith('exe/'), 'a path below exe/, without a blank'), 'prx': (lambda v: tight(v) and v.startswith('exe/') and v.endswith('.prx') and v[-5] != '/', 'a path below exe/ that ends in .prx, without a blank'), 'code': (matches(r'generated/[a-z0-9_]+'), 'generated/ and one name of small letters, digits and _'),
- 'sized': (sized, 'a length in bytes and a path'), 'package': (package, 'a version, a length in bytes and a SHA-1'), 'maker': (maker, 'a SHA-256 and an address of Sony\'s update server that ends in .pkg'), 'from': (from_, 'disc, update or system, and a path in it'), 'renamed': (lambda v: renamed(v) is not None, 'OLD > NEW'), 'variable': (variable, 'a variable TMX_... and its value, one word'),
+ 'sized': (sized, 'a length in bytes and a path'), 'starter': (starter, 'a hexadecimal address of capital letters and digits and a path'), 'package': (package, 'a version, a length in bytes and a SHA-1'), 'maker': (maker, 'a SHA-256 and an address of Sony\'s update server that ends in .pkg'), 'from': (from_, 'disc, update or system, and a path in it'), 'renamed': (lambda v: renamed(v) is not None, 'OLD > NEW'), 'variable': (variable, 'a variable TMX_... and its value, one word'),
 }
 def last(p): return p.split('/')[-1]
 def folder(p): return p.rpartition('/')[0]
@@ -69,7 +70,7 @@ def value_of(form, v):
     if form in ('words', 'small'): return words(v)
     if form == 'sized': n, p = split(v); return int(n), p
     if form == 'package': a, x = split(v); n, h = split(x); return a, int(n), h
-    if form in ('from', 'variable', 'maker', 'content'): return split(v)
+    if form in ('from', 'variable', 'maker', 'content', 'starter'): return split(v)
     if form == 'renamed': return renamed(v)
     return v
 class Game:
@@ -227,12 +228,16 @@ def disc_names(p):                                                     # [disc] 
     for n, l in enumerate(v, 1):
         if not sized(l): sys.exit(f'{p}, line {n}: a length in bytes and a path is needed')
     return v
+def frame_lines(p):                                                    # [program] frame: the tables of the program's file (tools/program_frame.py), a line for each. Explanations stay out
+    v = [l for l in p.read_text('utf8').replace('\r\n', '\n').split('\n') if l and l[0] != ';']
+    if not v or not re.fullmatch(r'elf [0-9a-f]{128}', v[0]) or not all(re.fullmatch(r'piece [0-9a-f]{112}|section [0-9a-f]{128}', l) for l in v[1:]): sys.exit(f'{p} is not what tools/program_frame.py writes')
+    return v
 def make(folder='.', to=None):
     """Writes all that. Returns the game."""
     folder = Path(folder); to = Path(to) if to else folder / 'build/made'; g = of(folder); kit = Path(__file__).resolve().parents[1]
     for x, k, n in g.named():
         if not (folder / n).is_file(): sys.exit(f'game.txt, line {x.lines[k]}: {k} names {n}, but it is not there')
-    write(to / 'game_text.cpp', '// Made from game.txt by tools/game_file.py: do not change it here\nnamespace tmx { extern const char* const kGameText; const char* const kGameText =\n' + '\n'.join('    ' + c_text(l) for l in re.sub(r'(?m)(?:^|[ \t]);.*$', '', g.text.removeprefix('\ufeff').replace('\r\n', '\n')).splitlines(keepends=True)) + ';\nextern const char* const kGameLists[]; const char* const kGameLists[] = { ' + ', '.join(map(c_text, lists_text(g, folder))) + ' };\nextern const char* const kDiscNames; const char* const kDiscNames =' + (''.join('\n    ' + c_text(l + '\n') for l in disc_names(folder / g.disc.names)) if g.disc.names else ' ""') + '; }\n')
+    write(to / 'game_text.cpp', '// Made from game.txt by tools/game_file.py: do not change it here\nnamespace tmx { extern const char* const kGameText; const char* const kGameText =\n' + '\n'.join('    ' + c_text(l) for l in re.sub(r'(?m)(?:^|[ \t]);.*$', '', g.text.removeprefix('\ufeff').replace('\r\n', '\n')).splitlines(keepends=True)) + ';\nextern const char* const kGameLists[]; const char* const kGameLists[] = { ' + ', '.join(map(c_text, lists_text(g, folder))) + ' };\nextern const char* const kDiscNames; const char* const kDiscNames =' + (''.join('\n    ' + c_text(l + '\n') for l in disc_names(folder / g.disc.names)) if g.disc.names else ' ""') + ';\nextern const char* const kProgramFrames[]; const char* const kProgramFrames[] = {' + ','.join(''.join('\n    ' + c_text(l + '\n') for l in frame_lines(folder / x.frame)) if x.frame else ' ""' for x in g.programs) + ' }; }\n')
     write(to / 'parts.inc', parts_inc(g)); write(to / 'spu_natives.inc', natives_inc(g, folder)); write(to / 'pictures.inc', pictures_inc(g)); write(to / 'launcher_names.h', names_h(g)); write(to / 'prepare.txt', recipe(g, (kit / 'launcher/code/prepare.txt').read_text('utf8')))
     if g.extra: write(to / 'prepare_extra.txt', recipe(of(folder).with_extra(), (kit / 'launcher/code/prepare.txt').read_text('utf8')))      # the recipe for the version of a program that the player may bring
     return g

@@ -16,6 +16,9 @@ struct Option {
 };
 std::vector<Option>& options();                                       // the table; the display's own values are filled in by options_for_display
 void options_for_display(bool any = false);                             // lists of monitors and window sizes of this PC; any: every size instead, for files that are passed on
+inline const char* first_rate = nullptr;                              // a game's own options.cpp may set these. first_rate: the picture rate that the first start chooses, for a game whose speed is not proven at every rate yet; nullptr: what suits the PC
+inline bool menus_have_settings = true;                              // false: the game's own menus have no page with our settings yet, and the setup does not send anybody there
+inline std::string (*older)(const std::string& text) = nullptr;           // set by the port: settings.ini as an older version of it left it, put right; empty: nothing to do. Asked by pc::start(), which writes the file again before it reads it (in the runtime: game.settings_before)
 extern bool show_unready;                                             // for our own tests only (--all-options): shows what the game cannot do yet
 struct Ini {                                                          // keeps every line, comment and unknown entry of the player's file
     std::vector<std::string> lines; bool joined = false; /* parse: a part stood there twice */ void parse(const std::string& text); std::string text() const; const std::string* find(std::string_view part, std::string_view name, std::string& out) const; void set(std::string_view part, std::string_view name, const std::string& value);

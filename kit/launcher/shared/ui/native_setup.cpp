@@ -521,7 +521,7 @@ Theme MakeTheme(bool dark, const uint32_t* own = nullptr) {  // own: the game's 
   return t;
 }
 
-enum class Page { kChoose, kInstalling, kDone, kFailed };
+enum class Page { kChoose, kAsk, kInstalling, kDone, kFailed };
 
 enum Hot : int {
   kNone = 0,
@@ -541,6 +541,7 @@ enum Hot : int {
   kGet = 430,
   kGetOptional = 431,
   kOptions = 432,
+  kGetOne = 440,   // + slot
   kLink = 450,     // + number
   kOther = 500,    // + slot * 20 + number
 };
@@ -635,6 +636,19 @@ class SetupWindow : public StepContext {
     return !fs::equivalent(options_.installed_at, choices_.install_dir, ec);
   }
   void StartGet();
+  void Ask(int slot);                  // what would be downloaded, from whom and how large: one yes, then it goes on by itself. slot -1: all, and then the installation
+  std::vector<GetItem> Asked() const;  // those
+  std::string AskText() const;
+  float DrawAsk(ID2D1RenderTarget* rt, bool measure, float y);
+  std::string State(size_t slot) const;  // "found", "missing", "not needed": what every line says behind its name
+  const GetItem* Item(size_t slot) const {  // what the setup can bring for this line
+    for (const auto& i : get_items_) {
+      if (i.slot == int(slot)) {
+        return &i;
+      }
+    }
+    return nullptr;
+  }
   bool Pick(const char* title, bool folder, const std::string& filter_name, const std::string& filter,
             const fs::path& start, fs::path* out);
   void PickLook(bool folder, int slot);
@@ -650,7 +664,7 @@ class SetupWindow : public StepContext {
   void PickFolder();
   void CheckSlot(size_t slot);
   void UpdateSpace();
-  bool CanInstall() const;
+  bool CanInstall(bool after_getting = true) const;  // after_getting: what is missing may be something that the setup brings first
   void StartInstall();
   void InstallThread();
   bool ConfirmStop();
@@ -733,6 +747,8 @@ class SetupWindow : public StepContext {
   std::vector<GetItem> get_items_;
   std::string get_error_;
   bool getting_ = false;               // the steps that run are those of "Get what is missing"
+  int ask_slot_ = -1;
+  bool then_install_ = false;          // the player has said yes to both: the installation begins when everything is there
   bool unfolded_ = false;              // the card with where it goes, shortcuts and the rest
   bool dir_by_hand_ = false;
   std::string dir_error_;
@@ -1031,7 +1047,9 @@ float SetupWindow::Draw(ID2D1RenderTarget* rt, bool measure) {
   }
   y += skin_ ? skin_->above : 18.0f;
 
-  if (page_ == Page::kChoose) {
+  if (page_ == Page::kAsk) {
+    y = DrawAsk(rt, measure, y);
+  } else if (page_ == Page::kChoose) {
     if (options_.look) {
       y = DrawFound(rt, measure, y);
       y = DrawGet(rt, measure, y);
@@ -1229,8 +1247,8 @@ float SetupWindow::Draw(ID2D1RenderTarget* rt, bool measure) {
 
   // Footer: the secondary button, then the primary (accent) one on the right.
   y += skin_ ? skin_->below : 12.0f;
-  const float footer_h = page_ == Page::kChoose ? 40.0f : kButtonH;  // the one button of this page
-  const D2D1_RECT_F primary = D2D1::RectF(kWidth - kMargin - kButtonW - (page_ == Page::kChoose ? 76.0f : 16.0f), y,
+  const float footer_h = page_ == Page::kChoose || page_ == Page::kAsk ? 40.0f : kButtonH;  // the one button of this page
+  const D2D1_RECT_F primary = D2D1::RectF(kWidth - kMargin - kButtonW - (page_ == Page::kChoose ? 76.0f : page_ == Page::kAsk ? 126.0f : 16.0f), y,
                                           kWidth - kMargin, y + footer_h);
   const D2D1_RECT_F secondary = D2D1::RectF(primary.left - 8.0f - kButtonW - 16.0f, y, primary.left - 8.0f,
                                             y + footer_h);
@@ -1238,6 +1256,10 @@ float SetupWindow::Draw(ID2D1RenderTarget* rt, bool measure) {
     case Page::kChoose:
       Button(rt, measure, kSecondary, secondary, "Close", false, true);
       Button(rt, measure, kPrimary, primary, Beside() ? options_.beside_label : options_.install_label, true, CanInstall());
+      break;
+    case Page::kAsk:
+      Button(rt, measure, kSecondary, secondary, "Back", false, true);
+      Button(rt, measure, kPrimary, primary, ask_slot_ < 0 ? "DOWNLOAD AND INSTALL" : "DOWNLOAD", true, true);
       break;
     case Page::kInstalling:
       Button(rt, measure, kSecondary, primary, "Cancel", false, true);
@@ -1262,7 +1284,7 @@ float SetupWindow::Draw(ID2D1RenderTarget* rt, bool measure) {
 // The first card: a line per slot with a sign, what it is, where it is, and a way to change it. While the search runs: how far it is.
 float SetupWindow::DrawFound(ID2D1RenderTarget* rt, bool measure, float y) {
   const float x0 = kMargin + kPad, right = kWidth - kMargin - kPad, inner_w = right - x0, top = y;
-  const float tx = x0 + 28.0f, change_w = 72.0f, small_h = 28.0f, again_w = skin_ ? 112.0f : 92.0f, folder_w = skin_ ? 140.0f : 116.0f;
+  const float tx = x0 + 28.0f, change_w = skin_ ? 92.0f : 84.0f, small_h = 28.0f, again_w = skin_ ? 112.0f : 92.0f, folder_w = skin_ ? 140.0f : 116.0f;
   float cy = y + 14.0f;
   if (looking_) {
     std::string where;
@@ -1333,9 +1355,11 @@ float SetupWindow::DrawFound(ID2D1RenderTarget* rt, bool measure, float y) {
     }
     cy += 9.0f;
     const float text_w = right - tx - change_w - 12.0f;
+    float links_h = 0.0f;
     // Segoe Fluent Icons: CompletedSolid, Warning, Info, ErrorBadge, CircleRing.
-    const wchar_t* glyph = !chosen ? L"\xEA3A" : good ? L"\xEC61" : check.ok || (fine && check.warn) ? L"\xE7BA" : fine ? L"\xE946" : L"\xEA39";
+    const wchar_t* glyph = check.spare && chosen ? L"\xE946" : !chosen ? L"\xEA3A" : good ? L"\xEC61" : check.ok || (fine && check.warn) ? L"\xE7BA" : fine ? L"\xE946" : L"\xEA39";
     const D2D1_COLOR_F color = !chosen                                   ? theme_.text_off
+                               : check.spare                             ? theme_.text2
                                : good                                    ? theme_.success
                                : check.ok || (fine && check.warn)        ? theme_.caution
                                : fine                                    ? theme_.text2
@@ -1344,14 +1368,26 @@ float SetupWindow::DrawFound(ID2D1RenderTarget* rt, bool measure, float y) {
       draw_brush_->SetColor(color);
       rt->DrawText(glyph, 1, f_glyph_.Get(), D2D1::RectF(x0, cy + 2.0f, x0 + 20.0f, cy + 22.0f), draw_brush_);
     }
-    {  // "Change..." as a quiet word: it is hardly ever needed
+    if (chosen && !check.ok && !fine) {  // what can be done about it, in the line itself
+      const GetItem* item = Item(i);
+      const int get = kGetOne + int(i), choose = kChange + int(i);
+      if (item) {
+        hot_.push_back({get, D2D1::RectF(right - change_w, cy - 4.0f, right, cy + 19.0f), true});
+        Text(rt, measure, "Get it", f_small_.Get(), right - change_w, cy + 3.0f, change_w, hover_ == get ? theme_.text : theme_.accent, true);
+      }
+      const float at = item ? cy + 18.0f : cy;
+      hot_.push_back({choose, D2D1::RectF(right - change_w, at - (item ? -1.0f : 4.0f), right, at + 24.0f), true});
+      Text(rt, measure, slot.file_ok ? "Choose file..." : "Choose...", f_small_.Get(), right - change_w, at + 3.0f, change_w, hover_ == choose ? theme_.text : theme_.accent, true);
+      links_h = item ? 42.0f : 0.0f;
+    } else if (!(check.spare && check.fine)) {  // "Change..." as a quiet word: it is hardly ever needed
       const int id = kChange + int(i);
       hot_.push_back({id, D2D1::RectF(right - change_w, cy - 4.0f, right, cy + 26.0f), true});
       Text(rt, measure, "Change...", f_small_.Get(), right - 56.0f, cy + 3.0f, 60.0f,
            hover_ == id ? theme_.text : theme_.accent, true);
     }
     const float line_top = cy;
-    cy += Text(rt, measure, slot.label + (slot.optional ? "  (optional)" : ""), f_strong_.Get(), tx, cy, text_w,
+    const std::string state = State(i);
+    cy += Text(rt, measure, slot.label + (slot.optional && !check.spare ? "  (optional)" : "") + (state.empty() ? "" : ": " + state), f_strong_.Get(), tx, cy, text_w,
                theme_.text, true);
     cy += 1.0f;
     cy += Text(rt, measure, chosen ? check.message : slot.empty_note, f_small_.Get(), tx, cy, text_w,
@@ -1386,7 +1422,7 @@ float SetupWindow::DrawFound(ID2D1RenderTarget* rt, bool measure, float y) {
       cy += Text(rt, measure, Short(path.empty() ? seen_[i] : path), f_small_.Get(), tx, cy, text_w, theme_.text2,
                  true);
     }
-    cy = std::max(cy, line_top + small_h);
+    cy = std::max(cy, line_top + std::max(small_h, links_h));
     if (chosen && (!check.ok || check.warn) && !check.more.empty()) {
       cy += 3.0f;
       cy += Text(rt, measure, check.more, f_small_.Get(), tx, cy, right - tx, theme_.text2);
@@ -1413,6 +1449,59 @@ std::string SetupWindow::Short(const fs::path& p) const {
   return !in.empty() && all.size() > in.size() + 1 && all.starts_with(in) && (all[in.size()] == '\\' || in.back() == '\\')
              ? all.substr(in.size() + (in.back() == '\\' ? 0 : 1))
              : all;
+}
+
+std::string SetupWindow::State(size_t slot) const {
+  const DiscCheck& c = checks_[slot];
+  return !checked_[slot] ? "" : c.spare ? "not needed" : c.ok ? "found" : c.fine ? "not here" : choices_.discs[slot].empty() && seen_[slot].empty() ? "missing" : "cannot be used";
+}
+
+void SetupWindow::Ask(int slot) {
+  if (page_ != Page::kChoose || looking_) {
+    return;
+  }
+  ask_slot_ = slot;
+  if (!Asked().empty()) {
+    SetPage(Page::kAsk);
+  }
+}
+
+std::vector<GetItem> SetupWindow::Asked() const {
+  std::vector<GetItem> v;
+  for (const auto& i : get_items_) {
+    if (ask_slot_ >= 0 ? i.slot == ask_slot_ : !i.optional || choices_.get_optional) {
+      v.push_back(i);
+    }
+  }
+  return v;
+}
+
+// One sentence: what, how large, from whom.
+std::string SetupWindow::AskText() const {
+  const auto v = Asked();
+  std::string s = "The setup downloads ";
+  for (size_t i = 0; i < v.size(); ++i) {
+    s += fmt::format("{}{} ({}) from {}", !i ? "" : i + 1 < v.size() ? ", " : " and ", v[i].name, FormatBytes(v[i].bytes), v[i].from);
+  }
+  return s + (ask_slot_ < 0 ? ". Then it installs the game by itself." : ".");
+}
+
+float SetupWindow::DrawAsk(ID2D1RenderTarget* rt, bool measure, float y) {
+  const float x0 = kMargin + kPad, inner_w = kWidth - 2 * x0, top = y;
+  float cy = y + 16.0f;
+  cy += Text(rt, measure, ask_slot_ < 0 ? "Download what is missing, and install?" : "Download it?", f_strong_.Get(), x0, cy, inner_w, theme_.text, true);
+  cy += 8.0f;
+  cy += Text(rt, measure, AskText(), f_body_.Get(), x0, cy, inner_w, theme_.text);
+  uint64_t all = 0;
+  for (const auto& i : Asked()) {
+    all += i.bytes;
+  }
+  const int m = int(std::ceil(double(all) * 8 / 50.0 / 6e7));
+  cy += 8.0f;
+  cy += Text(rt, measure, fmt::format("{} in all, about {} minute{} at 50 Mbit/s. It can be stopped and goes on from there. Only these files, and only from these addresses; the game itself is never downloaded.", FormatBytes(all), m, m == 1 ? "" : "s"),
+             f_small_.Get(), x0, cy, inner_w, theme_.text2);
+  cards_now_.push_back({top, cy + 16.0f - top});
+  return cy + 16.0f + 6.0f;
 }
 
 // The second card: what is missing, from where it would come and how large it is. Nothing is asked of the internet before the button is pressed.
@@ -1709,7 +1798,7 @@ void SetupWindow::UpdateSpace() {
   if (options_.settle) {
     options_.settle(choices_, checks_, checked_);
   }
-  get_items_ = options_.missing && !choices_.discs.empty() && !choices_.discs[0].empty() ? options_.missing(choices_) : std::vector<GetItem>();
+  get_items_ = options_.missing && !choices_.discs.empty() && !choices_.discs[0].empty() && !(checked_.size() && checked_[0] && checks_.size() && !checks_[0].ok) ? options_.missing(choices_) : std::vector<GetItem>();
   needed_ = options_.space_needed ? options_.space_needed(choices_) : 0;
   free_ = FreeSpace(choices_.install_dir);
   if (!dir_by_hand_ && !options_.in_place && options_.installed_at.empty() && options_.other_dir && needed_ && free_ < needed_) {  // too little room there: the drive where the player's things lie, if that has more
@@ -1731,7 +1820,7 @@ void SetupWindow::UpdateSpace() {
   together_ = options_.together ? options_.together(choices_) : "";
 }
 
-bool SetupWindow::CanInstall() const {
+bool SetupWindow::CanInstall(bool after_getting) const {
   if (looking_ || !together_.empty()) {
     return false;
   }
@@ -1740,10 +1829,11 @@ bool SetupWindow::CanInstall() const {
       continue;
     }
     const bool given = !choices_.discs[i].empty();
-    if (!given && !options_.discs[i].optional && !checks_[i].ok) {
-      return false;
+    if (checks_[i].ok || (!given && options_.discs[i].optional)) {
+      continue;
     }
-    if (given && !checks_[i].ok) {
+    const GetItem* item = after_getting ? Item(i) : nullptr;
+    if (!item || item->optional) {
       return false;
     }
   }
@@ -2012,6 +2102,11 @@ void SetupWindow::Script() {
           REXLOG_INFO("Setup: choice {}: goes on without it: {}", i, checks_[i].message);
         }
       }
+      for (size_t i = 0; i < choices_.discs.size(); ++i) {
+        if (!State(i).empty()) {
+          REXLOG_INFO("Setup: line {}: {}: {} | {} | {}", i, options_.discs[i].label, State(i), checks_[i].message, checks_[i].ok ? std::string() : checks_[i].more);
+        }
+      }
       for (const auto& i : get_items_) {
         REXLOG_INFO("Setup: offered: {}, {}, {}{}", i.name, FormatBytes(i.bytes), i.from, !i.optional ? "" : choices_.get_optional ? ", optional, on" : ", optional, off");
       }
@@ -2022,7 +2117,10 @@ void SetupWindow::Script() {
       if (!options_.installed_at.empty()) {
         REXLOG_INFO("Setup: button {}: {}", Beside() ? options_.beside_label : options_.install_label, Beside() ? options_.beside_intro : options_.intro);
       }
-      REXLOG_INFO("Setup: install is {}{}", CanInstall() ? "on" : "off", together_.empty() ? "" : ": " + together_);
+      if (page_ == Page::kAsk) {
+        REXLOG_INFO("Setup: asks: {}", AskText());
+      }
+      REXLOG_INFO("Setup: install is {}{}", CanInstall() && !CanInstall(false) ? "on, after a download" : CanInstall() ? "on" : "off", together_.empty() ? "" : ": " + together_);
     } else if (word == "drop") {
       const std::wstring w = fs::u8path(rest).make_preferred().wstring();
       HGLOBAL g = GlobalAlloc(GHND, sizeof(DROPFILES) + (w.size() + 2) * sizeof(wchar_t));
@@ -2041,7 +2139,7 @@ void SetupWindow::Script() {
       id = rest == "again" ? int(kLookAgain) : rest == "stop" ? int(kLookStop) : rest == "install" ? int(kPrimary)
            : rest == "cancel" ? int(kSecondary) : rest == "extra" ? int(kToggleExtra) : rest == "controls" ? int(kToggleControls)
            : rest.starts_with("other") ? kOther + a * 20 + b : rest == "get" ? int(kGet) : rest == "optional" ? int(kGetOptional)
-           : rest == "options" ? int(kOptions) : rest.starts_with("link") ? kLink + a : int(kNone);
+           : rest == "options" ? int(kOptions) : rest == "yes" ? int(kPrimary) : rest == "back" ? int(kSecondary) : rest.starts_with("getone") ? kGetOne + a : rest.starts_with("link") ? kLink + a : int(kNone);
       ComPtr<IWICImagingFactory> wic;  // the page as it is now, so that everything lies where it is drawn
       ComPtr<IWICBitmap> probe;
       ComPtr<ID2D1RenderTarget> rt;
@@ -2079,7 +2177,7 @@ void SetupWindow::Script() {
       Close(Outcome::kClosed);
       return;
     }
-    if (page_ != Page::kChoose || !IsWindow(hwnd_)) {
+    if ((page_ != Page::kChoose && page_ != Page::kAsk) || !IsWindow(hwnd_)) {
       return;
     }
   }
@@ -2138,6 +2236,9 @@ void SetupWindow::SetPage(Page page) {
     case Page::kChoose:
       Snap("choose");
       break;
+    case Page::kAsk:
+      Snap("ask");
+      break;
     case Page::kDone:
       Snap("done");
       break;
@@ -2172,7 +2273,7 @@ void SetupWindow::StartInstall() {
 
 // "Get what is missing": the same page with its bar, and then back to the lines.
 void SetupWindow::StartGet() {
-  if (page_ != Page::kChoose || looking_ || get_items_.empty()) {
+  if ((page_ != Page::kChoose && page_ != Page::kAsk) || looking_ || get_items_.empty()) {
     return;
   }
   if (worker_.joinable()) {
@@ -2306,6 +2407,10 @@ void SetupWindow::OnClick(int id) {
     ChangeSlot(size_t(id - kChange));
     return;
   }
+  if (id >= kGetOne && id < kGetOne + int(options_.discs.size())) {
+    Ask(id - kGetOne);
+    return;
+  }
   if (options_.in_place && (id == kChangeDir || id == kToggleDesktop || id == kToggleStartMenu)) {
     return;
   }
@@ -2317,6 +2422,8 @@ void SetupWindow::OnClick(int id) {
       PickLook(true, -1);
       break;
     case kGet:
+      then_install_ = false;
+      choices_.get_only = -1;
       StartGet();
       break;
     case kGetOptional:
@@ -2354,7 +2461,15 @@ void SetupWindow::OnClick(int id) {
       break;
     case kPrimary:
       if (page_ == Page::kChoose && CanInstall()) {
-        StartInstall();
+        if (CanInstall(false)) {
+          StartInstall();
+        } else {
+          Ask(-1);
+        }
+      } else if (page_ == Page::kAsk) {
+        then_install_ = ask_slot_ < 0;
+        choices_.get_only = ask_slot_;
+        StartGet();
       } else if (page_ == Page::kDone) {
         Close(Outcome::kPlay);
       } else if (page_ == Page::kFailed) {
@@ -2368,6 +2483,8 @@ void SetupWindow::OnClick(int id) {
     case kSecondary:
       if (page_ == Page::kInstalling) {
         ConfirmStop();  // the thread ends, then the failed page shows "stopped"
+      } else if (page_ == Page::kAsk) {
+        SetPage(Page::kChoose);
       } else {
         Close(Outcome::kClosed);
       }
@@ -2548,7 +2665,14 @@ LRESULT SetupWindow::Handle(UINT msg, WPARAM wp, LPARAM lp) {
             CheckSlot(i);
           }
         }
+        choices_.get_only = -1;
         UpdateSpace();
+        const bool on = then_install_ && error.empty();
+        then_install_ = false;
+        if (on && CanInstall(false)) {  // the yes was for both
+          StartInstall();
+          return 0;
+        }
         SetPage(Page::kChoose);
         if (!script_.empty()) {
           PostMessageW(hwnd_, kMsgScript, 0, 0);

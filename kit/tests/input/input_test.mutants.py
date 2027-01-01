@@ -1,4 +1,6 @@
 [  # file, original, mistake, the test that has to notice it
+    ('input.cpp', 'return !host.free_pointer && uses_mouse();', 'return uses_mouse();', 'mouse'),
+    ('input.cpp', '(a - zone) / (1 - zone - edge)', '(a - zone) / (1 - zone)', 'binding'),
     ('input.cpp', 'if (pad) memset(pad->peak, 0, sizeof pad->peak);', 'if (pad) memcpy(pad->peak, pad->value, sizeof pad->peak);', 'letgo'),
     ('input_devices.cpp', 'if (v[i] > s.value[i]) s.peak[i] = std::max(s.peak[i], v[i]);', 's.peak[i] = std::max(s.peak[i], v[i]);', 'letgo'),
     ('input.cpp', 'if (s) memset(s->peak, 0, sizeof s->peak);', 'if (s) memcpy(s->peak, s->value, sizeof s->peak);', 'letgo'),
@@ -52,6 +54,7 @@
     ('input.cpp', 'w == IN_SHOT ? RY_MINUS :', '', 'actions'),
     ('input.cpp', 'race && w != IN_SHOT ?', 'race ?', 'actions'),
     ('input.cpp', 'd == -1 && keys_port() >= 0 && (port < 0 || keys_port() == port)', 'd == -1 && keys_port() >= 0', 'players'),
+    ('input.cpp', 'keys.taps[WHEEL_UP] ? WHEEL_UP : keys.taps[WHEEL_DOWN] ? WHEEL_DOWN : 0;', 'keys.taps[WHEEL_UP] ? WHEEL_UP : 0;', 'actions'), ('input.cpp', 'notches[port] = !open || !keyboard ? 0 :', 'notches[port] = notches[port] ? notches[port].load() : !open || !keyboard ? 0 :', 'actions'),
     ('input.cpp', 'const bool wheel = w == IN_SHOT ||', 'const bool wheel =', 'mouse'),
     ('input.cpp', 'if ((keys_at(p) && !lost[p]) ||', 'if (keys_at(p) ||', 'lost'),
     ('input.cpp', 'shown_port[p] != i || s.used_at < 0) return;', 's.used_at < 0) return;', 'lost'),

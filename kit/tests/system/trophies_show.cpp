@@ -4,6 +4,7 @@
 #include "dialogs.h"
 #include "trophies.h"
 #include "menu_texts.h"
+#include "launcher_channel.h"
 #include "window.h"
 #include <filesystem>
 #include <fstream>
@@ -36,6 +37,12 @@ static void trophies_show(Ppu& c) {
     // a list of the port's own: names in our words, no picture, a state of its own
     trophies::All own; own.title = "Points"; own.list = { { 1, 'B', false, "First steps", "Do something.", 0, "first" }, { 2, 'S', true, "Hidden one", "Find it.", 0, "hidden" } }; trophies::own_list("OWN00001_00", own); CHECK(trophies::all(a) && a.list.size() == 2 && !a.earned && a.title == "Points" && a.list[0].name == "First steps" && a.list[1].secret); while (!notices_now().empty()) Sleep(50);
     CHECK(trophies::give(1) && !trophies::give(1)); v = cards(1); CHECK(v.size() == 1 && !v[0].card->picture.width && v[0].card->name == "First steps"); Sleep(350); CHECK(shot("own").pixels); trophies::own_list("OWN00001_00", own); trophies::all(a); CHECK(a.earned == 1 && a.list[0].when); CHECK(fs::exists(dir / "dev_hdd0/home/00000001/trophy/OWN00001_00/TROPHIES.TXT"));
+    // the same without events, for a launcher whose page has the game as its own: other numbers, a sentence for the launcher; and with names that are not English no list, only what is earned
+    own.list = { { 0, 'B', false, "First steps", "3 points", 0, "", 501, "Skill point, 3 points" }, { 1, 'S', true, "Hidden one", "Find it.", 0, "", 502 } }; for (const bool english_now : { true, false }) {
+        const std::string pipe = "TmxOwnList-" + std::to_string(GetCurrentProcessId()) + (english_now ? "-a" : "-b"); HANDLE h = CreateNamedPipeA(("\\\\.\\pipe\\" + pipe).c_str(), PIPE_ACCESS_DUPLEX, PIPE_TYPE_BYTE | PIPE_NOWAIT, 1, 65536, 65536, 0, nullptr); CHECK(h != INVALID_HANDLE_VALUE); _putenv(("RL_SESSION=" + pipe).c_str());
+        std::string got; auto until = [&](const char* what) { for (int i = 0; i < 400; i++) { ConnectNamedPipe(h, nullptr); char b[4096]; DWORD n = 0; if (ReadFile(h, b, sizeof b, &n, nullptr) && n) got.append(b, n); if (got.find(what) != got.npos) return true; Sleep(5); } return false; };
+        own.public_list = english_now; trophies::own_list("OWN00002_00", own); if (english_now) { CHECK(until("\"id\":502") && until("\"Skill point, 3 points\"") && got.find("\"id\":501") != got.npos && got.find("Find it.") != got.npos && got.find("\"id\":0") == got.npos && got.find("\"3 points\"") == got.npos); CHECK(trophies::give(0)); CHECK(until("{\"t\":\"native\",\"id\":501,\"frame\"")); }
+        else { CHECK(until("{\"t\":\"native\",\"id\":501,\"earlier\":true}")); CHECK(got.find("native_list") == got.npos && got.find("First steps") == got.npos); } CHECK(got.find("\"event\"") == got.npos); channel::stop(); _putenv("RL_SESSION="); CloseHandle(h); }
     player_decides = false; window_hooks = {}; paths.user = before; paths.disc = disc; paths.update = update; menus::speak(-1); std::error_code e; fs::remove_all(dir, e);
 }
 static Test t("trophies_show", trophies_show);

@@ -35,6 +35,8 @@ static const Setting kSettings[] = {
     { "picture", "grain", "TMX_GRAIN", "1", "0: no film grain", 0, 0, 0 },
     { "picture", "camera_sway", "TMX_CAMERA_SWAY", "1", "0: the view of a game seen through the player's eyes stays still while walking and standing", 0, 0, 0 },
     { "picture", "button_layout", "TMX_BUTTON_LAYOUT", "original", "the set of buttons that was chosen last; what counts stands in [buttons]: original, modern", 3, 0, 0 },
+    { "picture", "flashlight_shadows", "TMX_FLASHLIGHT_SHADOWS", "original", "for games with a flashlight that casts shadows only in some places. all: everywhere: original, all", 3, 0, 0 },
+    { "picture", "zoom_view", "TMX_ZOOM_VIEW", "original", "for games seen through the player's eyes: what aiming does to the picture. modern: a little closer and gently: original, modern", 3, 0, 0 },
     { "picture", "zoom_button", "TMX_ZOOM_BUTTON", "toggle", "for games that zoom by one press and leave it by another. hold: only while the button is down: toggle, hold", 3, 0, 0 },
     { "picture", "crouch_button", "TMX_CROUCH_BUTTON", "hold", "for games that crouch as long as the button is held. pad: one press on a controller, press: one press everywhere: hold, pad, press", 3, 0, 0 },
     { "picture", "sprint_button", "TMX_SPRINT_BUTTON", "hold", "for games that sprint while a button is held. toggle: one press sprints until the player stands still, uses a weapon or presses again: hold, toggle", 3, 0, 0 },
@@ -50,6 +52,7 @@ static const Setting kSettings[] = {
     { "picture", "scale", "TMX_SCALE", "1", "internal resolution, in parts of the resolution. Below 1 only the 3D scene is drawn smaller and brought up again, signs and menus stay sharp: for weak graphics cards. Above 1 everything is drawn larger and scaled down: finer, smoother edges. 0.25 = 25 %, 1 = 100 %, 2 = 200 %. 0.25 to 4; what is too much for the graphics card counts as the most that it can do", 1, 0.25, 4 },
     { "picture", "upscaling", "TMX_UPSCALING", "off", "the 3D scene is drawn smaller, and the program of a maker of graphics cards makes the large picture out of it and of the pictures before: less work for the graphics card, and smooth edges. The internal resolution and `edges` do not count then. fsr3 is built in; the others need the maker's files in user/upscalers, and without them fsr3 runs. One of: off, fsr3, fsr4, dlss, xess", 3, 0, 0 },
     { "picture", "upscaling_quality", "TMX_UPSCALING_QUALITY", "quality", "how much smaller the scene is drawn, with the maker's own names. native: not smaller, only smoothed. One of: native, ultra_quality_plus, ultra_quality, quality, balanced, performance, ultra_performance", 3, 0, 0 },
+    { "picture", "filtering", "TMX_FILTERING", "0", "for a game that offers it: how sharp grounds and walls seen from the side stay: 0 = each texture as the game asks, or 2 to 16 for the 3D scene", 1, 0, 16 },
     { "picture", "dlss_preset", "TMX_DLSS_PRESET", "default", "only with upscaling = dlss: which of NVIDIA's models makes the picture. default: the one that NVIDIA has chosen for each quality. One of: default, j, k, l, m", 3, 0, 0 },
     { "picture", "hdr", "TMX_HDR", "0", "1: HDR, lights brighter than white, if the display has it and it is switched on in Windows. Only with effects = gpu", 0, 0, 0 },
     { "picture", "hdr_peak", "TMX_HDR_PEAK", "auto", "HDR: the brightest light of the display in nits, 250 to 10000; auto: what the display says", 6, 0, 0 },
@@ -77,9 +80,15 @@ static const Setting kSettings[] = {
     { "game", "skip_films", "TMX_SKIP_FILMS", "0", "for a game that offers it: 1: a button ends every film, also one that was never seen", 1, 0, 1 },
     { "game", "skip_intro", "TMX_SKIP_INTRO", "0", "1: no logos at the start, straight to the main menu; the warning about health and the legal notices are only seen for a moment. 0: as on the console; a button skips each of them", 0, 0, 0 },
     { "game", "mouse_aim_assist", "TMX_MOUSE_AIM_ASSIST", "0", "0: the game's aim assist rests while the mouse aims; a controller keeps it. 1: also with the mouse", 0, 0, 0 },
-    { "game", "stick_speed", "TMX_STICK_SPEED", "0", "how fast the right stick turns the view: 1 to 10, the game's own scale; 0: the value of the game's own page", 1, 0, 10 },
+    { "game", "stick_speed", "TMX_STICK_SPEED", "0", "how fast the right stick turns the view: 1 to 10, the game's own scale, up to 20 beyond it; 0: the value of the game's own page", 1, 0, 20 },
     { "game", "haptics", "TMX_GAME_HAPTICS", "1", "for a game without vibration of its own: 1: shots, hits, explosions and steps in the hands, made of the game's own effects (it sets haptics under [controls] to full); 0: a controller that lies still", 0, 0, 0 },
     { "game", "haptics_strength", "TMX_GAME_HAPTICS_STRENGTH", "100", "how strong, in percent: 25 to 150", 1, 25, 150 },
+    { "extras", "on", "TMX_EXTRAS", "0", "1: from the next start on the extras below count. The game then has a saved game of its own (the folder extras) and gives no achievements", 0, 0, 0 },
+    { "extras", "levels", "TMX_EXTRA_LEVELS", "0", "1: every level can be chosen", 0, 0, 0 },
+    { "extras", "unlocked", "TMX_EXTRA_UNLOCKED", "0", "1: what the game gives as a reward is there", 0, 0, 0 },
+    { "extras", "weapons", "TMX_EXTRA_WEAPONS", "0", "1: all weapons", 0, 0, 0 },
+    { "extras", "invincible", "TMX_EXTRA_INVINCIBLE", "0", "1: the player loses no health", 0, 0, 0 },
+    { "extras", "ammo", "TMX_EXTRA_AMMO", "0", "1: ammunition never runs out", 0, 0, 0 },
     { "game", "photo_invert", "TMX_PHOTO_INVERT", "0", "1: up and down with the mouse are the other way round in the photo mode", 0, 0, 0 },
     { "game", "mouse_dpi", "TMX_MOUSE_DPI", "800", "the DPI that the mouse is set to: only for the centimetres of a full turn that the menu shows, 100 to 32000", 1, 100, 32000 },
     { "game", "language", "TMX_LANGUAGE", "auto", "texts and voices. auto = as Windows, if the game has that language, else English; which of these it has, its menu says: auto, english, french, spanish, german, italian, dutch, portuguese", 3, 0, 0 },
@@ -153,6 +162,7 @@ void settings_load() {
         std::string aside; for (int i = 1; i < 100; i++) { aside = paths.user + "/settings.old" + (i > 1 ? std::to_string(i) : "") + ".ini"; if (GetFileAttributesA(aside.c_str()) == INVALID_FILE_ATTRIBUTES) break; } t = s; bool ok = MoveFileA(name.c_str(), aside.c_str());
         if (ok) { FILE* n = fopen(name.c_str(), "wb"); ok = n && fwrite(s.data(), 1, s.size(), n) == s.size(); if (n) ok &= !fclose(n); } std::string where = aside.substr(aside.rfind('/') + 1); if (ok) { log("settings.ini was one of the first version. Its keys mean something else now and start anew, the rest is taken over. The old file is %s", where.c_str()); settings_wrong("it was from an older version: the keys start anew, the rest is kept. The old file is " + where); } else log("settings.ini is one of the first version and cannot be renewed on the disk (Windows error %lu)", GetLastError());
     }
+    if (game.settings_before) if (std::string s = game.settings_before(t); !s.empty()) { t = s; const std::string beside = name + ".new"; FILE* n = fopen(beside.c_str(), "wb"); bool ok = n && fwrite(s.data(), 1, s.size(), n) == s.size(); if (n) ok &= !fclose(n); if (!ok || !MoveFileExA(beside.c_str(), name.c_str(), MOVEFILE_REPLACE_EXISTING)) log("settings.ini could not be written again, what was put right counts for this start"); }
     // A game whose console had no vibration got haptics later. Whoever had turned "vibration" down to nothing wants a controller that lies still
     { std::string part; bool none = false, has = false; for (size_t a = 0; a < t.size();) { const size_t e = std::min(t.find('\n', a), t.size()); std::string l = trim(t.substr(a, e - a)); a = e + 1; l = trim(l.substr(0, l.find(';'))); if (l.starts_with("[")) { part = lower(trim(l.substr(1, l.find(']') - 1))); continue; } const size_t q = l.find('='); if (q == l.npos) continue; const std::string n = lower(trim(l.substr(0, q))); if (part == "controls" && n == "vibration") none = trim(l.substr(q + 1)) == "0"; has |= part == "game" && n == "haptics"; } if (none && !has) t += "\n[game]\nhaptics = 0\n"; }
     for (auto& w : settings_apply(t, true)) { log("settings.ini, %s", w.c_str()); settings_wrong(w); }

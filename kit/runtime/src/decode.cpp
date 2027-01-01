@@ -158,6 +158,7 @@ std::vector<u8> decode_texture(const State& s, const TextureInfo& i, std::vector
 }
 
 // ---- samplers
+VkSamplerCreateInfo finer_slope(VkSamplerCreateInfo c, int n) { if (n > 1 && c.minFilter == VK_FILTER_LINEAR && c.magFilter == VK_FILTER_LINEAR && c.maxLod > 0.25f && !c.compareEnable && c.maxAnisotropy < (float)n) { c.maxAnisotropy = (float)n; c.anisotropyEnable = VK_TRUE; } return c; }
 VkSamplerCreateInfo sampler_info(const State& s, u32 unit, bool vertex, const TextureInfo& i) {
     u32 at = vertex ? 0x900 + unit * 0x20 : 0x1A00 + unit * 0x20, address = s(at + 8), control = s(at + 0xC), filter = s(at + 0x14), border = s(at + 0x1C), smaller = filter >> 16 & 7; VkSamplerCreateInfo o{}; o.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
     auto wrap = [](u32 x) { switch (x & 15) { case 2: return VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT; case 3: case 5: return VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE; case 4: return VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER; case 6: case 7: case 8: return VK_SAMPLER_ADDRESS_MODE_MIRROR_CLAMP_TO_EDGE; default: return VK_SAMPLER_ADDRESS_MODE_REPEAT; } };

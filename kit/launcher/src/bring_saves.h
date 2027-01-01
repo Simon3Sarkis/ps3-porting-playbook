@@ -17,6 +17,6 @@ bool own_save(const fs::path& user, OldSave& out);                    // the sav
 std::string bring(const OldSave&, const fs::path& user);              // the save, and the trophies that belong to it. Empty: it lies ready; else why not, in words for the player, and nothing has changed
 bool brought(const fs::path& user); void take_back(const fs::path& user);      // something lies ready; throw that away again
 bool save_is_whole(const std::string& sfo, const std::string& data);     // the two files of a save belong to this game and are complete
-std::map<int, uint64_t> won_trophies(const std::string& tropusr);        // number -> when, in millionths of a second since the year 1, as our own list has it
+std::map<int, uint64_t> won_trophies(const std::string& tropusr);        // number -> when, in millionths of a second since the year 1, as our own list has it; 1: won, but the time is not known. Empty: none, or the file is not whole
 std::string day_of(int64_t written);                                  // "2025-11-04 17:21", the PC's own time
 }

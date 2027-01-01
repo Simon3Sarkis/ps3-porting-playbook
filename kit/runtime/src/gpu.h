@@ -105,11 +105,14 @@ struct TextureInfo {
 struct TextureLevel { u32 level, face, width, height, depth, row_bytes, rows; size_t at; };   // where it stands in the decoded data
 bool texture_info(const State&, u32 unit, bool vertex, TextureInfo& out);                     // false: the unit is off
 std::vector<u8> decode_texture(const State&, const TextureInfo&, std::vector<TextureLevel>& levels);              // tightly packed, host byte order, ready for vkCmdCopyBufferToImage (offsets multiples of 16)
+inline std::atomic<int> finer_slopes{ 0 };                               // the player's texture filtering, 2 to 16, 0 = as the game asks: the 3D scene's own pictures with several levels take the higher of the two (finer_slope). Never what is drawn (shadows, reflections), effects of the picture, menus or signs
 inline std::atomic<bool> cut_outs_fine{ false };                       // cut-outs of more than half (leaves, wire: cut_out) are looked up in the finest level of their picture at any distance. The smaller ones are averages, few of their pixels reach the threshold, and leaves get thin far away
 inline bool cut_out(const State& s) {                                  // the draw leaves out every pixel whose alpha does not reach a threshold above one half. The threshold is kept as the target is: bytes, halves or floats
     const u32 how = s(0x308) & 7, a = s(0x30C), t = s(0x208) & 31; return s(0x304) && (how == 4 || how == 6) && (t == 11 ? (a & 0xFFFF) > 0x3800 && (a & 0xFFFF) <= 0x7C00 : t == 12 || t == 13 ? s.f(0x30C) > 0.5f : (a & 0xFF) > 127);
 }
 VkSamplerCreateInfo sampler_info(const State&, u32 unit, bool vertex, const TextureInfo&);                       // border colours: the nearest of Vulkan's fixed ones; pNext is no pointer here: the colour itself (A R G B), if it is another one, else null; from bit 32 on, which of the four have a sign
+// The player's texture filtering, 2 to 16: only where the game looks softly and in several levels; not where it compares (shadow maps). The game's own stays where it is higher. A vertex program's textures are looked up hard, so they stay
+VkSamplerCreateInfo finer_slope(VkSamplerCreateInfo, int n);
 u64 content_hash(Memory&, Space, u32 offset, u32 bytes);              // fast (tens of GB/s where memory is in one piece): has a texture changed?
 struct Primitive { u32 first, count; };                               // one pair of a draw command (0x1814: arrays, 0x1824: indices)
 struct Geometry {                                                     // one draw between begin and end (0x1808), ready for the shader
@@ -142,6 +145,7 @@ struct Device {
 };
 extern Device device;
 bool device_start(const Settings&);                                   // also opens the window (its own thread) unless settings.window is false. false: no usable Vulkan, already logged
+extern std::atomic<u32> stop_steps;                                      // goes up while the shaders are given back at the end: whoever waits for that gives up only when nothing moves
 void device_stop(bool for_good = false);                              // for_good: the program ends right after; on an Intel card the emptied device is then left to Windows (surfaces.cpp says why)
 VkCommandBuffer commands();                                           // the buffer being recorded, outside vkCmdBeginRendering unless between render_begin and render_end
 u64 submit();                                                         // sends what is recorded; returns its number on the timeline
@@ -173,7 +177,7 @@ extern u32 size_rests; void scene_over(bool by_card); bool hdr_tracks(const Imag
  void picture_size(u32 lines, float scale);                            // Settings::lines and scale while the game runs, from any thread; seen a quarter of a second later. ~0, 0: as before
 void picture_size_now(u32& lines, float& scale); void size_photo(u32& width, u32& height); bool screen_pixels(const Shown&, std::vector<u8>& blue_first, u32& width, u32& height); void image_pixels(VkImage, u32 width, u32 height, u32 bytes, std::vector<u8>&);      // the photo mode: what was asked for last; the size for "display" at 100 %; what show would show, in memory; a picture of the effects (its layout is GENERAL), so many bytes a pixel
 u32 lines_of(const char* resolution);                                 // display, 2560x1440 ..
-HWND window(); bool window_closed();
+HWND window(); bool window_closed(); void window_away();      // window_away: nobody sees it any more, without a question; from any thread
 void show_vsync(bool on);                                             // vertical sync from the next picture on, from any thread
 void whole_part(u32 w, u32 h, u32& to_w, u32& to_h);                   // the size of a part of the console's picture where the signs are drawn
 bool scene_light(VkImage&, u32& width, u32& height); void light_end(); extern bool light_target; bool light_is_side(const Image*); int light_step(const Bound&, VkImageView looked_at, Image*& target, VkDescriptorImageInfo& source); void light_stepped(int step, const Bound&, bool made); bool light_due(const Image* target); bool light_glow(VkImageView); void light_finish();      // light_scene.inc
@@ -222,6 +226,8 @@ struct ImagePart { Image* image; VkRect2D part; u32 x0, y0, x1, y1; };
 bool image_at(Space, u32 offset, u32 pitch, u32 width, u32 height, u32 bytes, bool depth, bool write, ImagePart& out); void image_filled(const ImagePart&);
 bool smooth_edges(Space, u32 offset, u32 pitch, u32 width, u32 height, u32 least, u32 share, u32 kind = 0);      // edges_scene.inc: the edges of this picture of 32 bits, in place, as "edgepost-mlaa" on the SPUs does it. least: a step of a colour from which on it is an edge (of 256), share: or the brightest colour >> share; above 31: or so many 256ths of it. kind: which version of that program: 0 the fourth game's (a pixel alone takes an eighth), 1 the first and the fifth game's (it takes 55 of 256). false: not possible
 bool blur_along(Space, u32 offset, u32 pitch, u32 width, u32 height, Space small_space, u32 small_offset, u32 small_pitch);      // the same picture in place, blurred along the directions in a picture of half its size (alpha: how much, red, green: the way, 127 is none), as some games let the SPUs do it
+bool glow_over(Space, u32 offset, u32 pitch, u32 width, u32 height, Space small_space, u32 small_offset, u32 small_pitch);      // the same picture in place: the light in a picture of half its size, blurred widely and added one and a half times, as some games let the SPUs do it
+bool glow_fails();                                                    // the card has no memory for it: glow_over says no and leaves the picture as it is, until the next start or a card made anew. Any thread may ask, best before the light is painted: then the game takes the way it had without us
 
 // ---- rsx.cpp
 struct Chip;                                                          // everything between the queue and Vulkan

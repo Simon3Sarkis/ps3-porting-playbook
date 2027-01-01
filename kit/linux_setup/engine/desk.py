@@ -1,6 +1,7 @@
 """Where the game may go, the entries in the menu and in Steam, and whether it runs. Only the player's own folders; Steam makes its entry itself."""
 import json, os, re, shutil, subprocess, time
 from pathlib import Path
+import whose
 from words import _
 HOME = Path(os.environ.get('HOME', '/')); BIN = Path(__file__).resolve().parents[1]; GOOD = ('ext4', 'btrfs', 'f2fs', 'xfs', 'zfs', 'ext3', 'bcachefs', '9p')      # programs can be started from these
 def outside(**more):                                                   # the environment for programs of the system: without our own libraries
@@ -22,8 +23,9 @@ def usable(p):                                                         # why the
     if not os.access(q, os.W_OK): return _('This folder cannot be written to.')
     if 'noexec' in opt or kind in ('vfat', 'exfat', 'ntfs', 'ntfs3', 'fuseblk', 'msdos'): return _('Programs cannot be started from this drive ({k}). Use the device itself, or an SD card that the Steam Deck has formatted.', k=kind)
     return ''
-def others_things(p):                                                  # a folder that is not empty and holds no installation of ours, finished or not: files of the same name would be written over
-    p = Path(p); ours = ('files.json', '~setup', 'player'); return _('This folder has other files in it. Choose an empty or a new one.') if p.is_dir() and any(p.iterdir()) and not any((p / n).exists() for n in ours) else ''
+def another_game(p, g): return _('Another game is installed in this folder. Nothing was changed. Choose an empty or a new one.') if whose.whose(p, g) == whose.OTHER else ''
+def others_things(p, g):                                               # a folder that is not empty and holds no installation of ours, finished or not: files of the same name would be written over
+    p = Path(p); return another_game(p, g) or (_('This folder has other files in it. Choose an empty or a new one.') if p.is_dir() and whose.whose(p, g) != whose.OURS and whose.strangers(p) else '')
 def cards(): U = os.environ.get('USER', ''); return [Path(m) for m, (k, o) in mounts().items() if k in GOOD and 'noexec' not in o and any(str(m).startswith(x) and str(m) != x.rstrip('/') for x in ('/run/media/', '/media/', '/mnt/')) and os.access(m, os.W_OK) and not str(m).startswith('/mnt/wsl')]
 def deck():
     try: return Path('/sys/devices/virtual/dmi/id/product_name').read_text().strip() in ('Jupiter', 'Galileo')
@@ -37,7 +39,8 @@ def shown(p):                                                          # a folde
     except ValueError: return str(p)
 class Desk:
     def __init__(self, game): self.g = game
-    def installed_at(self, d): return (d / '~setup/busy').is_file() or ((d / 'start.sh').is_file() and (d / self.g.PROGRAM).is_file())      # begun and not finished counts too
+    def installed_at(self, d): return whose.begun(d, self.g)          # begun and not finished counts too; a folder of another game never
+    def not_here(self, d): return usable(d) or others_things(d, self.g)      # why the game cannot be installed there; '' = it can
     def from_steam(self):                                              # folders of start.sh that Steam's list of other programs names. Only read
         for f in (HOME / '.local/share/Steam/userdata').glob('*/config/shortcuts.vdf'):
             try: b = f.read_bytes()
@@ -61,12 +64,13 @@ class Desk:
         for d in [*self.remembered(), *self.from_steam(), *(x for p in around for x in sorted(p.glob(self.g.FOLDER + '*')))]:
             try: q = d.resolve()
             except OSError: continue
-            if q in seen or not self.installed_at(d) or not ((d / 'files.json').is_file() or (d / '~setup/busy').is_file()): continue
+            if q in seen or not self.installed_at(d) or not ((d / 'files.json').is_file() or whose.unfinished(d)): continue
             seen.add(q); r.append(d)
         return r
+    def finished(self): return [d.resolve() for d in self.found() if whose.whose(d, self.g) == whose.OURS and all((d / n).is_file() for n in ('files.json', 'start.sh', self.g.PROGRAM))]      # those that can be played, for play.sh
     def place(self, base):                                             # base/NAME, or NAME-2 if something else has that name
         d = Path(base) / self.g.FOLDER; n = 2
-        while d.exists() and any(x.name not in ('~setup', 'player') for x in d.iterdir()) and not self.installed_at(d) and not (d / 'files.json').exists(): d = Path(base) / f'{self.g.FOLDER}-{n}'; n += 1
+        while d.exists() and (not d.is_dir() or others_things(d, self.g)): d = Path(base) / f'{self.g.FOLDER}-{n}'; n += 1
         return d
     def beside(self):                                                  # the folder in which the unpacked download lies, when the game can go there: first proposal on a desktop. None: setup of an installation, Gaming Mode, a drive without programs
         d = BIN.parent.parent

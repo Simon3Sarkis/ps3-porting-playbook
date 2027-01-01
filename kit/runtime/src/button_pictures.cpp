@@ -219,6 +219,8 @@ static Bytes make_atlas(ButtonSet set) {
 }
 
 // ---- the movie
+// How a Huffman code's table is built and a code is read bit by bit (Huff::make, decode) follows construct() and decode() of puff 2.3, Copyright (C) 2002-2013 Mark Adler, zlib licence.
+// This is an ALTERED version, rewritten and shortened in C++, and not the original software. The whole notice: launcher/packaging/licenses/puff.txt
 Bytes pictures::inflate(const u8* p, size_t n, size_t size) {         // zlib; empty = damaged
     Bytes out; if (n < 6 || (p[0] & 15) != 8) return out; out.reserve(size); size_t at = 2; u64 hold = 0; u32 have = 0; bool bad = false;
     auto bits = [&](u32 k) { while (have < k) { if (at < n) hold |= (u64)p[at] << have; else if (at > n + 8) { bad = true; } at++; have += 8; } u32 v = (u32)(hold & ((1ull << k) - 1)); hold >>= k; have -= k; return v; };

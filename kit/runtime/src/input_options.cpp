@@ -79,6 +79,7 @@ static std::vector<Row>& rows() {
         { "menu_buttons", "Controllers", "Menus keep the standard buttons", "On: a button that you have changed for the game still does in menus what it always did.", "on", SWITCH(menu_fixed) },
         { "swap_sticks", "Controllers", "Swap sticks", "The left stick does what the right one does, and the other way round.", "off", SWITCH(swap_sticks) },
         { "stick_response", "Controllers", "Stick response", "The game ignores the first 29 % of each stick, for old controllers. Direct takes that away and steers finer.", "original", { "original", "direct" }, 0, 0, CHOICE(direct_sticks, 0) },
+        { "stick_edge", "Controllers", "Stick edge", "Percent at the end of the way that count as a full push. Raise it if a stick does not reach its end, or if turning is slow when the stick is not pushed exactly sideways.", "0", {}, 0, 30, CHOICE(stick_edge, 0) },
         { "dead_zone", "Controllers", "Stick dead zone", "Percent of the way that counts as the middle, on top of the game's own. Raise it if a stick drifts.", "0", {}, 0, 50, CHOICE(dead_zone, 0) },
         { "trigger_zone", "Controllers", "Trigger dead zone", "Percent of the way before L2 and R2 count.", "12", {}, 0, 90, CHOICE(trigger_zone, 0) },
         { "pressure", "Controllers", "Pressure of buttons", "On: how far a trigger, or a button of a DualShock 3, is pressed counts for gas and brake. Off: always full.", "on", SWITCH(pressure) },

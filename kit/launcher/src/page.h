@@ -9,7 +9,8 @@ setup::DiscCheck as_check(const Found&);
 enum { kGame, kUpdate, kRpcs3, kSystem, kExtra };                              // the lines of the page, in the order in which they are kept (Choices::discs); shown in another one
 void fill_page(setup::Options&, const fs::path& home, const fs::path& downloads);      // the lines, their checks, the search. home: the program's folder, looked through by itself; downloads: where "Get what is missing" puts what it brings
 Key key_of(const setup::Choices&);
-struct Lacks { bool update = false, rpcs3 = false, system = false; }; bool can_unpack(const setup::Choices&);                               // RPCS3 itself was chosen, not a folder with decrypted files: only it opens packages
+struct Lacks { bool update = false, rpcs3 = false, system = false, optional_rpcs3 = false; };      // optional_rpcs3: only the packages of [extra] wait for it
+ bool can_unpack(const setup::Choices&);                               // RPCS3 itself was chosen, not a folder with decrypted files: only it opens packages
 Lacks lacks(const setup::Choices&);      // what "Get what is missing" can bring
 std::vector<setup::Step> get_steps(const Lacks&, bool update_too, const fs::path& folder); void take_what_came(setup::Choices&, const fs::path& folder);
 std::string together(const Found& update, const Decrypted&);          // why these do not go together, though each is right by itself; empty = they do

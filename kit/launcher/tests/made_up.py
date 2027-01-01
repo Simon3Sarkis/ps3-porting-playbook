@@ -17,12 +17,14 @@ def sfo(**v):
 def picture():                                                        # an ICON0.PNG of our own: 320 x 176
     import zlib; row = lambda y: b'\0' + b''.join(bytes((200 - y // 2, 60 + (x // 40 + y // 44) % 2 * 40, 30)) for x in range(320)); part = lambda t, d: struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d))
     return b'\x89PNG\r\n\x1a\n' + part(b'IHDR', struct.pack('>IIBBBBB', 320, 176, 8, 2, 0, 0, 0)) + part(b'IDAT', zlib.compress(b''.join(map(row, range(176))))) + part(b'IEND', b'')
-def game(d, title='Twisted Metal', id=ID, leave=()):
+def game(d, title='Twisted Metal', id=ID, leave=(), inside=None):           # inside: path -> bytes, in the place of the empty files
     d = Path(d); put(d / 'PS3_DISC.SFB', (b'.SFB' + bytes(0x21c) + f'{id[:4]}-{id[4:]}'.encode()).ljust(0x600, b'\0')); put(d / 'PS3_GAME/PARAM.SFO', sfo(TITLE=title, TITLE_ID=id, APP_VER='01.00', CATEGORY='DG')); put(d / 'PS3_GAME/ICON0.PNG', picture())
     for f, n in SOME.items():
-        if f not in leave: put(d / f, b'SCE\0' if f.endswith('EBOOT.BIN') else b'', n)
-def image(p, title='Twisted Metal', id=ID, encrypted=False, cut=0, films=0):   # an ISO 9660 image with the same files
+        if f not in leave and f not in (inside or {}): put(d / f, b'SCE\0' if f.endswith('EBOOT.BIN') else b'', n)
+    for f, b in (inside or {}).items(): put(d / f, b)
+def image(p, title='Twisted Metal', id=ID, encrypted=False, cut=0, films=0, inside=None):   # an ISO 9660 image with the same files
     files = {'PS3_DISC.SFB': ((b'.SFB' + bytes(0x21c) + f'{id[:4]}-{id[4:]}'.encode()).ljust(0x600, b'\0'), 0), 'PS3_GAME/PARAM.SFO': (sfo(TITLE=title, TITLE_ID=id, CATEGORY='DG') if not encrypted else bytes(range(7, 207)), 0), 'PS3_GAME/ICON0.PNG': (picture(), 0)}; files.update({f: (b'SCE\0' if f.endswith('EBOOT.BIN') and not encrypted else b'\x5a\x91\x07\x33', n) for f, n in SOME.items()})
+    files.update({f: (b, 0) for f, b in (inside or {}).items()})
     files.update({f'PS3_GAME/USRDIR/movies/film_{i}.pam': (b'', 1 << 30) for i in range(films)}); tree = {}      # films: so many files of 1 GB, for pictures that show the space a real disc needs; they take no room
     for f, x in files.items():
         t = tree; *up, name = f.split('/')

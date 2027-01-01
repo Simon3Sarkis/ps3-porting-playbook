@@ -4,6 +4,7 @@ namespace tmx::rt::gpu {
 VkSamplerCreateInfo stub_sampler{};
 u64 content_hash(Memory& m, Space s, u32 offset, u32 bytes) { std::vector<u8> t; const u8* p = m.at(s, offset, bytes); if (!p) { t.resize(bytes); m.read(s, offset, t.data(), bytes); p = t.data(); } u64 h = bytes; for (u32 i = 0; i < bytes; i++) h = (h ^ p[i]) * 0x100000001B3ull, h ^= h >> 29; return h; }
 VkSamplerCreateInfo sampler_info(const State&, u32, bool, const TextureInfo&) { return stub_sampler; }
+VkSamplerCreateInfo finer_slope(VkSamplerCreateInfo c, int) { return c; }
 std::vector<u8> decode_texture(const State& st, const TextureInfo& t, std::vector<TextureLevel>& levels) {
     if (t.chip_format >= 0x86 && t.chip_format <= 0x88) { std::vector<u8> b(t.bytes); st.memory->read(t.space, t.offset, b.data(), t.bytes); levels.push_back({ 0, 0, t.width, t.height, 1, t.width, t.height, 0 }); return b; }      // blocks are the same in both orders; one level is enough here
     Plain f = plain_of(t.chip_format); std::vector<u8> in(t.bytes), out; st.memory->read(t.space, t.offset, in.data(), t.bytes); size_t from = 0;

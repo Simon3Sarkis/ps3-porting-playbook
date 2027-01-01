@@ -42,6 +42,7 @@ static void add_presses(const std::string& s, double since) {
         b = std::min(s.find_first_of(", \r\n", a), s.size()); std::string x = s.substr(a, b - a), n = x; if (x.empty()) continue; double at = 0, held = 0.2; if (size_t k = n.find(':'); k != n.npos) { at = atof(n.c_str()); n = n.substr(k + 1); } if (size_t k = n.find('/'); k != n.npos) { held = atof(n.c_str() + k + 1); n.resize(k); }
         if (float r, d; sscanf(n.c_str(), "mouse=%f=%f", &r, &d) == 2) { moves.push_back({ since + at, r, d }); continue; }
         if (float r, d; sscanf(n.c_str(), "hand=%f=%f", &r, &d) == 2) { fed.push_back({ since + at, 0, 0, 0, r, d }); continue; }
+        if (int k; sscanf(n.c_str(), "wheel=%d", &k) == 1) { fed.push_back({ since + at, 0, input::WHEEL_UP, 0, 0, (float)k }); continue; }      // "20:wheel=-1": one notch down
         if (n.starts_with("key=") && n.size() > 4) { fed.push_back({ since + at, since + at + held, n.size() == 5 && isalpha((u8)n[4]) ? toupper(n[4]) : (int)strtol(n.c_str() + 4, nullptr, 0), 0, 0, 0 }); continue; }
         u32 port = 0; if (n.starts_with("p2=")) { port = 1; n.erase(0, 3); }
         int percent = 100; if (size_t k = n.find('='); k != n.npos) { percent = std::clamp(atoi(n.c_str() + k + 1), 0, 100); n.resize(k); }
@@ -55,7 +56,7 @@ void pads_guard(u32 mask) { guard_mask = mask; guard_until = seconds() + 0.3; } 
 static void read_text();
 static void read_presses() {
     read_text(); if (fed.empty()) return; input::test_keys(); const double t = seconds();
-    for (auto& f : fed) { if (!f.code) { if (t >= f.from) input::feed_mouse((int)f.right, (int)f.down), f.from = 1e30; continue; } if (f.stage == 0 && t >= f.from) input::feed_key(f.code, true), f.stage = 1; else if (f.stage == 1 && t >= f.to) input::feed_key(f.code, false), f.stage = 2; }
+    for (auto& f : fed) { if (!f.code || f.code == input::WHEEL_UP) { if (t >= f.from) f.code ? input::feed_wheel((int)f.down) : input::feed_mouse((int)f.right, (int)f.down), f.from = 1e30; continue; } if (f.stage == 0 && t >= f.from) input::feed_key(f.code, true), f.stage = 1; else if (f.stage == 1 && t >= f.to) input::feed_key(f.code, false), f.stage = 2; }
     std::erase_if(fed, [](const Fed& f) { return f.stage == 2 || f.from > 1e29; });
 }
 static void read_text() {
@@ -77,7 +78,7 @@ static void plug(u32 port) {
         }
         const double now = seconds(); u32 is = 0; u8 give[16]{}; for (auto& x : own) if (now >= x.from && now < x.to) { is |= 1u << x.input; if (x.input < 16) give[x.input] = (u8)(x.percent * 255 / 100); }
         for (u32 i = 0; i < 16; i++) if (give[i] != gave[i]) input::pretend_button(id, kCode[i] < 0 ? input::PAD_L2 + (kCode[i] == -2) : input::PAD_CODE + kCode[i], gave[i] = give[i]);
-        for (u32 a = 0; a < 4; a++) if ((is ^ was) >> (16 + 2 * a) & 3) input::pretend_stick(id, (int)a, is >> (16 + 2 * a) & 1 ? -32768 : is >> (17 + 2 * a) & 1 ? 32767 : 0); was = is;
+        for (u32 a = 0; a < 4; a++) if ((is ^ was) >> (16 + 2 * a) & 3) { int far_ = 100; for (auto& x : own) if (now >= x.from && now < x.to && x.input >= 16 + 2 * a && x.input <= 17 + 2 * a) far_ = x.percent; input::pretend_stick(id, (int)a, (is >> (16 + 2 * a) & 1 ? -32768 : is >> (17 + 2 * a) & 1 ? 32767 : 0) * std::min(far_, 100) / 100); } was = is;      // "rx+=90/2": a stick that does not reach its end
         if (static const bool feels = getenv("TMX_PLUG_FEELS") != nullptr; feels) { static uint16_t low = 0, high = 0; if (const input::Feedback f = input::pretend_feedback(id); f.low != low || f.high != high) log("TMX_PLUG: motors %.2f %.2f", f.low / 65535., f.high / 65535.), low = f.low, high = f.high; }      // tests: what its motors get
         if (const input::Feedback f = input::pretend_feedback(id); f.effects != effects && f.effect.size() >= 32) { effects = f.effects; std::string t; for (int k = 0; k < 2; k++) { t += k ? " | R2" : "L2"; for (int i = 0; i < 11; i++) t += std::format(" {:02X}", f.effect[(k ? 10u : 21u) + i]); } if (t != told) log("TMX_PLUG: %sthe triggers feel %s", port ? "player 2: " : "", (told = t).c_str()); }
     }

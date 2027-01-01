@@ -18,6 +18,7 @@
 #include "menu_texts.h"
 #include "hdr.h"
 #include "new_version.h"
+#include "tricks.h"
 #include "../src/pointer.h"
 #include <rex/ui/menu_cursor.h>
 #include <windowsx.h>
@@ -105,6 +106,7 @@ void overlay_start(bool on) {                                         // after p
     program_ends = [](int code) { if (!code && after == pc::Leave::restart && newer::wanted) std::_Exit(78);      /* start.sh brings the new version then */ if (!code && after == pc::Leave::restart) deck_again(); };      // no launcher waits here to start the game once more
 #endif
     rows_by_hand();
+    pc::on_change([](const std::string& part, const std::string& name, const std::string& v) { if (part == "extras") tricks::set(name, v); }); if (tricks::on()) ov::sign("EXTRAS");
     if (const char* o = getenv("TMX_OVERLAY")) ov::performance(!strcmp(o, "advanced") ? 2 : !strcmp(o, "counter") ? 3 : !strcmp(o, "basic"));
     if (const char* t = getenv("TMX_LEAVE")) { static double at; static std::string how; if (const char* c = strchr(t, ',')) { at = atof(t); how = c + 1; _putenv("TMX_LEAVE="); CloseHandle(CreateThread(nullptr, 0, [](void*) -> DWORD { Sleep((DWORD)(at * 1000)); if (how == "restart") pc::add_update(); else if (how == "setup") pc::setup_again(); else pc::quit(); return 0; }, nullptr, 0, nullptr)); } }
 }

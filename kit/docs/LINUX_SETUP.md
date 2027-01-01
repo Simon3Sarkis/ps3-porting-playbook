@@ -27,6 +27,8 @@ Measured on a Steam Deck (first game, 645 files of translated code, 118 MB of ma
 
 **Names.** `DISC_NAMES` (optional): every file of the disc, [(bytes, name)] or, with `ps3.names_of(text)`, [(bytes, name, sum)]. Images and copies whose names another program has cut get the true ones, and so does an installation that was made of one (`build.names_rightly`). `DISC_NEEDED`, `DISC_FORMS`: what the game cannot do without.
 
+**Programs that are unlocked already.** `FRAMES` (optional): `{SHA-1 of the program: the text that tools/program_frame.py made of it}`, so that a program written by another tool is known too. `opened.py` decides; `find.py` also takes an unlocked program or library that lies by itself, and the library of another of our installations on this device.
+
 **Where it goes.** On a desktop a folder beside the unpacked download, if programs can be started there and there is room; else, and always in Gaming Mode, the home folder. Who has the game keeps the place. Files are chosen in the desktop's own window (`picker.py`), or on our own page.
 
 An Xbox 360 game needs only the steps `disc` and `finish`: leave the others out of `SECONDS` and `encrypted`. NOT TRIED.
@@ -52,11 +54,11 @@ Clang and LLD 20.1.8 of apt.llvm.org with all their libraries (259 MB, 80 packed
 - Repair never deletes first. What is damaged stays until the new one takes its place, or it is said what is needed.
 - The last step (new files take their places) is written down before (`moving.json`) and can be done again from any point.
 - A second name (hard link) for the player's own file means one damage in both. After fetching a damaged file again its sum is compared with the old one.
-- A folder that was begun and not finished is ours too (`~setup/busy`), else going on after a restart begins anew beside it.
+- A folder that was begun and not finished is ours too, else going on after a restart begins anew beside it. **But only when it says so:** `engine/whose.py` is the one place that tells whose a folder is (the name in `files.json`, in `~setup/at work`, the program beside start.sh). Until 30 December 2026 an empty `~setup/busy` was enough, every finished installation kept one, and one port was installed over another one, whose program and data were deleted. Whoever writes a new way to choose a folder asks `desk.not_here`; `build.finish_moving` asks once more before the first file is replaced
 - A Linux may have libavcodec without H.264 (Fedora): outside SteamOS our own decoder is always used. It has to know every kind of film the game has: cellSail's need MPEG-4 part 2 and MP3 too. `linux_setup/pack/pack_films.sh` builds it from the sources, and its `--check FOLDER` belongs into every packing. A library with H.264 alone stopped a released game at its first film on every Linux but SteamOS, and the tests on the Deck could not show it. Play the installed game on another Linux (WSL draws with the processor: allow three minutes) before a release.
 - The software renderer (lavapipe, WSL) shows menus, films and signs right, the scene of a match not. The same shaders, made by our small library, are right on the Deck's chip.
 
 ## Tests
 
-`tests/find_test.py`, `chain_test.py LLVM` (and `mutants.py LLVM [HOW MANY AT ONCE]`: known faults put in, all noticed), `pages_test.py LLVM WINDOW`, `fetch_test.py`, `picker_test.py`, `words_test.py ENGINE GAME`: in Linux, in the home folder of WSL and not on /mnt/f, which takes AUDIO and audio for one folder, a minute each at most, no internet, nothing of a real game.
+`tests/find_test.py`, `chain_test.py LLVM` (and `mutants.py LLVM [HOW MANY AT ONCE]`: known faults put in, all noticed), `pages_test.py LLVM WINDOW`, `easy_test.py LLVM` (copies that are unlocked already, locked or changed; what is fetched; needs tools/program_frame.py), `fetch_test.py`, `picker_test.py`, `words_test.py ENGINE GAME`: in Linux, in the home folder of WSL and not on /mnt/f, which takes AUDIO and audio for one folder, a minute each at most, no internet, nothing of a real game.
 On the Deck: everything behind the lock; the hidden KDE screen (`deckside/hidden.sh` of the first game) shows and drives the real window without the person the port is for seeing it. No test process has the name of the game's program.

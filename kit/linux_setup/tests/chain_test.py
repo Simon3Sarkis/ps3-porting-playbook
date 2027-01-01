@@ -20,7 +20,7 @@ LOG = []
 def tree(d): return {p.relative_to(d).as_posix(): p.read_bytes() for p in sorted(Path(d).rglob('*')) if p.is_file() and p.name not in ('files.json', 'busy') and 'player' not in p.parts and '~setup' not in p.parts and 'llvm' not in p.parts}
 def whole(what, to, version='1.02', of=None):
     L = build.listed(to); T = tree(to); ok(what + ': version', L.get('game') == version, L.get('game')); ok(what + ': list', set(L['files']) >= set(T) and not build.wrong(to), sorted(set(T) ^ set(k for k in L['files'] if 'llvm' not in k))[:5] + build.wrong(to)[:5])
-    ok(what + ': disc', all(T.get('data/game/disc/' + k) == v for k, v in disc.items() if not k.startswith('PS3_UPDATE')) and 'data/game/disc/PS3_UPDATE/PS3UPDAT.PUP' not in T); ok(what + ': program', T.get(f'data/exe/v{version}/EBOOT.elf') == PLAIN[version] and T.get('data/exe/fw/libsre.prx') == PLAIN['lib']); ok(what + ': what the translator lays beside it', T.get('data/exe/fw/libsre.elf') == PLAIN[version][::-1] and 'data/exe/fw/made/one.bin' in T); ok(what + ': update', ('data/game/update/USRDIR/EBOOT.BIN' in T) == (version == '1.02')); ok(what + ': nothing left', not [p for p in (to / '~setup').iterdir() if p.name != 'busy'] and not [p for p in T if '~' in p], os.listdir(to / '~setup'))
+    ok(what + ': disc', all(T.get('data/game/disc/' + k) == v for k, v in disc.items() if not k.startswith('PS3_UPDATE')) and 'data/game/disc/PS3_UPDATE/PS3UPDAT.PUP' not in T); ok(what + ': program', T.get(f'data/exe/v{version}/EBOOT.elf') == PLAIN[version] and T.get('data/exe/fw/libsre.prx') == PLAIN['lib']); ok(what + ': what the translator lays beside it', T.get('data/exe/fw/libsre.elf') == PLAIN[version][::-1] and 'data/exe/fw/made/one.bin' in T); ok(what + ': update', ('data/game/update/USRDIR/EBOOT.BIN' in T) == (version == '1.02')); ok(what + ': nothing left', not (to / '~setup').exists() and not [p for p in T if '~' in p], sorted((to / '~setup').glob('*')))
     if of: ok(what + ': the same bytes', T == of, [k for k in T.keys() | of.keys() if T.get(k) != of.get(k)][:5])
     return T
 try:
@@ -156,6 +156,91 @@ try:
     try: install(H1, stop=lambda: bool(said) and said[-1][0] == 'disc' and said[-1][1] > .7)
     except build.Stopped: pass
     ok('stopped in the disc: found again', H1 in DK.found() and DK.place(R) == H1 and not (H1 / 'files.json').exists(), (DK.found(), DK.place(R))); far = R / 'some/where/else'; far.mkdir(parents=True); (far / '~setup').mkdir(); (far / '~setup/busy').write_text(''); DK.remember(far); ok('a place of one\'s own is remembered', far in DK.found()); (B / 'place.txt').unlink(); need = build.Install(G, B, H1, parts()).need(); ok('less room is needed for the rest', need < build.Install(G, B, R / 'new', parts()).need()); install(H1); whole('gone on with', H1, of=first)
+    # another game with the same setup (30 December 2026: one was installed over another one, whose program and data were deleted). A folder of it stays as it is, byte for byte, whichever way it was chosen
+    import whose; import made_game; G2 = made_game.G2; O = R / 'others'; O.mkdir(); every = lambda d: {p.relative_to(d).as_posix(): (os.readlink(p) if p.is_symlink() else p.read_bytes() if p.is_file() else None) for p in sorted(Path(d).rglob('*'))}
+    ok('a finished installation leaves no mark', not (A / '~setup').exists() and not (H1 / '~setup').exists()); ok('its list says whose it is', build.listed(A).get('program') == 'made-up'); ok('and it is known', whose.whose(A, G) == whose.OURS and whose.whose(A, G2) == whose.OTHER)
+    def make_other(name, g, marks, busy='', from_=A):                  # an installation of game g; marks: as from today on, or as before it
+        d = O / name; shutil.copytree(from_, d, symlinks=True); L = build.listed(d); shutil.rmtree(d / 'player', ignore_errors=True); shutil.rmtree(d / '~setup', ignore_errors=True)
+        if g.PROGRAM != 'made-up': os.rename(d / 'made-up', d / g.PROGRAM); L['files'][g.PROGRAM] = L['files'].pop('made-up')
+        write(d / 'only of this one.dat', name); L['files']['only of this one.dat'] = [len(name), zlib.crc32(name.encode())]; L['program'] = g.PROGRAM
+        if not marks: del L['program']; write(d / '~setup/busy', busy)
+        write(d / 'files.json', json.dumps(L)); write(d / 'player/dev_hdd0/save', 'saves of ' + name); write(d / 'player/setup.txt', f'10:00:00 SteamOS\n10:00:01 {g.TITLE} 1.0.0: version 1.02, into X; over nothing, 4 jobs, plan {{}}\n'); return d
+    def steam(*folders): f = R / '.local/share/Steam/userdata/1/config/shortcuts.vdf'; write(f, b'\0shortcuts\0' + b''.join(b'\0%d\0\x01Exe\0"%s/start.sh"\0\x08' % (i, os.fsencode(str(d))) for i, d in enumerate(folders)) + b'\x08\x08')
+    def safe(what, d, g):
+        k, was = desk.Desk(g), every(d); steam(d); k.remember(d); ok(what + ': not found as ours', d not in k.found() and not k.installed_at(d) and d in [*k.from_steam()] and d in [*k.remembered()], k.found()); ok(what + ': said when it is chosen', 'Another game' in k.not_here(d), k.not_here(d))
+        for how in ('install', 'repair'):
+            try: build.Install(g, B, d, parts(), lambda *a: None, lambda: False, LOG.append, 4, False); i = build.Install(g, B, d, parts(), lambda *a: None, lambda: False, LOG.append, 4, False); i.repair = how == 'repair'; i.run(); ok(f'{what}: {how} is refused', False, 'it went through')
+            except build.No as e: ok(f'{what}: {how} is refused', 'Another game' in str(e), e)
+        ok(what + ': nothing of its list is taken over', build.Install(g, B, d, none).had == {}); ok(what + ': byte for byte as before', every(d) == was, sorted(set(every(d).items()) ^ set(was.items()))[:3]); (B / 'place.txt').unlink(); return d
+    for me, it in ((G, G2), (G2, G)):
+        n_ = f'{it.TITLE} by {me.TITLE}'; safe(n_ + ', old', make_other(n_ + ' old', it, False), me); safe(n_ + ', new', make_other(n_ + ' new', it, True), me)
+        d = make_other(n_ + ' no list', it, False); (d / 'files.json').unlink(); safe(n_ + ', its list is gone', d, me)
+        d = make_other(n_ + ' broken', it, False); write(d / 'files.json', '{"version'); safe(n_ + ', its list is broken', d, me)
+        d = make_other(n_ + ' moving', it, False); L = build.listed(d); (d / 'files.json').unlink(); (d / 'start.sh').unlink(); (d / it.PROGRAM).unlink(); (d / 'player/setup.txt').unlink(); write(d / '~setup/moving.json', json.dumps(dict(put=['start.sh'], links={}, gone=['only of this one.dat'], list=L))); write(d / '~setup/new/start.sh', b'x'); safe(n_ + ', switched off while its files were moved', d, me)
+        d = make_other(n_ + ' list only', it, False); (d / 'start.sh').unlink(); (d / it.PROGRAM).unlink(); (d / 'player/setup.txt').unlink(); safe(n_ + ', only its list is left', d, me)
+        d = O / (n_ + ' begun'); write(d / '~setup/at work', it.PROGRAM + '\n'); write(d / '~setup/objects/x.o', b'x'); safe(n_ + ', begun', d, me)
+        d = O / (n_ + ' begun old'); write(d / '~setup/busy', b''); write(d / 'player/setup.txt', f'10:00:01 {it.TITLE} 1.0.0: version 1.02, into X; over nothing\n'); safe(n_ + ', begun by an old setup', d, me)
+        d = O / me.FOLDER; shutil.copytree(make_other(n_ + ' name', it, False), d, symlinks=True); k = desk.Desk(me); ok(n_ + ', in a folder with our name: beside it', k.place(O) == O / (me.FOLDER + '-2') and d not in k.found()); safe(n_ + ', in a folder with our name', d, me); shutil.rmtree(d)
+    # the check is asked again directly before anything is replaced: another game that comes there meanwhile
+    d = O / 'meanwhile'; o = make_other('meanwhile one', G2, True); put = []
+    def in_between(at, *a):
+        if at == 'disc' and not put: put.append(1); [shutil.copy2(o / x, d / x) for x in ('files.json', 'other-one', 'only of this one.dat')]
+    try: build.Install(G, B, d, parts(), in_between, lambda: False, LOG.append, 4, False).run(); ok('another game comes meanwhile', False, 'it went through')
+    except build.No as e: ok('another game comes meanwhile', 'Another game' in str(e) and all((d / x).read_bytes() == (o / x).read_bytes() for x in ('files.json', 'other-one', 'only of this one.dat')) and not (d / 'made-up').exists(), e)
+    ok('refused: our mark does not stay in the folder of the other game', not (d / '~setup/at work').exists() and not (d / '~setup/busy').exists()); i = build.Install(G2, B, d, none); i.finished = False; i.work.mkdir(exist_ok=True); i.lock(); i.unlock(); ok('and the other game can go on there', whose.whose(d, G2) == whose.OURS)
+    (d / '~setup/at work').write_text('made-up\n'); i.lock(); ok('a foreign mark closes nobody out of their own folder', (d / '~setup/at work').read_text() == 'other-one\n'); i.finished = True; i.unlock()
+    # the original loss from start to end: a setup before 30 December 2026 was at work over a finished other game and was cut off at any point of its last step: its list is gone, "gone" has the other game's files. The new setup looks, and then installs: nothing of the other game is deleted
+    for cut, me, it in ((0, G, G2), (2, G, G2), (99, G, G2), (2, G2, G)):
+        d = make_other(f'loss {cut} {me.PROGRAM}', it, False); theirs = build.listed(d); src = make_other(f'loss new {cut} {me.PROGRAM}', me, False); L = build.listed(src); del L['files']['only of this one.dat']; w = d / '~setup'; put = ['start.sh', me.PROGRAM, 'code.so', 'data/exe/cfg']
+        for x in put: (w / 'new' / x).parent.mkdir(parents=True, exist_ok=True); shutil.copy2(src / x, w / 'new' / x)
+        gone = [x for x in theirs['files'] if x not in L['files']] + ['data/game/disc/of the other.dat']; write(d / gone[-1], b'theirs'); write(w / 'moving.json', json.dumps(dict(put=put, links={}, gone=gone, list=L))); (d / 'files.json').unlink(); [os.replace(w / 'new' / x, d / x) for x in put[:cut]]
+        rest = lambda: all((d / x).is_file() for x in [it.PROGRAM, 'only of this one.dat', gone[-1]]) and it.PROGRAM in gone and (d / 'player/dev_hdd0/save').is_file(); ok(f'{d.name}: before', rest(), gone)
+        for _again in (0, 1): build.Install(me, B, d, none); ok(f'{d.name}: looked at, nothing deleted', rest() and build.listed(d).get('files', {}).keys() == L['files'].keys() and not (w / 'at work').exists(), os.listdir(w))
+        ok(f'{d.name}: a setup of old in this folder finds nothing to delete', json.loads((w / 'moving.json').read_text())['gone'] == [])
+        if me is G and cut == 2:                                       # stopped after the look: the next one still says it
+            said.clear()
+            try: install(d, repair=True, stop=lambda: bool(said) and said[-1][0] == 'finish')
+            except build.Stopped: pass
+            ok(f'{d.name}: stopped, nothing deleted', rest() and (w / 'left.json').is_file(), os.listdir(w))
+        LOG.clear()
+        if me is G: i = install(d, repair=True); ok(f'{d.name}: installed, nothing of the other game deleted, and it is said', rest() and len(i.left) == len(gone) and any('may be of another game' in x for x in LOG) and str(len(gone)) in i.left_words() and not build.wrong(d) and not w.exists(), (i.left, os.listdir(d)))
+    # cut off before the other game's own setup was replaced: the folder is still that game's, and not a byte changes
+    d = make_other('loss at the very beginning', G2, False); write(d / 'setup/game/game.py', "PROGRAM = 'other-one'\n"); src = make_other('loss at the very beginning new', G, False); L = build.listed(src); write(d / '~setup/new/start.sh', b'new'); write(d / '~setup/moving.json', json.dumps(dict(put=['start.sh'], links={}, gone=['other-one', 'only of this one.dat'], list=L))); (d / 'files.json').unlink(); safe('cut off at the very beginning', d, G); ok('and its owner may go on there', whose.whose(d, G2) == whose.OURS and desk.Desk(G2).installed_at(d))
+    # and the whole way with nothing cut off: the other game stands in Steam's list with its old mark; ours is brought up to date in its own folder, with files to delete; the loop deletes ours and only ours
+    d = make_other('finished other game', G2, False); own = make_other('ours with an old file', G, True); steam(d, own); was = every(d); at = DK.found()[0]; ok('of the two ours is found', at == own); install(at); ok('ours deleted its own old file, the other game is as it was', not (own / 'only of this one.dat').exists() and every(d) == was and not build.wrong(own)); (R / '.local/share/Steam/userdata/1/config/shortcuts.vdf').unlink()
+    # a new setup was cut off in its last step: a look puts the files into their places and deletes nothing; the next installation does the deleting
+    d = make_other('cut off by a new one', G, True); L = build.listed(d); del L['files']['only of this one.dat']; write(d / '~setup/at work', 'made-up\n'); write(d / '~setup/new/code.so', (d / 'code.so').read_bytes()); write(d / '~setup/moving.json', json.dumps(dict(put=['code.so'], links={}, gone=['only of this one.dat'], list=L))); (d / 'files.json').unlink(); build.Install(G, B, d, none); ok('only looked: nothing is deleted', (d / 'only of this one.dat').is_file() and (d / 'files.json').is_file()); i = install(d); ok('installed: now it is deleted', not (d / 'only of this one.dat').exists() and not i.left and not (d / '~setup').exists())
+    # ours without the new marks, as every installation before today: found, brought up to date, its old file goes, and the mark of old goes too
+    d = make_other('ours of old', G, False); steam(d); ok('ours of old: found', DK.found()[:1] == [d] and DK.installed_at(d) and not DK.not_here(d), DK.found()); install(d); whole('ours of old, brought up to date', d); ok('ours of old: its own old file goes, the save stays', not (d / 'only of this one.dat').exists() and (d / 'player/dev_hdd0/save').read_bytes() == b'saves of ours of old' and not (d / '~setup').exists()); (R / '.local/share/Steam/userdata/1/config/shortcuts.vdf').unlink()
+    # stopped ones of ours: with the name, and without it as by an old setup; both are gone on with
+    for old_ in (False, True):
+        d = O / f'stopped {old_}'; said.clear()
+        try: install(d, stop=lambda: bool(said) and said[-1][0] == 'disc' and said[-1][1] > .7)
+        except build.Stopped: pass
+        ok(f'stopped, {old_}: says whose it is', (d / '~setup/at work').read_text() == 'made-up\n' and DK.installed_at(d) and not desk.Desk(G2).installed_at(d))
+        if old_: (d / '~setup/at work').unlink(); (d / '~setup/busy').write_text(''); ok('stopped by an old setup: still ours', DK.installed_at(d) and not DK.not_here(d)); said.clear()
+        if old_:
+            try: install(d, stop=lambda: bool(said) and said[-1][0] == 'disc' and said[-1][1] > .8)
+            except build.Stopped: pass
+            ok('stopped again: the mark of old is gone, setups of old do not take it for theirs', (d / '~setup/at work').is_file() and not (d / '~setup/busy').exists())
+        LOG.clear(); install(d); whole(f'stopped, {old_}: gone on with', d, of=first); ok(f'stopped, {old_}: nothing compiled twice, no mark left', '13 files, 13 of them were compiled already' in LOG and not (d / '~setup').exists(), [x for x in LOG if 'compiled' in x])
+    # what the independent reader found: each of them once
+    d = make_other('ours without its program', G, True); (d / 'made-up').unlink(); ok('ours without its program: found by its list', DK.installed_at(d)); install(d); whole('ours without its program, installed again', d)
+    d = make_other('ours, list and program lost', G, True); (d / 'made-up').unlink(); (d / 'files.json').unlink(); write(d / 'setup/game/game.py', "PROGRAM = 'made-up'\n"); ok('ours, list and program lost: its own setup says it', whose.whose(d, G) == whose.OURS and whose.whose(d, G2) == whose.OTHER)
+    class GX(G2): TITLE_ID = G2.TITLE_ID
+    d = O / 'only data'; shutil.copytree(A / 'data', d / 'data', symlinks=True); write(d / 'player/dev_hdd0/save', b's'); ok('data and saves without any word: the number of the disc says it', whose.whose(d, GX) == whose.OTHER and 'Another game' in desk.Desk(GX).not_here(d) and whose.whose(d, G) == whose.OURS)
+    d = O / 'data of nobody'; write(d / 'data/x', b's'); ok('a folder data is no reason to go there', 'other files' in DK.not_here(d))
+    d = O / 'home of a player'; write(d / 'start.sh', b'mine'); ok('a start.sh of the player\'s own is no game', whose.whose(d, G) == whose.NOBODY and DK.place(d) == d / 'MadeUp' and not DK.not_here(DK.place(d)) and 'other files' in DK.not_here(d))
+    for t in ('[]', '5', '{"files": 3}', 'null'): d = O / 'odd'; write(d / 'files.json', t); write(d / 'start.sh', b''); write(d / 'made-up', b''); write(d / '~setup/moving.json', t); ok(f'a list that says {t}', build.Install(G, B, d, none).had == {} and DK.installed_at(d)); shutil.rmtree(d)
+    if os.geteuid(): d = make_other('nobody may look', G, True); steam(d); d.chmod(0); ok('a folder that cannot be looked into ends no search', d not in DK.found()); d.chmod(0o755); (R / '.local/share/Steam/userdata/1/config/shortcuts.vdf').unlink()
+    d = O / 'both at work'; i = build.Install(G, B, d, parts(), lambda *a: None, lambda: False, LOG.append, 4, False); i.finished = False; i.work.mkdir(parents=True); i.lock()      # as setups before 30 December 2026 take it: open(busy, 'w'), and is_file() to know it
+    try: open(d / '~setup/busy', 'w').close(); ok('a setup of old does not begin beside us', False)
+    except IsADirectoryError: ok('a setup of old does not begin beside us, nor takes it for its own', not (d / '~setup/busy').is_file())
+    i.unlock(); ok('stopped: only the name stays', sorted(p.name for p in (d / '~setup').iterdir()) == ['at work']); (d / '~setup/at work').write_text('other-one\n')
+    try: i.lock(); ok("another one's name in the mark", False)
+    except build.No: ok("another one's name in the mark stays", (d / '~setup/at work').read_text() == 'other-one\n')
+    # an old mark beside things that are nobody's: no installation of ours, and nothing is written there
+    d = O / 'a folder of the player'; write(d / '~setup/busy', b''); write(d / 'holiday.jpg', b'x'); ok('an old mark alone is not enough', not DK.installed_at(d) and 'other files' in DK.not_here(d))
     # a file that cannot be read does not end the search
     bad_ = R / 'closed'; write(bad_ / 'x/PS3_GAME/PARAM.SFO', disc['PS3_GAME/PARAM.SFO']); (bad_ / 'x/PS3_GAME/PARAM.SFO').chmod(0); l = parts(bad_); (bad_ / 'x/PS3_GAME/PARAM.SFO').chmod(0o644); ok('a closed file', l['game'] is None)
     # what is wrong is said, and nothing counts as installed
@@ -167,7 +252,7 @@ try:
     d = dict(disc); d['PS3_GAME/USRDIR/EBOOT.BIN'] = lock(PLAIN['1.00'][:-1] + b'?'); write(R / 'y/Made Up.iso', M.iso(d)); p = parts(R / 'y'); p |= dict(system=parts()['system'], update=None); fails('another program', 'not what this port was made from', p); d = dict(disc); del d['PS3_GAME/USRDIR/D3/BIG3.DAT']; write(R / 'z/Made Up.iso', M.iso(d)); p = parts(); p['game'] = parts(R / 'z')['game']; fails('a file is missing on the disc', '13 of 14', p)
     old = R / 'old rpcs3'; old.mkdir(); (old / '~setup/rpcs3').mkdir(parents=True); write(old / '~setup/rpcs3/too_old', b''); fails('an old RPCS3', 'too old', parts(), old); write(B2 / 'include/a.h', '#define A (\n'); fails('the compiler says no', 'did not work', parts(), bin_=B2)
     room = shutil.disk_usage; shutil.disk_usage = lambda p: type('U', (), dict(free=1000))(); fails('no room', 'not enough room', parts()); shutil.disk_usage = room
-    Z = R / 'two at once'; Z.mkdir(); (Z / '~setup').mkdir(); import fcntl; f = open(Z / '~setup/busy', 'w'); fcntl.flock(f, fcntl.LOCK_EX); fails('two at once', 'already', parts(), Z); f.close(); install(Z); whole('and then alone', Z, of=first)
+    Z = R / 'two at once'; Z.mkdir(); (Z / '~setup').mkdir(); import fcntl; f = open(Z / '~setup/busy', 'w'); fcntl.flock(f, fcntl.LOCK_EX); fails('two at once', 'already', parts(), Z); f.close(); f = open(Z / '~setup/at work', 'w'); fcntl.flock(f, fcntl.LOCK_EX); fails('two at once, by name', 'already', parts(), Z); f.close(); install(Z); whole('and then alone', Z, of=first)
     # a copy of the disc without a file nothing needs (copying tools add such files, so copies differ in their number): a game that names what it needs takes it
     class N(G): DISC_NEEDED = ('PS3_GAME/PARAM.SFO', 'PS3_GAME/USRDIR/EBOOT.BIN', 'PS3_GAME/USRDIR/cfg.sdat')
     less = {k: v for k, v in disc.items() if k != 'PS3_GAME/USRDIR/D3/BIG3.DAT'}; write(R / 'less/Made Up.iso', M.iso(less)); p = parts(); p['game'] = find.Finder(N, R / 'less', R / 'nobody', only_here=True).look()['game']; J = R / 'fewer files'

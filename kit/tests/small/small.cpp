@@ -5,6 +5,7 @@
 #include "handover.h"
 #include "programs.h"
 #include "rt.h"
+#include "tricks.h"
 #include <cstdarg>
 #include <cstring>
 #include <iterator>
@@ -40,9 +41,14 @@ int main(int n, char** a) {
     }
     if (what == "imports") { static const ImportEntry none[4096]{}; static CodeEntry nobody{}; made_parts = 1; made_part = { &nobody, 0, 0x2000000, 0x2000010, 0, none, (u32)atoi(a[2]), (u32)atoi(a[3]), "libboat" }; module_code(0); puts("room for all"); }      // imports COUNT FIRST
     if (what == "handover") {                                          // handover TIMES [PATH]: the programs start each other in turns, and what is handed over grows by one letter; "wait" in place of a path: the child says who it is and stays
-        if (int r = supervise("box/deeper"); r >= 0) { printf("ended with %d\n", r); return r; } const auto b = handed_over(); const u32 k = (u32)b.size(), times = (u32)atoi(a[2]); bool right = true; for (u32 i = 0; i < k; i++) right &= b[i] == (u8)(i * 7);
-        printf("program %u, round %s, %u bytes%s\n", program_running, getenv("TMX_ROUND") ? getenv("TMX_ROUND") : "-", k, right ? "" : ", WRONG"); if (n > 3 && !strcmp(a[3], "wait")) { printf("process %lu\n", GetCurrentProcessId()); fflush(stdout); Sleep(60000); } if (k >= times) { fflush(stdout); return 5; }
-        std::vector<u8> next(k + 1); for (u32 i = 0; i <= k; i++) next[i] = (u8)(i * 7); hand_over(n > 3 ? a[3] : game_file().programs[1 - program_running].start, next.data(), k + 1);
+        if (!getenv("TMX_ROUND")) { puts("begins"); fflush(stdout); } if (int r = supervise("box/deeper"); r >= 0) { printf("ended with %d\n", r); return r; } const auto b = handed_over(); const u32 k = (u32)b.size(), times = (u32)atoi(a[2]); bool right = true; for (u32 i = 0; i < k; i++) right &= b[i] == (u8)(i * 7);
+        printf("program %u, round %s, %u bytes%s\n", program_running, getenv("TMX_ROUND") ? getenv("TMX_ROUND") : "-", k, right ? "" : ", WRONG"); if (n > 3 && !strcmp(a[3], "wait")) { printf("process %lu\n", GetCurrentProcessId()); fflush(stdout); Sleep(60000); } if (k >= times) { if (n > 3 && !strcmp(a[3], "extras")) { const char* e = getenv("TMX_EXTRAS_NOW"); printf("extras %s\n", e ? e : "-"); } fflush(stdout); return 5; }
+        const bool extras = n > 3 && !strcmp(a[3], "extras"); if (extras) { const char* e = getenv("TMX_EXTRAS_NOW"); printf("extras %s\n", e ? e : "-"); fflush(stdout); if (!k) SetEnvironmentVariableA("TMX_EXTRAS_NOW", "6"), _putenv("TMX_EXTRAS_NOW=6"); }      // as tricks::decide in the first program
+        std::vector<u8> next(k + 1); for (u32 i = 0; i <= k; i++) next[i] = (u8)(i * 7); hand_over(n > 3 && !extras ? a[3] : game_file().programs[1 - program_running].start, next.data(), k + 1);
+    }
+    if (what == "extras") {                                            // extras FILE,FILE [PATH ..]: one start of a game that has them
+        tricks::here = true; for (char* f = strtok(a[2], ","); f; f = strtok(nullptr, ",")) tricks::files().push_back(f); tricks::decide(paths.user); tricks::start(); printf("extras %d, invincible %d\n", tricks::on(), tricks::on(tricks::INVINCIBLE)); tricks::set("invincible", "1"); printf("then %d\n", tricks::on(tricks::INVINCIBLE));
+        for (int i = 3; i < n; i++) { std::wstring w; u64 r = host_path(a[i], false, w); printf("%s -> %s\n", a[i], r ? "no such place" : narrow(w).c_str()); }
     }
     if (what == "programs") { auto f = gpu::find_programs(game_file().program_files(), {}, 1); for (auto& p : f.programs) printf("program of %zu bytes, begins with %02X\n", p.text.size(), p.text[0]); for (auto& t : f.trouble) printf("trouble %s\n", t.c_str()); }
 }

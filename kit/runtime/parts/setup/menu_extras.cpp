@@ -2,6 +2,7 @@
 #include "menu_texts.h"
 #include "../../launcher/src/bring_saves.h"
 #include "../../launcher/src/report.h"
+#include <algorithm>
 #include <atomic>
 #include <memory>
 #include <mutex>
@@ -23,7 +24,7 @@ int number_in(const string& id) { return atoi(id.c_str() + id.find(':') + 1); }
 More page(const string& id, bool match) {
     More p; std::lock_guard l(m);
     if (id == "saves") {
-        p.title = "SAVED GAMES"; for (size_t i = 0; i < found.size(); i++) p.lines.push_back({ "ask:" + std::to_string(i), filled(tr("SAVED GAME %1"), std::to_string(i + 1)), ui::day_of(found[i].written), false, about(found[i]) + "  " + tr("It is copied. Nothing in RPCS3 is moved or changed.") });
+        p.title = "SAVED GAMES"; for (size_t i = 0; i < found.size(); i++) p.lines.push_back({ "ask:" + std::to_string(i), filled(tr("SAVED GAME %1"), std::to_string(i + 1)), ui::day_of(found[i].written), false, about(found[i]) + "  " + tr(found[i].won ? "It is copied, and your trophies with it. Nothing in RPCS3 is moved or changed." : "It is copied. Nothing in RPCS3 is moved or changed.") });
         if (OldSave own; ui::own_save(user, own)) p.lines.push_back({ "", "YOUR SAVED GAME HERE", ui::day_of(own.written), true, about(own) }); if (found.empty()) p.lines.push_back({ "", "NOTHING WAS FOUND", "", true, "" });
         if (!wrong.empty()) for (auto& x : p.lines) x.hint = tr(wrong);
     } else if (id.starts_with("ask:")) {
@@ -44,7 +45,7 @@ string ok(const string& id) {                                         // what a 
 }
 void extras_into(Outside& o, const fs::path& u, bool set_up) {
     { std::lock_guard l(m); user = u; std::error_code e; if (user.is_relative()) user = fs::absolute(user, e); } if (set_up) look_for_saves();
-    o.more_on_system = [set_up] { vector<MoreLine> v; std::lock_guard l(m); if (set_up && !found.empty()) v.push_back({ "saves", "SAVED GAMES FROM RPCS3", "", false, tr("Brings a saved game over from your RPCS3. It is copied, nothing there is changed.") }); v.push_back({ "report", "SAVE A REPORT", "", false, tr("Logs and settings in one file, for somebody who helps. You see what is in it, and nothing is sent.") }); return v; };
+    o.more_on_system = [set_up] { vector<MoreLine> v; std::lock_guard l(m); if (set_up && !found.empty()) v.push_back({ "saves", "SAVED GAMES FROM RPCS3", "", false, tr(std::any_of(found.begin(), found.end(), [](auto& s) { return s.won > 0; }) ? "Brings a saved game and your trophies over from your RPCS3. They are copied, nothing there is changed." : "Brings a saved game over from your RPCS3. It is copied, nothing there is changed.") }); v.push_back({ "report", "SAVE A REPORT", "", false, tr("Logs and settings in one file, for somebody who helps. You see what is in it, and nothing is sent.") }); return v; };
     o.more = page; o.more_ok = ok; o.more_news = [] { return news.load(); };
 }
 }

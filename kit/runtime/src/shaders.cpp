@@ -132,6 +132,7 @@ R"(float dot0(vec3 a, vec3 b) { precise vec3 p = mul0(a, b); precise float r = p
 float dot0(vec4 a, vec4 b) { precise vec4 p = mul0(a, b); precise float r = p.x + p.y + p.z + p.w; return r; }
 )" },
     { "rcp(", "float rcp(float x) { return x == 0.0 ? uintBitsToFloat(0x7F800000u | floatBitsToUint(x) & 0x80000000u) : 1.0 / x; }\n" },
+    { "held(", "float held(float depth, float way) { return way > 3.5 ? depth : clamp(depth, 0.0, 1.0); }\n" },
     { "rcc(", "float rcc(float x) { float a = clamp(1.0 / max(abs(x), 1.17549435e-38), 5.42101086e-20, 1.84467441e19); return (floatBitsToUint(x) & 0x80000000u) != 0u ? -a : a; }\n" },
     { "rsq(", "float rsq(float x) { return x == 0.0 ? uintBitsToFloat(0x7F800000u) : inversesqrt(abs(x)); }\n" },
     { "log_parts(", "vec4 log_parts(float x) { x = abs(x); if (x == 0.0) return vec4(uintBitsToFloat(0xFF800000u), 1.0, uintBitsToFloat(0xFF800000u), 1.0); float l = log2(x), e = floor(l); return vec4(e, x / exp2(e), l, 1.0); }\n" },
@@ -452,7 +453,9 @@ struct FragmentTranslator {
         u32 u = i.unit(), o = i.op(); textures |= 1u << u; char which[8]; Source c = operand(i, 0); string name = "texture" + n(u) + (general ? kind_name(t) : ""), scale = "texture_scale[" + n(u) + "].", divide = o == F_TXP ? " / away(" + c.take("w") + ")" : "";
         bool cube = t.type == VK_IMAGE_VIEW_TYPE_CUBE, deep = t.type == VK_IMAGE_VIEW_TYPE_3D, line = t.type == VK_IMAGE_VIEW_TYPE_1D; string at;
         if (line) at = c.take("x") + divide + " * " + scale + "x"; else if (cube) at = c.take("xyz"); else at = c.take("xy") + divide + " * " + scale + "xy";
-        if (t.compare && !deep) { string depth = c.take("z") + (cube ? "" : divide); at = cube ? "vec4(" + at + ", 1.0)" : line ? "vec3(" + at + ", 0.0, " + depth + ")" : "vec3(" + at + ", " + depth + ")"; } else if (deep) at = "vec3(" + at + ", " + c.take("z") + divide + " * " + scale + "z)";     // a cube has no room for the depth: never compared by this game
+        // What is compared is held to 0..1: the chip's depth is a whole number of 24 or 16 bits and ends at 1, and Vulkan does the same for such pictures (D24, D16), but not for depth in floats, which AMD's cards need. A game's own depths in floats (formats 91 and 93) go above 1 and are left alone:
+        // texture_scale.z is 4 higher for them. Without it everything behind the far end of a lamp lay in shade there, with straight edges on the screen where the lamp's tile ended (a Radeon 780M and the Steam Deck, 1 January 2027; right on NVIDIA)
+        if (t.compare && !deep) { string depth = cube ? c.take("z") : "held(" + c.take("z") + divide + ", " + scale + "z)"; at = cube ? "vec4(" + at + ", 1.0)" : line ? "vec3(" + at + ", 0.0, " + depth + ")" : "vec3(" + at + ", " + depth + ")"; } else if (deep) at = "vec3(" + at + ", " + c.take("z") + divide + " * " + scale + "z)";     // a cube has no room for the depth: never compared by this game
         string r; if (o == F_TXB) r = "texture(" + name + ", " + at + ", " + operand(i, 1).take("x") + ")"; else if (o == F_TXL && !(t.compare && cube)) r = "textureLod(" + name + ", " + at + ", " + operand(i, 1).take("x") + ")";
         else if (o == F_TXD) { strcpy(which, cube || deep ? "xyz" : line ? "x" : "xy"); string dx = operand(i, 1).take(which), dy = operand(i, 2).take(which); if (line) { dx += " * " + scale + "x"; dy += " * " + scale + "x"; } else if (!cube) { dx += " * " + scale + which; dy += " * " + scale + which; } r = "textureGrad(" + name + ", " + at + ", " + dx + ", " + dy + ")"; }
         else r = "texture(" + name + ", " + at + ")";

@@ -153,12 +153,13 @@ class Iso(Names):
             r += b
             if len(r) >= most: break
         return r[:most]
+BESIDE = set()                                                         # folders beside PS3_GAME that game.INSTEAD names (app.py)
 class Folder(Names):                                                          # a copy of the disc as a folder, with the same words as Iso
     def __init__(self, path):
         self.path = Path(path); self.end = self.size = 0; self.files = {}; self.own = {}
         for d, sub, names in os.walk(self.path):
             r = os.path.relpath(d, self.path).replace(os.sep, '/')
-            if r == '.': sub[:] = [s for s in sub if s == 'PS3_GAME']; names = [n for n in names if n == 'PS3_DISC.SFB']      # only the disc itself, not what somebody has put beside it
+            if r == '.': sub[:] = [s for s in sub if s == 'PS3_GAME' or s in BESIDE]; names = [n for n in names if n == 'PS3_DISC.SFB']      # only the disc itself, not what somebody has put beside it
             for n in names: p = os.path.join(d, n); self.files[(n if r == '.' else f'{r}/{n}')] = [(0, os.path.getsize(p))]
     def close(self): pass
     def __enter__(self): return self
@@ -181,6 +182,10 @@ def lacking(disc, game):                                               # (name, 
         state = [[(n, q is not None) for n, size in form if (q := disc.find(n)) is None or disc.bytes(q) != size] for form in forms]
         if all(state): k = max(range(len(forms)), key=lambda i: sum(disc.find(n) is not None for n, _s in forms[i])); return state[k][0]      # the form of which the most is there says what is wrong
     return None
+def instead(disc, game, name):                                        # a file of the disc, or the one that game.INSTEAD names, {name: (bytes, other name)}, when that has the right size and the first has not: some copies keep the untouched program in a folder beside
+    q = disc.find(name); size_, other = getattr(game, 'INSTEAD', {}).get(name, (0, ''))
+    if other and (not q or disc.bytes(q) != size_) and (o := disc.find(other)) and disc.bytes(o) == size_: return o
+    return q
 def disc_id(disc):                                                     # PS3_DISC.SFB can be read even on an encrypted disc: "BCUS-98106" stands in it
     n = disc.find('PS3_DISC.SFB'); b = disc.read(n, 0x230) if n else b''; v = b[0x220:0x230].split(b'\0')[0].decode('latin1').replace('-', '') if b[:4] == b'.SFB' and len(b) == 0x230 else ''; return v if len(v) == 9 else ''
 class Package:

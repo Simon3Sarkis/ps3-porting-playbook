@@ -64,14 +64,14 @@ class Rpcs3:
             if code or not (at / 'squashfs-root/AppRun').exists(): raise Failed('unpack', self.program.name, said[-600:])
             mark.write_text(which)
         self.exe = at / 'squashfs-root/AppRun'
-    def start(self, *words, folder=None, seconds=90, alive=None):        # alive(): a number that grows while it works; seconds without a change are too many
+    def start(self, *words, folder=None, seconds=90, alive=None, give=None):        # alive(): a number that grows while it works; seconds without a change are too many
         self.open(); last = [time.time(), None]; slow = []
         def stop():
             if self.stop(): return True
             if alive and (n := alive()) != last[1]: last[:] = [time.time(), n]
             if time.time() - last[0] > seconds: slow.append(1); return True
             return False
-        try: code, said = child.run([self.exe, *words], folder or self.work, stop, self.env())
+        try: code, said = child.run([self.exe, *words], folder or self.work, stop, self.env(), give=give)
         except child.Ended:
             if slow: raise Failed('slow', words[0]) from None
             raise ps3.Stopped from None
@@ -95,10 +95,19 @@ class Rpcs3:
         try: os.link(p, to)
         except OSError: os.symlink(Path(p).resolve(), to)
         return to
-    def decrypt(self, data, name, out):                                # bytes of an encrypted file, its name, the name RPCS3 gives what comes out
-        at = self.work / 'in'; at.mkdir(parents=True, exist_ok=True); (at / name).unlink(missing_ok=True); (at / out).unlink(missing_ok=True); (at / name).write_bytes(data); _code, said = self.start('--decrypt', name, folder=at)
-        if not (at / out).is_file(): raise Failed('decrypt', name, said[-900:])
-        b = (at / out).read_bytes(); (at / name).unlink(); (at / out).unlink(); return b
+    def decrypt(self, data, name, out, give=None):                     # bytes of an encrypted file, its name, the name RPCS3 gives what comes out
+        at = self.work / 'in'; at.mkdir(parents=True, exist_ok=True); (at / out).unlink(missing_ok=True); (at / name).write_bytes(data)
+        try:
+            _code, said = self.start('--decrypt', name, folder=at, give=give)
+            if not (at / out).is_file(): raise Failed('decrypt', name, said[-900:])
+            return (at / out).read_bytes()
+        except Failed as e:
+            if give is not None: raise Failed(e.why, e.what) from None   # without its words
+            raise
+        finally:                                                       # in every way out. What it was told is kept nowhere, so what it noted then is not kept either
+            (at / name).unlink(missing_ok=True); (at / out).unlink(missing_ok=True)
+            if give is not None:
+                for l in [*self.own.rglob('RPCS3.log*'), *self.own.rglob('TTY.log')]: l.unlink(missing_ok=True)
     def install_packages(self, packages, step=lambda share, name: None):
         """RPCS3's own way to install a package asks in a window. But a disc may bring packages along (PS3_GAME/PKGDIR), and RPCS3 installs those by itself before it starts the disc's program.
         So a disc is made up that has nothing but one package; what stands where its program should be is no program, and RPCS3 ends there. Gives the folder of the installed update"""
